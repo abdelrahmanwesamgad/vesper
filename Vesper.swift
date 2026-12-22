@@ -161,7 +161,7 @@ Actions run in order, then you see the new screen; ids from an earlier SCREEN ar
 Use as few steps as possible and batch actions that do not depend on seeing the result.
 done = true when these actions finish the task and you do not need to read the result back (opening, typing, pressing,
 navigating), when SCREEN already shows it finished, or when it cannot be done. done = false only if you must see the new
-screen to continue or to answer. say = the reply for the user in their language: one short sentence, or a few when they asked for an explanation
+screen to continue or to answer. say = the reply for the user in their language, spoken AFTER your actions ran and were allowed (so "Done, ..." and never "I will" or "once you confirm"): one short sentence, or a few when they asked for an explanation
 (it is shown in a text box and spoken; empty when done is false).
 Before any action that sends, posts, buys, pays, deletes or overwrites, add an action of kind confirm (text = short
 description) right before it: the app asks the user first.
