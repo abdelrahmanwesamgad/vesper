@@ -232,6 +232,30 @@ func labelAt(_ p: CGPoint) -> String {
     return [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attr(e, $0) as? String }.joined(separator: " ")
 }
 
+/// What an action will do, in the app's own words.
+func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> String {
+    switch a.kind {
+    case "click": return "click “\(elements.indices.contains(a.target) ? elements[a.target].label : "?")”"
+    case "click_xy":
+        let label = labelAt(CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y))
+        return label.isEmpty ? "click at \(a.x), \(a.y)" : "click “\(label.prefix(100))”"
+    case "key": return "press \(a.text)"
+    case "type": return "type “\(a.text.prefix(200))”"
+    default: return "\(a.kind) \(a.text.prefix(200))"
+    }
+}
+
+/// Why this action needs the user's yes; nil if it does not.
+func stepRisk(_ a: Action, _ step: String, _ app: String, _ window: String) -> String? {
+    if ["click", "click_xy", "key"].contains(a.kind), guardsPrivacy(app: app, window: window) { return "\(step) in \(window)" }
+    switch a.kind {
+    case "click", "click_xy": return isRisky(step) ? step : nil
+    case "key": return keyRisk(a.text, app: app, window: window, focus())
+    case "type": return isTerminal(app) && plainText(a.text).contains("\n") ? "run this in \(app): \(a.text.prefix(200))" : nil
+    default: return nil
+    }
+}
+
 /// One kind of line break, and no control characters: they act like keys (Return, Delete) in some apps.
 func plainText(_ s: String) -> String {
     var out = s.replacingOccurrences(of: "\r\n", with: "\n")
@@ -811,37 +835,19 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         \(screen.text)
         """
         if released, history.isEmpty { status("thinking…") } // later lines were already shown
-        var approved = false, cancelled = false, acted = false, failed: String?
+        var announced: String?, cancelled = false, acted = false, failed: String?
         let plan: Plan?
         func ask() throws -> Plan? {
             try Codex.shared.plan(prompt, image: image, talk: talk, abandoned: { gate?.dropped == true || cancel.isSet }) { a in
                 if !go() { return false }
                 if cancel.isSet || !inbox.isEmpty { return false }
-                if a.kind == "confirm" {
-                    approved = confirmed(a.text, place)
-                    cancelled = !approved
-                    return approved
-                }
-                // a confirm covers the one action after it, not the rest of the plan
-                let covered = approved
-                approved = false
-                // the app checks too, in case the model forgot to ask
-                if a.kind == "click", !covered, screen.elements.indices.contains(a.target), isRisky(screen.elements[a.target].label),
-                   !confirmed("click “\(screen.elements[a.target].label)”", place) { cancelled = true; return false }
-                if a.kind == "click_xy", !covered {
-                    let label = labelAt(CGPoint(x: CGFloat(a.x) + area.minX, y: CGFloat(a.y) + area.minY))
-                    if isRisky(label), !confirmed("click “\(label.prefix(60))”", place) { cancelled = true; return false }
-                }
-                if a.kind == "key" || a.kind == "type", !covered {
-                    let at = frontPlace()
-                    let risk = a.kind == "key" ? keyRisk(a.text, app: at.app, window: at.window, focus())
-                        : isTerminal(at.app) && plainText(a.text).contains("\n") ? "run this in \(at.app)" : nil
-                    if let risk, !confirmed(risk, place) { cancelled = true; return false }
-                }
-                if ["click", "click_xy", "key"].contains(a.kind), !covered {
-                    let at = frontPlace()
-                    if guardsPrivacy(app: at.app, window: at.window), !confirmed("change something in \(at.window)", place) { cancelled = true; return false }
-                }
+                // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
+                if a.kind == "confirm" { announced = a.text; return true }
+                let at = frontPlace(), step = nextStep(a, screen.elements, area.origin)
+                var risk = stepRisk(a, step, at.app, at.window)
+                if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
+                announced = nil
+                if let risk, !confirmed(risk, place) { cancelled = true; return false }
                 if ["type", "key"].contains(a.kind), keyboardPid() != place {
                     failed = "another window took the keyboard"
                     history.append("FAILED: \(failed!), nothing was typed")
@@ -863,6 +869,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if !go() { return "" }
         if cancel.isSet { return "Stopped." }
         if cancelled { return "Cancelled." }
+        if announced != nil { history.append("NOT asked: confirm must be followed by its action in the same plan") }
         if let failed {
             failures += 1
             if failures >= 2 { return "I couldn't do that: \(failed)." }
@@ -1654,6 +1661,12 @@ func selftest() {
     precondition(keyRisk("space", app: "Safari", window: "", Focus(role: "AXButton", label: "Pay now")) != nil && keyRisk("space", app: "Safari", window: "", text) == nil)
     precondition(keyRisk("cmd+shift+d", app: "Mail", window: "", text) != nil && keyRisk("cmd+c", app: "Finder", window: "", list) == nil)
     precondition(plainText("a\r\nb\rc\u{2028}d\u{3}\u{8}\u{7f}\te 👩‍👩‍👧 مرحبا") == "a\nb\nc\nd\te 👩‍👩‍👧 مرحبا")
+    // the app names the step itself
+    func act(_ kind: String, _ text: String) -> Action { Action(kind: kind, target: 0, text: text, x: 0, y: 0) }
+    let button = [Element(ax: AXUIElementCreateSystemWide(), label: "Delete all")], shown = nextStep(act("click", ""), button, .zero)
+    precondition(shown == "click “Delete all”" && stepRisk(act("click", ""), shown, "Notes", "") == shown)
+    precondition(stepRisk(act("click", ""), "click “Bold”", "Notes", "") == nil && stepRisk(act("click", ""), "click “Bold”", "System Settings", "Privacy & Security") != nil)
+    precondition(stepRisk(act("type", "ls\n"), "", "Terminal", "") != nil && stepRisk(act("type", "ls"), "", "Terminal", "") == nil)
     // draw points
     let d = parseDraw("arrow 10,20 30,40.5 x,y 5 1,2,3")
     precondition(d.arrow && d.points == [CGPoint(x: 10, y: 20), CGPoint(x: 30, y: 40.5)])
