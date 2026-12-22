@@ -56,7 +56,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 
 ## Status
 Young project. Typed commands, clicking, typing, drawing, stopping and confirmations have been tested by hand in Calculator, TextEdit and Safari. Voice and hands-free mode have had much less testing. Known gaps:
-- drawings appear on the main display only
+- one command works on one display: the one with the front window
 - at most 400 visible controls of a window are read
 - without an Apple Development certificate the build is signed ad hoc, and macOS asks for the permissions again after each rebuild
 

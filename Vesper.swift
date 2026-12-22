@@ -312,7 +312,8 @@ func parseKey(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
 }
 
 /// ok = false means it did not work; note goes to the history and the status line.
-func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel()) -> (ok: Bool, note: String) {
+func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ corner: CGPoint = .zero) -> (ok: Bool, note: String) {
+    let spot = CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
     if ["click", "click_xy", "type", "key"].contains(a.kind), systemPromptOpen() { return (false, "macOS is asking the user something") }
     switch a.kind {
     case "open_app":
@@ -345,7 +346,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel()) ->
         AXUIElementSetAttributeValue(e.ax, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         usleep(60_000)
         return (true, "clicked \(e.label)")
-    case "click_xy": clickAt(CGPoint(x: a.x, y: a.y)); usleep(60_000); return (true, "clicked at \(a.x),\(a.y)")
+    case "click_xy": clickAt(spot); usleep(60_000); return (true, "clicked at \(a.x),\(a.y)")
     case "type":
         guard typeText(a.text, cancel) else { return (false, "typing was interrupted") }
         usleep(40_000)
@@ -383,10 +384,10 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel()) ->
             let window = attr(elements[a.target].ax, kAXWindowAttribute).flatMap { frame($0 as! AXUIElement) }
             highlight(f, a.text, window)
         }
-        else { highlight(CGRect(x: a.x - 30, y: a.y - 30, width: 60, height: 60), a.text, nil) }
+        else { highlight(CGRect(x: spot.x - 30, y: spot.y - 30, width: 60, height: 60), a.text, nil) }
         return (true, "pointed at it")
     case "label":
-        var pt = CGPoint(x: a.x, y: a.y)
+        var pt = spot
         if a.x == 0, a.y == 0, elements.indices.contains(a.target), let f = frame(elements[a.target].ax) { pt = CGPoint(x: f.midX, y: f.maxY + 8) }
         guard !a.text.isEmpty else { return (false, "label without text") }
         showLabel(pt, a.text)
@@ -394,7 +395,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel()) ->
     case "draw":
         let d = parseDraw(a.text)
         guard !d.points.isEmpty else { return (false, "draw needs text like \"x1,y1 x2,y2\"") }
-        showDraw(d.arrow, d.points, a.color)
+        showDraw(d.arrow, d.points.map { CGPoint(x: $0.x + corner.x, y: $0.y + corner.y) }, a.color)
         return (true, "drawing on screen")
     default: return (false, "unknown action")
     }
@@ -408,15 +409,26 @@ let workDir: URL = {
     return d
 }()
 
-/// Main display, scaled to point size so screenshot pixels are click coordinates.
-func screenshot() -> String? {
+/// The display with the front window, in global points (0,0 = top left of the main display).
+/// The model works on this one display: its 0,0 is the top left of area.
+func activeDisplay() -> CGRect {
+    if let app = NSWorkspace.shared.frontmostApplication,
+       let window = attr(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute), let f = frame(window as! AXUIElement) {
+        var id = CGDirectDisplayID(), n: UInt32 = 0
+        if CGGetDisplaysWithPoint(CGPoint(x: f.midX, y: f.midY), 1, &id, &n) == .success, n > 0 { return CGDisplayBounds(id) }
+    }
+    return CGDisplayBounds(CGMainDisplayID())
+}
+
+/// One display, scaled to point size so screenshot pixels are click coordinates.
+func screenshot(_ area: CGRect) -> String? {
     let path = workDir.appendingPathComponent("screen.jpg").path
     try? FileManager.default.removeItem(atPath: path)
     if !CGPreflightScreenCaptureAccess() { return nil } // would only show the wallpaper
     hideOverlays(true) // our own drawings and bar are not part of what the model should see
     defer { hideOverlays(false) }
-    for (tool, args) in [("/usr/sbin/screencapture", ["-x", "-m", "-t", "jpg", path]),
-                         ("/usr/bin/sips", ["--resampleWidth", "\(Int(CGDisplayBounds(CGMainDisplayID()).width))", "-s", "formatOptions", "70", path])] {
+    for (tool, args) in [("/usr/sbin/screencapture", ["-x", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", "-t", "jpg", path]),
+                         ("/usr/bin/sips", ["--resampleWidth", "\(Int(area.width))", "-s", "formatOptions", "70", path])] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
@@ -733,15 +745,15 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if gate?.dropped == true { return "" }
         for more in inbox.take() { command += " Then the user said: \(more)" }
         RunLoop.current.run(until: Date().addingTimeInterval(0.02)) // refreshes frontmostApplication
-        let screen = readScreen()
+        let screen = readScreen(), area = activeDisplay()
         var place = keyboardPid()
         let drawing = wantsPicture.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)) != nil
-        let image = screen.elements.count < 8 || drawing ? screenshot() : nil // app exposes nothing, or positions are needed: look
+        let image = screen.elements.count < 8 || drawing ? screenshot(area) : nil // app exposes nothing, or positions are needed: look
         let prompt = """
         EARLIER: \(memory.suffix(5).joined(separator: " / "))
         COMMAND: \(command)
         DONE SO FAR: \(history.joined(separator: "; "))
-        SCREEN SIZE: \(Int(CGDisplayBounds(CGMainDisplayID()).width)) x \(Int(CGDisplayBounds(CGMainDisplayID()).height))
+        SCREEN SIZE: \(Int(area.width)) x \(Int(area.height))
         SCREENSHOT: \(image == nil ? "none attached" : "attached; its pixels are the x,y of click_xy, label and draw")
         SCREEN:
         \(screen.text)
@@ -778,7 +790,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     return false
                 }
                 acted = true
-                let r = perform(a, screen.elements, cancel)
+                let r = perform(a, screen.elements, cancel, area.origin)
                 place = keyboardPid()
                 history.append(r.ok ? r.note : "FAILED: " + r.note)
                 status(r.note)
@@ -865,9 +877,24 @@ final class Item {
     }
 }
 
-/// Click-through, full screen; the top-left is (0,0) like click_xy.
-final class Canvas: NSView {
+/// Shows the part of the canvas that lies on one display.
+final class Sheet: NSView {
+    let canvas: Canvas, corner: CGPoint
+    init(_ canvas: Canvas, _ size: CGSize, corner: CGPoint) { self.canvas = canvas; self.corner = corner; super.init(frame: NSRect(origin: .zero, size: size)) }
+    required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+    override func draw(_ dirty: NSRect) {
+        let move = NSAffineTransform()
+        move.translateX(by: -corner.x, yBy: -corner.y)
+        move.concat()
+        canvas.draw()
+    }
+}
+
+/// Everything drawn, in global points like the accessibility frames.
+final class Canvas {
+    var sheets: [Sheet] = []
+    private func refresh() { for s in sheets { s.needsDisplay = true } }
     private(set) var items: [Item] = []
     private var timer: Timer?
     private var generation = 0
@@ -881,7 +908,7 @@ final class Canvas: NSView {
         add(Item(stroke: points, color: drawColor(color, strokes), arrow: arrow))
         strokes += 1
     }
-    func clear() { items = []; generation += 1; strokes = 0; needsDisplay = true }
+    func clear() { items = []; generation += 1; strokes = 0; refresh() }
 
     /// A reply: a plain answer fades away; next to drawings it stays until the next command.
     func reply(_ text: String, at origin: CGPoint) {
@@ -899,11 +926,11 @@ final class Canvas: NSView {
             if i.began == nil, before { i.began = now }
             before = i.began.map { now.timeIntervalSince($0) >= i.duration } ?? false
         }
-        needsDisplay = true
+        refresh()
         if before { timer?.invalidate(); timer = nil }
     }
 
-    override func draw(_ dirty: NSRect) {
+    func draw() {
         let now = Date()
         for i in items {
             guard let began = i.began else { continue }
@@ -992,7 +1019,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
     let panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 48), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
     let field = NSTextField()
     let micButton = NSButton(), actionButton = NSButton()
-    let overlay = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    var overlays: [NSWindow] = [] // one per display, click-through
     let canvas = Canvas()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let engine = AVAudioEngine()
@@ -1023,7 +1050,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
         showLabel = { p, text in DispatchQueue.main.async { self.canvas.add(Item(text: text, at: p, reply: false)) } }
         showDraw = { arrow, points, color in DispatchQueue.main.async { self.canvas.stroke(points, arrow: arrow, color: color) } }
         hideOverlays = { hidden in
-            let work = { for w in [self.overlay, self.pet, self.pill, self.panel] { w.alphaValue = hidden ? 0 : 1 } }
+            let work = { for w in self.overlays + [self.pet, self.pill, self.panel] { w.alphaValue = hidden ? 0 : 1 } }
             if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work); if hidden { usleep(80_000) } }
         }
 
@@ -1101,20 +1128,8 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
         panel.contentView = blur
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in self?.closeBar() }
 
-        // annotations: the whole screen, the mouse goes straight through
-        if let s = NSScreen.screens.first {
-            overlay.setFrame(s.frame, display: false)
-            canvas.frame = NSRect(origin: .zero, size: s.frame.size)
-            overlay.contentView = canvas
-        }
-        overlay.backgroundColor = .clear
-        overlay.isOpaque = false
-        overlay.hasShadow = false
-        overlay.level = .screenSaver
-        overlay.ignoresMouseEvents = true
-        overlay.isReleasedWhenClosed = false
-        overlay.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        overlay.orderFrontRegardless()
+        coverDisplays()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.coverDisplays() }
         layout()
 
         // the shortcut, system wide: press and release events, no permission needed
@@ -1293,6 +1308,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
     // MARK: voice
 
     func hotkey(down: Bool) {
+        if down, !busy { comeHere() }
         if down {
             if session { endSession() }
             closeBar()
@@ -1458,10 +1474,48 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
         }
     }
 
+    /// The annotation layer: a see-through window on every display, the mouse goes straight through.
+    func coverDisplays() {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let changed = !overlays.isEmpty && overlays.map(\.frame) != NSScreen.screens.map(\.frame)
+        for w in overlays { w.orderOut(nil) }
+        canvas.sheets = NSScreen.screens.map { Sheet(canvas, $0.frame.size, corner: CGPoint(x: $0.frame.minX, y: top - $0.frame.maxY)) }
+        overlays = zip(NSScreen.screens, canvas.sheets).map { screen, sheet in
+            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.setFrame(screen.frame, display: false)
+            w.contentView = sheet
+            w.backgroundColor = .clear
+            w.isOpaque = false
+            w.hasShadow = false
+            w.level = .screenSaver
+            w.ignoresMouseEvents = true
+            w.isReleasedWhenClosed = false
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            w.orderFrontRegardless()
+            return w
+        }
+        // macOS moves windows about when a display comes or goes: back to the top centre
+        if changed, let s = (NSScreen.screens.first { $0.frame.intersects(pet.frame) } ?? NSScreen.screens.first)?.visibleFrame {
+            pet.setFrameOrigin(NSPoint(x: s.midX - 32, y: s.maxY - 68))
+            layout()
+        }
+    }
+
+    /// The bat, the bar and the answer go to the display the user is working on.
+    func comeHere() {
+        let area = activeDisplay()
+        guard let n = canvas.sheets.firstIndex(where: { $0.corner == area.origin }), NSScreen.screens.indices.contains(n) else { return }
+        let s = NSScreen.screens[n]
+        if s.frame.contains(NSPoint(x: pet.frame.midX, y: pet.frame.midY)) { return } // stays where the user dragged it
+        pet.setFrameOrigin(NSPoint(x: s.visibleFrame.midX - 32, y: s.visibleFrame.maxY - 68))
+        layout()
+    }
+
     /// rect is in screen coordinates with the origin at the top left of the main display.
     /// Circles a thing, then an arrow and a label from beside its window, so the label covers nothing in it.
     func pointAt(_ rect: CGRect, _ text: String, _ window: CGRect?) {
-        let r = rect.insetBy(dx: -8, dy: -8), all = canvas.bounds
+        let r = rect.insetBy(dx: -8, dy: -8), sheets = canvas.sheets.map { CGRect(origin: $0.corner, size: $0.frame.size) }
+        let all = sheets.first { $0.contains(CGPoint(x: r.midX, y: r.midY)) } ?? sheets.first ?? r
         let oval = (0...24).map { k in
             CGPoint(x: r.midX + r.width / 2 * cos(Double(k) * .pi / 12), y: r.midY + r.height / 2 * sin(Double(k) * .pi / 12))
         }
