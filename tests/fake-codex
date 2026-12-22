@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Stands in for `codex app-server`: hands Vesper the plans in $FAKE_PLANS (a JSON list), one per step.
+"at": "words" in an action is replaced by the number of the first control on the screen that contains them."""
+import json, os, sys
+
+if "app-server" not in sys.argv:
+    print("[]")
+    sys.exit()
+plans, step = json.loads(os.environ["FAKE_PLANS"]), 0
+
+
+def send(m):
+    print(json.dumps(m), flush=True)
+
+
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m or "method" not in m:
+        continue
+    kind, result = m["method"], {}
+    if kind == "account/read":
+        result = {"account": {"type": "test"}, "requiresOpenaiAuth": False}
+    if kind == "thread/start":
+        result = {"thread": {"id": "t"}}
+    if kind == "turn/start":
+        result = {"turn": {"id": "u%d" % m["id"]}}
+    send({"id": m["id"], "result": result})
+    if kind != "turn/start":
+        continue
+    screen = m["params"]["input"][0]["text"].split("SCREEN:\n")[-1].split("\n")
+    plan = plans[min(step, len(plans) - 1)]
+    step += 1
+    actions = []
+    for a in plan:
+        a = {"kind": "wait", "target": -1, "text": "", "x": 0, "y": 0, "color": "", **a}
+        words = a.pop("at", None)
+        if words:
+            hits = [l for l in screen if words in l]
+            if not hits:
+                print("no control named", words, file=sys.stderr)
+                actions = []
+                break
+            a["target"] = int(hits[0].split()[0])
+        actions.append(a)
+    text = json.dumps({"actions": actions, "done": True, "say": "done" if actions else "NOT ON SCREEN"})
+    turn = result["turn"]["id"]
+    send({"method": "item/completed", "params": {"threadId": "t", "turnId": turn, "item": {"type": "agentMessage", "text": text}}})
+    send({"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": turn}}})

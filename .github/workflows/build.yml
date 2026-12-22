@@ -1,7 +1,7 @@
 name: build
 on:
   push:
-    branches: [main]
+    branches: [main, safety]
   pull_request:
 permissions:
   contents: read
@@ -21,3 +21,15 @@ jobs:
           open /Applications/Vesper.app
           sleep 5
           pgrep -x Vesper
+      - name: Risky plans are stopped in real apps
+        run: |
+          pkill -x Vesper; sleep 1
+          tests/ask-first.sh
+      - name: What was on the screen
+        if: failure()
+        run: screencapture -x screen.png
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screen-${{ matrix.os }}
+          path: screen.png
