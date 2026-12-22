@@ -40,6 +40,13 @@ func parseDraw(_ text: String) -> (arrow: Bool, points: [CGPoint]) {
     return pts.count >= 2 ? (arrow, pts) : (false, [])
 }
 
+/// A loop, not one expression: older compilers give up on the short form.
+func pathLength(_ p: [CGPoint]) -> Double {
+    var sum = 0.0
+    for (a, b) in zip(p, p.dropFirst()) { sum += Double(hypot(b.x - a.x, b.y - a.y)) }
+    return sum
+}
+
 /// Rounds gentle bends so a 12-point circle looks round; sharp corners (over 70 degrees) stay sharp.
 func smooth(_ p: [CGPoint]) -> [CGPoint] {
     let n = p.count
@@ -861,7 +868,7 @@ final class Item {
         let points = smooth(raw)
         self.points = points; self.color = color; self.arrow = arrow
         origin = .zero; lines = []; reply = false
-        let length = zip(points, points.dropFirst()).reduce(0.0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
+        let length = pathLength(points)
         duration = min(0.5, 0.12 + length / 2500)
     }
     static let font: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.white]
@@ -941,7 +948,7 @@ final class Canvas {
 
     private func drawStroke(_ i: Item, _ t: Double) {
         let pts = i.points
-        var left = (1..<pts.count).reduce(0.0) { $0 + hypot(pts[$1].x - pts[$1 - 1].x, pts[$1].y - pts[$1 - 1].y) } * min(1, t / i.duration)
+        var left = pathLength(pts) * min(1, t / i.duration)
         let path = NSBezierPath()
         path.move(to: pts[0])
         var from = pts[0], tip = pts[0]
@@ -1527,8 +1534,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func pointAt(_ rect: CGRect, _ text: String, _ window: CGRect?) {
         let r = rect.insetBy(dx: -8, dy: -8), sheets = canvas.sheets.map { CGRect(origin: $0.corner, size: $0.frame.size) }
         let all = sheets.first { $0.contains(CGPoint(x: r.midX, y: r.midY)) } ?? sheets.first ?? r
-        let oval = (0...24).map { k in
-            CGPoint(x: r.midX + r.width / 2 * cos(Double(k) * .pi / 12), y: r.midY + r.height / 2 * sin(Double(k) * .pi / 12))
+        let oval: [CGPoint] = (0...24).map { (k: Int) -> CGPoint in
+            let turn: CGFloat = CGFloat(k) * .pi / 12
+            return CGPoint(x: r.midX + r.width / 2 * cos(turn), y: r.midY + r.height / 2 * sin(turn))
         }
         let n = canvas.items.filter { !$0.lines.isEmpty }.count
         let color = ["orange", "blue", "green", "red", "yellow"][n % 5]
@@ -1585,6 +1593,7 @@ func selftest() {
     precondition(keySends("return", app: "WhatsApp", window: "") && keySends("Return", app: "Google Chrome", window: "WhatsApp Web"))
     precondition(keySends("cmd+return", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
     precondition(!keySends("return", app: "Google Chrome", window: "YouTube") && !keySends("tab", app: "Slack", window: ""))
+    precondition(pathLength([.zero, CGPoint(x: 3, y: 4), CGPoint(x: 3, y: 10)]) == 11 && pathLength([.zero]) == 0)
     // draw points
     let d = parseDraw("arrow 10,20 30,40.5 x,y 5 1,2,3")
     precondition(d.arrow && d.points == [CGPoint(x: 10, y: 20), CGPoint(x: 30, y: 40.5)])
