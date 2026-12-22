@@ -474,12 +474,20 @@ final class Codex {
     var model: String { ProcessInfo.processInfo.environment["VESPER_MODEL"] ?? "gpt-6.1-terra" }
     var tier: String { ProcessInfo.processInfo.environment["VESPER_TIER"] ?? "priority" }
 
-    struct Failed: Error { let why: String }
+    /// final: trying again cannot help.
+    struct Failed: Error { let why: String; var final = false }
+
+    static func explain(_ error: [String: Any]?) -> Failed {
+        let text = "\(error?["codexErrorInfo"] ?? "") \(error?["message"] ?? "")", low = text.lowercased()
+        if low.contains("usagelimit") || low.contains("usage limit") { return Failed(why: "your Codex usage limit is reached", final: true) }
+        if low.contains("unauthorized") || low.contains("401") { return Failed(why: "Codex is not signed in. Run “codex login” in Terminal", final: true) }
+        return Failed(why: String((error?["message"] as? String ?? "no reply").prefix(160)))
+    }
 
     private func start() throws {
         if process?.isRunning == true { return }
         let p = Process(), i = Pipe(), o = Pipe()
-        guard let codex = findCodex() else { throw Failed(why: "codex not found (install it, or set VESPER_CODEX to its path)") }
+        guard let codex = findCodex() else { throw Failed(why: "the Codex CLI is not installed. See the README", final: true) }
         let home = NSHomeDirectory(), dir = URL(fileURLWithPath: codex).deletingLastPathComponent().path
         p.executableURL = URL(fileURLWithPath: codex)
         p.environment = ProcessInfo.processInfo.environment.merging(["PATH": "\(dir):\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { $1 }
@@ -496,6 +504,10 @@ final class Codex {
         buffer = Data()
         _ = try request("initialize", ["clientInfo": ["name": "vesper", "version": "1"]])
         try send(["method": "initialized"])
+        let account = try request("account/read", ["refreshToken": false])
+        if account["requiresOpenaiAuth"] as? Bool == true, account["account"] == nil || account["account"] is NSNull {
+            throw Failed(why: "Codex is not signed in. Run “codex login” in Terminal", final: true)
+        }
     }
 
     private func send(_ message: [String: Any]) throws {
@@ -542,7 +554,11 @@ final class Codex {
     }
 
     /// Warm up so the first command is not the slow one.
-    func warm() { lock.lock(); defer { lock.unlock() }; try? start(); if spare == nil { spare = try? newThread() } }
+    func warm() {
+        lock.lock(); defer { lock.unlock() }
+        do { try start(); if spare == nil { spare = try newThread() } }
+        catch { process?.terminate(); process = nil; spare = nil } // the next command starts it again and says what is wrong
+    }
     private var spare: String? // a thread made ahead of time saves a round trip
 
     private func newThread() throws -> String {
@@ -592,7 +608,7 @@ final class Codex {
             if m["method"] as? String == "item/completed", let item = params["item"] as? [String: Any],
                item["type"] as? String == "agentMessage" { reply = item["text"] as? String ?? reply }
             if m["method"] as? String == "turn/completed" {
-                if reply.isEmpty { throw Failed(why: "\((params["turn"] as? [String: Any])?["error"] ?? "no reply")") }
+                if reply.isEmpty { throw Codex.explain((params["turn"] as? [String: Any])?["error"] as? [String: Any]) }
                 let plan = try JSONDecoder().decode(Plan.self, from: Data(reply.utf8))
                 for a in plan.actions.dropFirst(given) { if !onAction(a) { return nil } } // anything not streamed
                 return plan
@@ -772,7 +788,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         }
         do {
             // one retry, but never after something was already done: it could be done twice
-            do { plan = try ask() } catch { if acted { throw error }; status("Codex stalled, trying again…"); plan = try ask() }
+            do { plan = try ask() } catch { if acted || (error as? Codex.Failed)?.final == true { throw error }; status("Codex stalled, trying again…"); plan = try ask() }
         } catch { return "Codex did not answer: \((error as? Codex.Failed)?.why ?? error.localizedDescription)" }
         if !go() { return "" }
         if cancel.isSet { return "Stopped." }
@@ -1483,6 +1499,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
 func selftest() {
     precondition(parseKey("cmd+shift+n")! == (45, [.maskCommand, .maskShift]))
     precondition(parseKey("Return")!.0 == 36)
+    precondition(Codex.explain(["codexErrorInfo": "usageLimitExceeded", "message": "x"]).final && !Codex.explain(["message": "stream lost"]).final)
     precondition(guardsPrivacy(app: "System Settings", window: "Privacy & Security") && !guardsPrivacy(app: "System Settings", window: "Appearance"))
     precondition(keySends(" Return ", app: "WhatsApp", window: "") && keySends("cmd + enter", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
     precondition(parseKey("Backspace")!.0 == 51 && parseKey("cmd + Left Arrow")! == (123, .maskCommand) && parseKey("page_down")!.0 == 121)
