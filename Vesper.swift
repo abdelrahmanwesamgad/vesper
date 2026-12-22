@@ -146,10 +146,11 @@ Actions run in order, then you see the new screen. Unused fields: 0 or "".
   name ("yellow", "orange", "blue", "green", "red" or "white", a different one per stroke), x = 0, y = 0.
   Separate lines (sun rays, masts) are separate draw actions, never one joined line. Curves and circles need 12 to 24 points; close a shape by repeating its first point. Sketch first, then its arrow, then
   its label. Keep labels off the drawings and inside the screen.
-  x,y of label and draw use the same coordinates as click_xy (the attached screenshot).
-  Draw and label when the user asks (draw, point at, show me where), and also on your own judgement while explaining
-  something on screen, whenever a label, arrow or sketch makes the answer clearer. Never draw during plain actions
-  (open Notes, type, search). Drawing never needs confirm.
+  x,y of label and draw are points on the screen, 0,0 top left, up to SCREEN SIZE; same as click_xy. No screenshot is needed.
+  Draw and label when the user asks (draw, point at, show me where). Also draw unasked when you explain how something works,
+  is built, moves, compares or happens step by step (a heart, a rainbow, a triangle, a network): a simple sketch of 4 to 12
+  strokes with 2 to 5 labels, in the middle of the screen below y = 260, then the explanation in say. Do not draw for plain
+  facts, short answers or plain actions (a capital city, open Notes, type, search). Drawing never needs confirm.
 Use as few steps as possible and batch actions that do not depend on seeing the result.
 done = true when these actions finish the task and you do not need to read the result back (opening, typing, pressing,
 navigating), when SCREEN already shows it finished, or when it cannot be done. done = false only if you must see the new
@@ -687,6 +688,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         EARLIER: \(memory.suffix(5).joined(separator: " / "))
         COMMAND: \(command)
         DONE SO FAR: \(history.joined(separator: "; "))
+        SCREEN SIZE: \(Int(CGDisplayBounds(CGMainDisplayID()).width)) x \(Int(CGDisplayBounds(CGMainDisplayID()).height))
         SCREENSHOT: \(image == nil ? "none attached" : "attached; its pixels are the x,y of click_xy, label and draw")
         SCREEN:
         \(screen.text)
