@@ -49,6 +49,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 - Those clicks and keys can still do anything you could do by hand, in any app that is open.
 - Your command, the list of on-screen controls and sometimes a screenshot go to OpenAI through your Codex account. Don't use it over anything you wouldn't send there.
 - Speech is turned into text by Apple's speech recognition, which may send audio to Apple.
+- Vesper does not click or type while a macOS permission or password pop-up is open. You answer those yourself, also with bypass on.
 - Text on screen is treated as untrusted data, but no defence against planted instructions is perfect.
 - **Bypass permissions** removes every confirmation. It is off unless you turn it on.
 - A log of your commands is kept at `~/Library/Logs/Vesper.log`, readable only by you.
