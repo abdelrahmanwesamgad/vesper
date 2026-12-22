@@ -166,10 +166,9 @@ func isRisky(_ label: String) -> Bool { riskyLabel.firstMatch(in: label, range: 
 
 /// In a chat or mail app Return sends, with no "Send" button being clicked.
 func keySends(_ key: String, app: String, window: String) -> Bool {
-    let parts = key.lowercased().split(separator: "+")
-    guard let last = parts.last, last == "return" || last == "enter" else { return false }
-    if parts.contains("shift") || parts.contains("option") || parts.contains("alt") { return false } // new line
-    if parts.contains("cmd") || parts.contains("command") { return true }
+    guard let (code, flags) = parseKey(key), code == 36 else { return false } // read exactly as it will be pressed
+    if flags.contains(.maskShift) || flags.contains(.maskAlternate) { return false } // new line
+    if flags.contains(.maskCommand) { return true }
     let place = (app + " " + window).lowercased()
     return ["whatsapp", "messages", "telegram", "slack", "discord", "messenger", "signal"].contains { place.contains($0) }
 }
@@ -265,11 +264,15 @@ let keyCodes: [String: CGKeyCode] = [
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
     "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29, "o": 31, "u": 32,
     "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, ",": 43, ".": 47, "/": 44, "=": 24, "-": 27,
-    "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "esc": 53, "escape": 53,
-    "left": 123, "right": 124, "down": 125, "up": 126, "pageup": 116, "pagedown": 121, "home": 115, "end": 119]
+    "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "del": 117, "forwarddelete": 117, "esc": 53, "escape": 53,
+    "left": 123, "right": 124, "down": 125, "up": 126, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
+    "[": 33, "]": 30, ";": 41, "'": 39, "\\": 42, "`": 50, "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+    "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111]
 
 func parseKey(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
-    var parts = combo.lowercased().split(separator: "+").map(String.init)
+    // models also write "Page Down", "left arrow", "forward_delete"
+    let plain = combo.lowercased().filter { !" _".contains($0) }.replacingOccurrences(of: "arrow", with: "")
+    var parts = plain.split(separator: "+").map(String.init)
     guard let last = parts.popLast(), let code = keyCodes[last] else { return nil }
     var flags: CGEventFlags = []
     for m in parts {
@@ -1135,6 +1138,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
 
     func openBar() {
         layout()
+        if !busy { canvas.clear() } // the last answer sits where the bar opens
         field.stringValue = ""
         syncAction()
         panel.typing = true // only now may it take the keyboard
@@ -1441,6 +1445,8 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
 func selftest() {
     precondition(parseKey("cmd+shift+n")! == (45, [.maskCommand, .maskShift]))
     precondition(parseKey("Return")!.0 == 36)
+    precondition(keySends(" Return ", app: "WhatsApp", window: "") && keySends("cmd + enter", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
+    precondition(parseKey("Backspace")!.0 == 51 && parseKey("cmd + Left Arrow")! == (123, .maskCommand) && parseKey("page_down")!.0 == 121)
     precondition(parseKey("hyper+n") == nil && parseKey("banana") == nil)
     precondition(isRisky("Send message") && isRisky("حذف الكل") && !isRisky("Sender settings") && !isRisky("New note"))
     let plan = try! JSONDecoder().decode(Plan.self, from: Data(#"{"actions":[{"kind":"key","target":0,"text":"cmd+n","x":0,"y":0}],"done":false,"say":""}"#.utf8))
