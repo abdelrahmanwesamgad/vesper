@@ -1,0 +1,10 @@
+# build output
+Vesper.app/
+*.icns
+# screen recordings and screenshots can show private things
+*.mp4
+*.mov
+*.jpg
+*.png
+!docs/*.png
+!docs/*.jpg

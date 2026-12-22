@@ -1,0 +1,38 @@
+#!/bin/sh
+# builds Vesper.app, runs the self-check
+set -e
+cd "$(dirname "$0")"
+mkdir -p Vesper.app/Contents/MacOS
+cat > Vesper.app/Contents/Info.plist <<'E'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.vesper</string>
+<key>CFBundleName</key><string>Vesper</string>
+<key>CFBundleExecutable</key><string>Vesper</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+<key>CFBundleIconFile</key><string>icon</string>
+<key>NSMicrophoneUsageDescription</key><string>Vesper listens while you hold Option+Space.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Vesper turns your speech into commands.</string>
+</dict></plist>
+E
+swiftc -O -swift-version 5 Vesper.swift Avatar.swift -parse-as-library -o Vesper.app/Contents/MacOS/Vesper
+# the icon is drawn by the app itself
+mkdir -p Vesper.app/Contents/Resources
+I=$(mktemp -d)/icon.iconset; mkdir -p "$I"
+./Vesper.app/Contents/MacOS/Vesper --icon "$I/big.png"
+for s in 16 32 128 256 512; do
+  sips -z $s $s "$I/big.png" --out "$I/icon_${s}x$s.png" >/dev/null
+  sips -z $((s*2)) $((s*2)) "$I/big.png" --out "$I/icon_${s}x$s@2x.png" >/dev/null
+done
+mv "$I/big.png" "$I/../big.png"
+iconutil -c icns "$I" -o Vesper.app/Contents/Resources/icon.icns
+# a real identity keeps the granted permissions across rebuilds; ad-hoc (-) loses them
+ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
+codesign --force --sign "${ID:--}" Vesper.app
+./Vesper.app/Contents/MacOS/Vesper --selftest
+# install: the app that runs lives in /Applications
+pkill -f 'Vesper.app/Contents/MacOS/Vesper$' || true
+ditto Vesper.app /Applications/Vesper.app
+rm -rf Vesper.app   # one copy only, so permissions and Spotlight point at the right one
