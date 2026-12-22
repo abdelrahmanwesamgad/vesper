@@ -203,32 +203,42 @@ func frame(_ e: AXUIElement) -> CGRect? {
 
 struct Element { let ax: AXUIElement; let label: String }
 
+/// The controls the model can pick from: what is visible first, then things further down the page.
 func readScreen() -> (text: String, elements: [Element]) {
     guard let app = NSWorkspace.shared.frontmostApplication else { return ("no app in front", []) }
     let root = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) // Chrome, Electron
-    var elements: [Element] = [], lines: [String] = [], visited = 0
+    var visible: [(Element, String)] = [], hidden: [(Element, String)] = [], visited = 0
+    let limit = Date().addingTimeInterval(0.4)
     let wanted: Set<String> = ["AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
                                "AXComboBox", "AXLink", "AXMenuItem", "AXStaticText", "AXCell", "AXSlider", "AXMenuButton", "AXImage"]
-    func walk(_ e: AXUIElement, _ depth: Int) {
+    let window = attr(root, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
+    let area = window.flatMap(frame) ?? .infinite
+    func walk(_ e: AXUIElement, _ depth: Int, _ parent: String) {
         visited += 1
-        if depth > 30 || visited > 3000 || elements.count >= 180 { return }
+        if depth > 30 || visited > 6000 || visible.count >= 400 || Date() > limit { return }
         let role = attr(e, kAXRoleAttribute) as? String ?? ""
+        var inside = parent
         if wanted.contains(role) {
             let secure = attr(e, kAXSubroleAttribute) as? String == "AXSecureTextField"
             var parts = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, "AXPlaceholderValue"]
                 .compactMap { secure && $0 == kAXValueAttribute ? nil : attr(e, $0) as? String }.filter { !$0.isEmpty }
             if secure { parts.append("password field") }
             let label = String(parts.joined(separator: " | ").prefix(100))
-            if !label.isEmpty || role.hasPrefix("AXText") {
-                lines.append("\(elements.count) \(role.dropFirst(2)) \(label)")
-                elements.append(Element(ax: e, label: label))
+            // the text inside a link or button repeats its label
+            if !label.isEmpty || role.hasPrefix("AXText"), !(role == "AXStaticText" && parent.contains(label)) {
+                let item = (Element(ax: e, label: label), "\(role.dropFirst(2)) \(label)")
+                let f = frame(e)
+                if let f, !f.intersects(area) || f.width < 2 || f.height < 2 { hidden.append(item) } else { visible.append(item) }
             }
+            if role != "AXCell" { inside = label }
         }
-        for child in attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+        for child in attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1, inside) }
     }
-    if let window = attr(root, kAXFocusedWindowAttribute) { walk(window as! AXUIElement, 0) }
-    return ("front app: \(app.localizedName ?? "?")\n" + lines.joined(separator: "\n"), elements)
+    if let window { walk(window, 0, "") }
+    let more = hidden.prefix(max(0, 180 - visible.count))
+    let lines = (visible.map { $0.1 } + more.map { $0.1 + " (not visible, scroll to it)" }).enumerated().map { "\($0.offset) \($0.element)" }
+    return ("front app: \(app.localizedName ?? "?")\n" + lines.joined(separator: "\n"), visible.map { $0.0 } + more.map { $0.0 })
 }
 
 // MARK: - hands

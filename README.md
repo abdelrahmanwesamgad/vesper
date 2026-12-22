@@ -56,7 +56,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 ## Status
 Young project. Typed commands, clicking, typing, drawing, stopping and confirmations have been tested by hand in Calculator, TextEdit and Safari. Voice and hands-free mode have had much less testing. Known gaps:
 - drawings appear on the main display only
-- only the first 180 controls of a window are read
+- at most 400 visible controls of a window are read
 - without an Apple Development certificate the build is signed ad hoc, and macOS asks for the permissions again after each rebuild
 
 Vesper is an independent project, not affiliated with or endorsed by OpenAI. MIT licensed.
