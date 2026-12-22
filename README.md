@@ -56,6 +56,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 
 ## Status
 Young project. Typed commands, clicking, typing, drawing, stopping and confirmations have been tested by hand in Calculator, TextEdit and Safari. Voice and hands-free mode have had much less testing. Known gaps:
+- the "asks first" check can miss some cases in this version: Return in a terminal, delete keys on selected files or mails, and buttons whose name the model describes wrongly. A fix is being tested. Until then, do not use Vesper for payments, messages or deleting
 - one command works on one display: the one with the front window
 - at most 400 visible controls of a window are read
 - without an Apple Development certificate the build is signed ad hoc, and macOS asks for the permissions again after each rebuild
