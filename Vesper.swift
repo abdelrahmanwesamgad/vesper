@@ -1009,7 +1009,7 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { typing }
 }
 
-final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechSynthesizerDelegate {
+final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFieldDelegate, AVSpeechSynthesizerDelegate {
     // top centre: the bat, the status pill under it (with a stop button), the type bar under that
     let pet = Panel(contentRect: NSRect(x: 0, y: 0, width: 64, height: 64), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
     let bat = Bat(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
@@ -1073,7 +1073,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
         bypass.state = UserDefaults.standard.bool(forKey: "bypass") ? .on : .off
         sessionItem = menu.insertItem(withTitle: "Hands-free voice session", action: #selector(toggleSession), keyEquivalent: "", at: 0)
         sessionItem?.target = self
-        menu.insertItem(withTitle: "Show or hide the bat", action: #selector(toggleBat), keyEquivalent: "", at: 1).target = self
+        menu.insertItem(withTitle: "Show the bat", action: #selector(toggleBat), keyEquivalent: "", at: 1).target = self
         voice.delegate = self
         item.menu = menu
         bat.menu = menu // right-click the bat: the ✦ icon can hide behind the notch
@@ -1268,6 +1268,17 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, AVSpeechS
         if pet.isVisible { pet.orderOut(nil) } else { pet.orderFrontRegardless() }
     }
     @objc func toggleSession() { session ? endSession() : startSession() }
+    /// Runs each time the menu opens: ticks what is on.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(english): item.state = locale == "ar-SA" ? .off : .on
+        case #selector(arabic): item.state = locale == "ar-SA" ? .on : .off
+        case #selector(toggleBat): item.state = pet.isVisible ? .on : .off
+        case #selector(toggleSession): item.state = session ? .on : .off
+        default: break
+        }
+        return true
+    }
     @objc func english() { UserDefaults.standard.set("en-US", forKey: "locale") }
     @objc func arabic() { UserDefaults.standard.set("ar-SA", forKey: "locale") }
 
