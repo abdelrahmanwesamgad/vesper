@@ -45,7 +45,8 @@ If another launcher already uses ⌥Space, pick a different key under **Shortcut
 Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *"explain what's on my screen and draw it"*.
 
 ## Safety and privacy
-- The model never gets a shell. It can only return a list of clicks, keys, text and drawings.
+- Vesper starts Codex with its shell, file, web, plugin and MCP tools switched off, and kills it if it starts a tool anyway. It returns a list of clicks, keys, text and drawings, and Vesper carries them out.
+- Those clicks and keys can still do anything you could do by hand, in any app that is open.
 - Your command, the list of on-screen controls and sometimes a screenshot go to OpenAI through your Codex account. Don't use it over anything you wouldn't send there.
 - Speech is turned into text by Apple's speech recognition, which may send audio to Apple.
 - Text on screen is treated as untrusted data, but no defence against planted instructions is perfect.

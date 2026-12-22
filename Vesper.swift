@@ -408,6 +408,29 @@ func findCodex() -> String? {
     return dirs.map { $0 + "/codex" }.first { FileManager.default.isExecutableFile(atPath: $0) }
 }
 
+/// Settings that take every tool away from Codex: shell, files, web, plugins and the user's own MCP servers.
+func noTools(_ codex: String, _ environment: [String: String]) -> [String] {
+    func ask(_ arguments: [String]) -> Data {
+        let p = Process(), o = Pipe()
+        p.executableURL = URL(fileURLWithPath: codex)
+        p.environment = environment
+        p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = o
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return Data() }
+        return o.fileHandleForReading.readDataToEndOfFile()
+    }
+    // Codex refuses to start on a name it does not know, so only listed ones are passed
+    let listed = Set(String(decoding: ask(["features", "list"]), as: UTF8.self).split(separator: "\n").compactMap { $0.split(separator: " ").first.map(String.init) })
+    let features = ["shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "goals", "image_generation", "browser_use",
+                    "computer_use", "code_mode_host", "tool_suggest", "sleep_tool", "view_image", "hooks"].filter(listed.contains)
+    let servers = (try? JSONSerialization.jsonObject(with: ask(["-c", "features.plugins=false", "mcp", "list", "--json"]))) as? [[String: Any]] ?? []
+    let settings = ["web_search=\"disabled\""] + features.map { "features.\($0)=false" }
+        + servers.filter { $0["enabled"] as? Bool == true }.compactMap { $0["name"] as? String }.map { "mcp_servers.\($0).enabled=false" }
+    return settings.flatMap { ["-c", $0] }
+}
+
 /// One long-lived `codex app-server`: no process start per step. JSON lines over stdio.
 final class Codex {
     static let shared = Codex()
@@ -428,7 +451,7 @@ final class Codex {
         let home = NSHomeDirectory(), dir = URL(fileURLWithPath: codex).deletingLastPathComponent().path
         p.executableURL = URL(fileURLWithPath: codex)
         p.environment = ProcessInfo.processInfo.environment.merging(["PATH": "\(dir):\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { $1 }
-        p.arguments = ["app-server"]
+        p.arguments = ["app-server"] + noTools(codex, p.environment!)
         p.currentDirectoryURL = workDir
         p.standardInput = i
         p.standardOutput = o
@@ -449,7 +472,9 @@ final class Codex {
         try input.write(contentsOf: data)
     }
 
-    private func read() throws -> [String: Any] {
+    /// nil = abandoned while waiting. Codex can think for seconds without sending anything, so waiting is cut in slices.
+    private func read(abandoned: () -> Bool = { false }) throws -> [String: Any]? {
+        let limit = Date().addingTimeInterval(20)
         while true {
             if let nl = buffer.firstIndex(of: 10) {
                 let line = buffer[buffer.startIndex..<nl]
@@ -459,10 +484,13 @@ final class Codex {
                 if let id = m["id"], m["method"] != nil { try send(["id": id, "error": ["code": -32000, "message": "not allowed"]]); continue }
                 return m
             }
-            let stall = DispatchWorkItem { [process] in process?.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: stall)
+            var fd = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            if poll(&fd, 1, 100) <= 0 {
+                if abandoned() { return nil }
+                if Date() > limit { throw Failed(why: "Codex stopped answering") }
+                continue
+            }
             let chunk = output.availableData
-            stall.cancel()
             if chunk.isEmpty { throw Failed(why: "Codex stopped") }
             buffer.append(chunk)
         }
@@ -473,7 +501,7 @@ final class Codex {
         let id = nextID
         try send(["id": id, "method": method, "params": params])
         while true {
-            let m = try read()
+            guard let m = try read() else { continue }
             if m["id"] as? Int == id {
                 if let e = m["error"] as? [String: Any] { throw Failed(why: e["message"] as? String ?? "error") }
                 return m["result"] as? [String: Any] ?? [:]
@@ -512,10 +540,12 @@ final class Codex {
         func drop() throws -> Plan? { _ = try? request("turn/interrupt", ["threadId": threadId, "turnId": turnId]); return nil }
         var reply = "", streamed = "", given = 0
         while true {
-            let m = try read()
-            if abandoned() { return try drop() }
+            guard let m = try read(abandoned: abandoned), !abandoned() else { return try drop() }
             let params = m["params"] as? [String: Any] ?? [:]
             guard params["threadId"] as? String == threadId else { continue }
+            // noTools should leave nothing to call; if something is called anyway, plan() kills Codex
+            if m["method"] as? String == "item/started", let type = (params["item"] as? [String: Any])?["type"] as? String,
+               !["userMessage", "reasoning", "agentMessage", "contextCompaction"].contains(type) { throw Failed(why: "it tried to use a tool (\(type))") }
             if m["method"] as? String == "item/agentMessage/delta", let delta = params["delta"] as? String {
                 streamed += delta
                 if delta.contains("}") {
@@ -617,6 +647,13 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     var history: [String] = []
     var released = gate == nil
     var failures = 0
+    /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
+    func confirmed(_ what: String, _ place: pid_t) -> Bool {
+        if !confirm(what) { return false }
+        let until = Date().addingTimeInterval(1.5)
+        while keyboardPid() != place, Date() < until { usleep(20_000) }
+        return true
+    }
     /// Waits for the key release once; false means these were not the final words.
     func go() -> Bool {
         if released { return true }
@@ -662,7 +699,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if !go() { return false }
                 if cancel.isSet || !inbox.isEmpty { return false }
                 if a.kind == "confirm" {
-                    approved = confirm(a.text)
+                    approved = confirmed(a.text, place)
                     cancelled = !approved
                     return approved
                 }
@@ -671,10 +708,10 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 approved = false
                 // the app checks too, in case the model forgot to ask
                 if a.kind == "click", !covered, screen.elements.indices.contains(a.target), isRisky(screen.elements[a.target].label),
-                   !confirm("click “\(screen.elements[a.target].label)”") { cancelled = true; return false }
+                   !confirmed("click “\(screen.elements[a.target].label)”", place) { cancelled = true; return false }
                 if a.kind == "key", !covered {
                     let at = frontPlace()
-                    if keySends(a.text, app: at.app, window: at.window), !confirm("send with Return in \(at.app)") { cancelled = true; return false }
+                    if keySends(a.text, app: at.app, window: at.window), !confirmed("send with Return in \(at.app)", place) { cancelled = true; return false }
                 }
                 if ["type", "key"].contains(a.kind), keyboardPid() != place {
                     failed = "another window took the keyboard"
