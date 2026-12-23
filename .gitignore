@@ -8,3 +8,4 @@ Vesper.app/
 *.png
 !docs/*.png
 !docs/*.jpg
+!pc/icon.png

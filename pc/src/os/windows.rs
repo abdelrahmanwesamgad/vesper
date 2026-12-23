@@ -18,6 +18,7 @@ use windows::Win32::Media::Audio::*;
 use windows::Win32::Security::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::Power::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Shutdown::LockWorkStation;
@@ -1882,12 +1883,17 @@ pub fn pointer() -> (f64, f64) {
     (p.x as f64, p.y as f64)
 }
 
+/// A program with windows starts without a terminal: for the commands take the one it was called from.
+pub fn terminal() {
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 /// Starts with the computer, or not.
 pub fn start_at_login(on: bool) -> Result<(), String> {
     let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     let result = if on {
         let exe = std::env::current_exe().map_err(|e| format!("could not find Vesper itself: {e}"))?;
-        let command: Vec<u16> = format!("\"{}\" --hidden", exe.display()).encode_utf16().chain([0]).collect();
+        let command: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, w!("Vesper"), REG_SZ.0, Some(command.as_ptr().cast()), (command.len() * 2) as u32) }
     } else {
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, w!("Vesper")) }

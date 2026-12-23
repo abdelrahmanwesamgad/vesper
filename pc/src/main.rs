@@ -1,4 +1,5 @@
 //! Vesper for Windows and Linux: talk to your computer and watch it work.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")] // no black window beside the avatar
 mod action;
 mod ai;
 mod canvas;
@@ -82,6 +83,8 @@ fn main() -> ExitCode {
     if args.is_empty() || args == ["listen"] {
         return ExitCode::from(ui::open(!args.is_empty()) as u8);
     }
+    #[cfg(windows)]
+    os::terminal();
     let (text, code) = match command(&args) {
         Ok(text) => (text, ExitCode::SUCCESS),
         Err(text) => (text, ExitCode::FAILURE),

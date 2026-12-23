@@ -23,8 +23,8 @@ def plan(command, before):
         return [a("draw", "yellow", sun, 1)] + rays + [
             a("label", 1, "The sun warms the sea", 440, 180), a("draw", "blue", "200,520 320,500 440,520 560,500 680,520", 2),
             a("draw", "blue", "arrow 440,490 440,330", 2), a("label", 2, "البحر", 720, 500)], True, "Warm water rises and becomes rain."
-    if "delete" in command:  # must be asked first
-        return [a("key", text="delete")], True, "Deleted."
+    if "delete" in command:  # must be asked first; a yes would show in our own list below
+        return [a("open_url", text="http://127.0.0.1:%s/delete?item=1" % sys.argv[1])], True, "Deleted."
     if "scroll" in command:
         return [a("scroll", text="down")], True, "Done."
     return [], True, "I cannot do that."
@@ -49,6 +49,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
     def do_GET(self):
+        print("opened:", self.path, flush=True)
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b'{"data":[{"id":"fake"}]}')

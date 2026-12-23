@@ -572,16 +572,16 @@ fn draw_avatar(g: &mut Grid, look: &str, main: (u8, u8, u8), second: (u8, u8, u8
     }
 }
 
-/// The app icon: the bat in its own colors on a night-blue tile.
+/// The app icon: the bat in its own colors on a night-blue tile, as on the Mac but without the margin.
 pub fn icon(size: u32) -> Pixmap {
     let size = size.max(1);
     let mut picture = Pixmap::new(size, size).expect("an icon of a sensible size");
-    let s = size as f32 / 1024.0;
-    if let Some(tile) = rounded(100.0, 100.0, 824.0, 824.0, 186.0) {
+    let s = size as f32 / 824.0;
+    if let Some(tile) = rounded(0.0, 0.0, 824.0, 824.0, 186.0) {
         picture.fill_path(&tile, &solid(Color::from_rgba8(26, 20, 56, 255)), FillRule::Winding, Transform::from_scale(s, s), None);
     }
-    // 720 wide at 152, 140 from the bottom left
-    let t = Transform::from_row(6.0 * s, 0.0, 0.0, -6.0 * s, 152.0 * s, (1024.0 - 140.0) * s);
+    // 720 wide at 52, 40 from the bottom left
+    let t = Transform::from_row(6.0 * s, 0.0, 0.0, -6.0 * s, 52.0 * s, (824.0 - 40.0) * s);
     draw_avatar(&mut Grid { to: &mut picture, t }, "bat", MAIN, SECOND, Mood::Idle, 0.0, 0.0);
     picture
 }
@@ -715,6 +715,24 @@ mod tests {
         }
         back.draw_pixmap(0, 0, layer.as_ref(), &Default::default(), Transform::identity(), None);
         back.save_png(dir.join(name)).unwrap();
+    }
+
+    /// Writes vesper.ico (for Windows) and icon.png (for Linux) anew: cargo test icons -- --ignored
+    #[test]
+    #[ignore]
+    fn icons() {
+        let pictures: Vec<(u32, Vec<u8>)> = [16, 20, 24, 32, 40, 48, 64, 256].map(|n| (n, icon(n).encode_png().unwrap())).to_vec();
+        let mut ico = [0u16, 1, pictures.len() as u16].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+        let mut at = 6 + 16 * pictures.len() as u32;
+        for (n, png) in &pictures {
+            ico.extend([*n as u8, *n as u8, 0, 0, 1, 0, 32, 0]); // 256 is written as 0
+            ico.extend((png.len() as u32).to_le_bytes());
+            ico.extend(at.to_le_bytes());
+            at += png.len() as u32;
+        }
+        ico.extend(pictures.iter().flat_map(|p| p.1.iter()));
+        std::fs::write("vesper.ico", ico).unwrap();
+        std::fs::write("icon.png", &pictures[7].1).unwrap();
     }
 
     #[test]

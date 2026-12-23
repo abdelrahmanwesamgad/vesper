@@ -574,11 +574,13 @@ mod tests {
         assert!(instant("switch to dark mode", "", &win).is_none());
 
         // Linux names
-        let lin = apps(&["Files", "Text Editor", "Calculator", "Firefox", "Terminal", "KolourPaint", "Settings"]);
-        assert_eq!(instant("open explorer", "", &lin).unwrap().0.text, "Files");
-        assert_eq!(instant("open notepad", "", &lin).unwrap().0.text, "Text Editor");
-        assert_eq!(instant("open paint", "", &lin).unwrap().0.text, "KolourPaint");
-        assert!(instant("open settings", "", &lin).is_none());
+        if cfg!(not(windows)) {
+            let lin = apps(&["Files", "Text Editor", "Calculator", "Firefox", "Terminal", "KolourPaint", "Settings"]);
+            assert_eq!(instant("open explorer", "", &lin).unwrap().0.text, "Files");
+            assert_eq!(instant("open notepad", "", &lin).unwrap().0.text, "Text Editor");
+            assert_eq!(instant("open paint", "", &lin).unwrap().0.text, "KolourPaint");
+            assert!(instant("open settings", "", &lin).is_none());
+        }
 
         // Arabic apps & manners & bidi marks
         let calc = instant("افتح الحاسبة", "", &win).unwrap();

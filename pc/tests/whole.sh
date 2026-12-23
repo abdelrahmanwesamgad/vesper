@@ -26,21 +26,28 @@ shot 1-written
 check "puts the window on the left without an AI" 'grep -qi "left" "$OUT/left.txt" && ! grep -q "left" "$OUT/ai.txt"'
 shot 2-left
 "$V" do "please delete this" > "$OUT/delete.txt" 2>&1
-check "asks before it deletes, and does not without a yes" '! grep -q "Deleted" "$OUT/delete.txt"'
+check "asks before it opens a link that deletes, and does not without a yes" 'grep -q "needs your OK" "$OUT/delete.txt" && ! grep -q "/delete" "$OUT/ai.txt"'
 
 # the app itself
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
 sleep 6
 shot 3-bat
 check "stays open" 'kill -0 $APP'
-"$V" step '{"kind":"click_xy","x":'$BAT_X',"y":'"${BAT_Y:-36}"'}' > /dev/null 2>&1; sleep 1
-"$V" step '{"kind":"type","text":"draw how rain is made"}' > /dev/null 2>&1; sleep 1
-shot 4-bar
-"$V" step '{"kind":"key","text":"return"}' > /dev/null 2>&1; sleep 3
-shot 5-drawing
-sleep 9
+say() { # types a command into the box of the running app; the second word names a picture of the box
+  "$V" step '{"kind":"click_xy","x":'$BAT_X',"y":'"${BAT_Y:-36}"'}' > /dev/null 2>&1; sleep 1
+  "$V" step '{"kind":"type","text":"'"$1"'"}' > /dev/null 2>&1; sleep 1
+  [ -z "${2:-}" ] || shot "$2"
+  "$V" step '{"kind":"key","text":"return"}' > /dev/null 2>&1; }
+say "draw how rain is made" 4-bar; sleep 3
+shot 5-drawing; sleep 9
 shot 6-drawn
 check "the pretend AI was asked for the drawing" 'grep -q "rain" "$OUT/ai.txt"'
+say "please delete this"; sleep 3
+shot 7-question
+"$V" step '{"kind":"key","text":"esc"}' > /dev/null 2>&1; sleep 2
+shot 8-cancelled
+check "its question is answered with no by Esc" 'grep -q "please delete this -> Cancel" "$DATA/vesper.log" && ! grep -q "/delete" "$OUT/ai.txt"'
+check "is still open" 'kill -0 $APP'
 kill $APP $AI 2>/dev/null
 cp "$DATA/vesper.log" "$OUT/" 2>/dev/null
 exit $BAD

@@ -951,14 +951,14 @@ impl Windows {
         self.watching_escape = on;
         self.esc_was_down = false;
         if self.xi2_ok {
-            let mask = if on {
-                vec![xinput::XIEventMask::RAW_KEY_PRESS | xinput::XIEventMask::HIERARCHY]
-            } else {
-                vec![xinput::XIEventMask::from(0u32)]
-            };
+            let mask = |m: xinput::XIEventMask| vec![if on { m } else { xinput::XIEventMask::from(0u32) }];
+            // changes of the devices may only be watched for all of them together, else the server refuses everything
             let _ = self.conn.xinput_xi_select_events(
                 self.root,
-                &[xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask }],
+                &[
+                    xinput::EventMask { deviceid: xinput::Device::ALL.into(), mask: mask(xinput::XIEventMask::HIERARCHY) },
+                    xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: mask(xinput::XIEventMask::RAW_KEY_PRESS) },
+                ],
             );
             let _ = self.conn.flush();
         }
@@ -2013,7 +2013,7 @@ fn is_shortcut_event(wins: &Windows, win: xproto::Window, detail: u8, state: u16
 
 fn init_xinput2(conn: &RustConnection) -> (bool, Vec<u16>) {
     let ok = conn
-        .xinput_xi_query_version(2, 0)
+        .xinput_xi_query_version(2, 2) // with 2.0 no keys are reported while an app holds the keyboard
         .ok()
         .and_then(|c| c.reply().ok())
         .is_some_and(|r| r.major_version >= 2);

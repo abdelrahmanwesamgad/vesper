@@ -69,11 +69,13 @@ fn notepad_types_tiles_scrolls_and_is_photographed() {
 fn calculator_is_pressed_by_its_buttons() {
     open("Calculator");
     let screen = read();
-    for label in ["Seven", "Plus", "Five", "Equals"] {
+    // the calculator of Windows 11, and the old one of the server edition
+    let old = screen.text.contains("Button \"7\"");
+    for label in if old { ["7", "Add", "5", "Equals"] } else { ["Seven", "Plus", "Five", "Equals"] } {
         println!("{:?}", click(&element(&screen, "Button", label)).unwrap());
     }
     sleep(Duration::from_millis(500));
-    assert!(read().text.contains("Display is 12"));
+    assert!(read().text.contains(if old { "StaticText \"12\"" } else { "Display is 12" }));
     press("alt+f4").unwrap();
 }
 

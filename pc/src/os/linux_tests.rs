@@ -92,9 +92,17 @@ fn scrolls_and_takes_a_screenshot() {
     type_text(&(1..80).map(|n| format!("line {n}\n")).collect::<String>()).unwrap();
     sleep(ms(500));
     let display = display();
-    let before = screenshot(&display).unwrap();
+    let shot = |name: &str| {
+        let picture = screenshot(&display).unwrap();
+        if let Some(dir) = std::env::var_os("VESPER_PICTURES") {
+            std::fs::write(Path::new(&dir).join(name), &picture).unwrap();
+        }
+        picture
+    };
+    let before = shot("scroll-before.jpg");
     assert!(before.len() > 1000 && before.starts_with(&[0xff, 0xd8]));
-    scroll(false).unwrap();
+    read();
+    println!("{:?} at {:?} in {:?}", scroll(false), pointer(), front()); // up: after typing the end is in view
     sleep(ms(800));
-    assert_ne!(screenshot(&display).unwrap(), before);
+    assert!(shot("scroll-after.jpg") != before, "nothing moved");
 }
