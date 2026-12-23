@@ -132,7 +132,7 @@ func streamedActions(_ text: String) -> [Action] {
 let schema = """
 {"type":"object","additionalProperties":false,"required":["actions","done","say"],"properties":{
 "actions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","target","text","x","y"],"properties":{
-"kind":{"type":"string","enum":["open_app","open_url","click","click_xy","type","key","wait","highlight","label","draw","confirm","scroll"]},
+"kind":{"type":"string","enum":["open_app","open_url","click","click_link","click_xy","type","key","wait","highlight","label","draw","confirm","scroll"]},
 "target":{"anyOf":[{"type":"integer"},{"type":"string"}]},"text":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"}}}},
 "done":{"type":"boolean"},"say":{"type":"string"}}}
 """
@@ -143,6 +143,8 @@ Terminal is an app like any other: when asked to, type the command there and pre
 Actions run in order, then you see the new screen; ids from an earlier SCREEN are no longer valid. Unused fields: 0 or "".
 - open_app: text = app name. open_url: text = http(s) URL (fastest way to reach a site or search).
 - click: target = element id from SCREEN. click_xy: x,y on the attached screenshot (only when no element fits).
+- click_link: text = the name of a link on the web page in front. It finds the link anywhere on the page, also when SCREEN does
+  not list it, so never search or scroll for a link. It may follow open_url in the same plan.
 - type: text is typed into the focused field. key: text like "return", "cmd+n", "tab", "esc",
   "volumeup", "volumedown", "mute", "unmute", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack".
 - wait: give an app time to react. open_url needs none: the next step waits for the page by itself.
@@ -478,8 +480,8 @@ func parseKey(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     return (code, flags)
 }
 
-/// The web page in the front window of an app; nil without one. loaded is nil when the browser does not tell.
-func webPage(_ pid: pid_t = keyboardPid()) -> (url: String, loaded: Bool?)? {
+/// The web page in the front window of an app; nil without one.
+func webArea(_ pid: pid_t = keyboardPid()) -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) // Chrome shows no page without it
     guard let window = attr(app, kAXFocusedWindowAttribute) else { return nil }
@@ -488,11 +490,34 @@ func webPage(_ pid: pid_t = keyboardPid()) -> (url: String, loaded: Bool?)? {
     while next < queue.count, next < 400, Date() < limit {
         let e = queue[next]
         next += 1
-        if attr(e, kAXRoleAttribute) as? String == "AXWebArea" { return ((attr(e, "AXURL") as? URL)?.absoluteString ?? "", attr(e, "AXLoaded") as? Bool) }
+        if attr(e, kAXRoleAttribute) as? String == "AXWebArea" { return e }
         queue += attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
     return nil
 }
+/// loaded is nil when the browser does not tell.
+func webPage(_ pid: pid_t = keyboardPid()) -> (url: String, loaded: Bool?)? {
+    webArea(pid).map { ((attr($0, "AXURL") as? URL)?.absoluteString ?? "", attr($0, "AXLoaded") as? Bool) }
+}
+
+/// Which of these links is meant: one with exactly this name, else the shortest that contains it. A label can hold several names, "Titan | Titan (moon)".
+func bestLink(_ name: String, _ labels: [String]) -> Int? {
+    func plain(_ s: String) -> String { oneLine(s).trimmingCharacters(in: .whitespaces).lowercased() }
+    let want = plain(name), have = labels.map(plain)
+    if want.isEmpty { return nil }
+    return have.firstIndex { $0.components(separatedBy: " | ").contains(want) } ?? have.indices.filter { have[$0].contains(want) }.min { have[$0].count < have[$1].count }
+}
+
+/// A link of the page in front by its name. The browser searches, which takes milliseconds on pages far too long to read.
+func findLink(_ name: String) -> Element? {
+    guard let page = webArea() else { return nil }
+    var out: CFTypeRef?
+    let query: [String: Any] = ["AXSearchKey": "AXLinkSearchKey", "AXSearchText": name, "AXResultsLimit": 50, "AXDirection": "AXDirectionNext"]
+    guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, query as CFDictionary, &out) == .success else { return nil }
+    let links = out as? [AXUIElement] ?? [], labels = links.map { meaning($0) }
+    return bestLink(name, labels).map { Element(ax: links[$0], label: String(oneLine(labels[$0]).prefix(100))) }
+}
+
 /// A page that was just opened. Only the next step waits for it, so a command that ends with opening a page answers at once.
 final class Opening {
     private var from: (url: String, to: String, browser: String, at: Date)?
@@ -1026,6 +1051,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         let plan: Plan?
         func ask() throws -> Plan? {
             try Codex.shared.plan(prompt, image: image, talk: talk, abandoned: { gate?.dropped == true || cancel.isSet }) { a in
+                var a = a, elements = screen.elements
                 if !go() { return false }
                 if a.kind != "open_url", opening.wait(until: interrupted) { place = keyboardPid() }
                 if cancel.isSet || !inbox.isEmpty { return false }
@@ -1034,9 +1060,18 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     history.append("NOT done: \(a.kind) after opening something, \(failed!)")
                     return false
                 }
+                if a.kind == "click_link" { // from here on a click like any other, with the same questions
+                    guard let link = findLink(a.text) else {
+                        failed = "no link named “\(a.text)” on this page"
+                        history.append("FAILED: " + oneLine(failed!))
+                        return false
+                    }
+                    elements.append(link)
+                    a = Action(kind: "click", target: elements.count - 1, text: "", x: 0, y: 0)
+                }
                 // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
                 if a.kind == "confirm" { announced = a.text; return true }
-                let at = frontPlace(), step = nextStep(a, screen.elements, area.origin)
+                let at = frontPlace(), step = nextStep(a, elements, area.origin)
                 var risk = stepRisk(a, step, at.app, at.window)
                 if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
@@ -1047,7 +1082,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     return false
                 }
                 acted = true
-                let r = perform(a, screen.elements, cancel, area.origin)
+                let r = perform(a, elements, cancel, area.origin)
                 if a.kind == "open_url" || (a.kind == "open_app" && keyboardPid() != place) { opened = true }
                 place = keyboardPid()
                 history.append(oneLine(r.ok ? r.note : "FAILED: " + r.note))
@@ -1931,6 +1966,9 @@ func selftest() {
     precondition(keySends(" Return ", app: "WhatsApp", window: "") && keySends("cmd + enter", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
     precondition(parseKey("Backspace")!.0 == 51 && parseKey("cmd + Left Arrow")! == (123, .maskCommand) && parseKey("page_down")!.0 == 121)
     precondition(mediaKey("Volume Down") == 1 && mediaKey("play/pause") == 16 && mediaKey("return") == nil && mediaKey("m") == nil)
+    precondition(bestLink("ganymede", ["Osiris", "List of craters on Ganymede", " Ganymede"]) == 2 && bestLink("Craters", ["Osiris", "List of craters on Ganymede", "Craters list"]) == 2)
+    precondition(bestLink("Titan", ["Titans | Titans", "Titan | Titan (moon)"]) == 1)
+    precondition(bestLink("Titan", ["Osiris"]) == nil && bestLink(" ", ["Osiris"]) == nil)
     precondition(parseKey("hyper+n") == nil && parseKey("banana") == nil)
     precondition(isRisky("Send message") && isRisky("حذف الكل") && !isRisky("Sender settings") && !isRisky("New note"))
     let plan = try! JSONDecoder().decode(Plan.self, from: Data(#"{"actions":[{"kind":"key","target":0,"text":"cmd+n","x":0,"y":0}],"done":false,"say":""}"#.utf8))

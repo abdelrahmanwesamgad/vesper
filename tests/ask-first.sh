@@ -37,6 +37,11 @@ page=$("$V" --screen)
 grep -qE "result (PAID|DELETED|POSTED)" <<<"$page" && { echo "WRONG page: a risky button was pressed"; bad=1; }
 grep -q "result bold" <<<"$page" || { echo "WRONG a harmless button: it was not pressed"; head -30 <<<"$page"; bad=1; }
 
+check "a link by its name" quiet '[{"kind":"click_link","text":"moon"}]'
+"$V" --screen | grep -q "result moon$" || { echo "WRONG a link by its name: another link was pressed, or none"; "$V" --screen | grep result; bad=1; }
+check "a risky link by its name" asks '[{"kind":"click_link","text":"unsubscribe"}]' "Unsubscribe"
+"$V" --screen | grep -q "result LEFT" && { echo "WRONG a risky link by its name: it was pressed"; bad=1; }
+
 # a click planned for the window that was in front before another app opened
 open -a Safari "$PWD/page.html"; await "nothing yet"
 check "a click from the window before" quiet '[{"kind":"open_app","text":"Finder"},{"kind":"click","at":"Button Bold"}],[{"kind":"open_app","text":"Finder"}]'
