@@ -111,6 +111,11 @@ fn wrapped(f: &mut Fonts, text: &str, size: f32, weight: Weight, room: f32) -> V
 
 /// "Vesper wants to: …" with its two buttons; the areas (x, y, w, h in points) are Cancel and Allow.
 pub fn question(what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
+    question_in(crate::texts::language(), what, scale)
+}
+
+fn question_in(language: &str, what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
+    let tr = |text| crate::texts::translate(language, text);
     let short: String = what.chars().take(400).collect();
     let f = &mut *fonts();
     let (w, room) = (420.0, 372.0);
@@ -121,8 +126,8 @@ pub fn question(what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
     let mut picture = picture(w, h, scale);
     let mut s = sheet(&mut picture, scale);
     s.fill(rounded(0.0, 0.0, w, h, 18.0), Color::from_rgba8(BACK.0, BACK.1, BACK.2, 250));
-    let title = shape(f, &crate::texts::tr("Vesper wants to:"), 15.0, Weight::BOLD);
-    s.text(f, &title, (24.0, 20.0), WHITE);
+    let title = shape(f, &tr("Vesper wants to:"), 15.0, Weight::BOLD);
+    s.text(f, &title, (if language == "ar" { w - 24.0 - title.width } else { 24.0 }, 20.0), WHITE);
     let rtl = right_to_left(&lines);
     for (n, line) in lines.iter().enumerate() {
         let shaped = shape(f, line, 14.0, Weight::NORMAL);
@@ -130,7 +135,7 @@ pub fn question(what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
         s.text(f, &shaped, (x, 48.0 + n as f32 * 20.0), WHITE);
     }
     // Cancel stands out: it is what Return and Esc do
-    for ((x, y, bw, bh), name, color, ink) in [(buttons[0], crate::texts::tr("Cancel"), Color::WHITE, (31, 23, 64)), (buttons[1], crate::texts::tr("Allow"), Color::from_rgba8(92, 79, 140, 255), (255, 255, 255))] {
+    for ((x, y, bw, bh), name, color, ink) in [(buttons[0], tr("Cancel"), Color::WHITE, (31, 23, 64)), (buttons[1], tr("Allow"), Color::from_rgba8(92, 79, 140, 255), (255, 255, 255))] {
         s.fill(rounded(x, y, bw, bh, 9.0), color);
         let name = shape(f, &name, 13.0, Weight::SEMIBOLD);
         s.text(f, &name, (x + (bw - name.width) / 2.0, y + 6.0), cosmic_text::Color::rgb(ink.0, ink.1, ink.2));
@@ -158,6 +163,12 @@ mod tests {
         for l in wrapped(f, &format!("https://example.com/{} and so on", "a".repeat(300)), 14.0, Weight::NORMAL, 372.0) {
             assert!(shape(f, &l, 14.0, Weight::NORMAL).width <= 373.0, "{l}");
         }
+        for (l, ..) in crate::texts::LANGUAGES {
+            for button in ["Cancel", "Allow"].map(|b| crate::texts::translate(l, b)) {
+                let wide = shape(f, &button, 13.0, Weight::SEMIBOLD).width;
+                assert!(wide <= 84.0, "{l}: {button} is {wide} wide");
+            }
+        }
         assert_eq!(wrapped(f, "one\n\ntwo", 14.0, Weight::NORMAL, 372.0), ["one", "two"]);
     }
 
@@ -177,6 +188,10 @@ mod tests {
             ("bat", avatar("bat", "", "", Mood::Listening, 0.4, 0.6, 128)),
         ] {
             p.save_png(to.join(format!("{name}.png"))).unwrap();
+        }
+        for (l, ..) in crate::texts::LANGUAGES {
+            let what = crate::texts::translate(l, "delete the selection in Firefox");
+            question_in(l, &what, 2.0).0.save_png(to.join(format!("question-{l}.png"))).unwrap();
         }
     }
 }
