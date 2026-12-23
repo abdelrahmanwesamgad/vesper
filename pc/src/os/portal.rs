@@ -104,6 +104,24 @@ fn waiting(pipe: zbus::zvariant::OwnedFd) -> std::fs::File {
     pipe.into()
 }
 
+/// What an app hands over within a second, up to 50 MB. The pipe is closed in any case: while it is open, the next read is
+/// an error for GNOME, over which its portal (up to 49) crashes and takes every permission with it.
+fn read_all(mut from: std::fs::File) -> Option<Vec<u8>> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let (until, mut content, mut piece) = (Instant::now() + Duration::from_secs(1), vec![], [0; 1 << 16]);
+    while content.len() < 50_000_000 {
+        let left = until.checked_duration_since(Instant::now())?;
+        let left = Timespec { tv_sec: left.as_secs() as _, tv_nsec: left.subsec_nanos() as _ };
+        if poll(&mut [PollFd::new(&from, PollFlags::IN)], Some(&left)).is_ok_and(|n| n > 0) {
+            match std::io::Read::read(&mut from, &mut piece).ok()? {
+                0 => return Some(content),
+                n => content.extend_from_slice(&piece[..n]),
+            }
+        }
+    }
+    None
+}
+
 /// Answers the apps that paste, as long as the permission lasts.
 async fn serve(conn: zbus::Connection, session: OwnedObjectPath, board: Arc<Board>, mut signals: zbus::proxy::SignalStream<'static>) {
     while let Some(message) = signals.next().await {
@@ -513,12 +531,7 @@ impl Door {
             }
             let from = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionRead", &(&self.session, &kind)).await;
             let Some(from) = from.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok()) else { continue };
-            let from = waiting(from);
-            let read = tokio::task::spawn_blocking(move || {
-                let mut content = vec![];
-                std::io::Read::read_to_end(&mut std::io::Read::take(from, 50_000_000), &mut content).ok().map(|_| content)
-            });
-            if let Ok(Ok(Some(content))) = tokio::time::timeout(Duration::from_secs(1), read).await {
+            if let Ok(Some(content)) = tokio::task::spawn_blocking(move || read_all(waiting(from))).await {
                 all.insert(kind, content.into());
             }
         }
@@ -527,6 +540,11 @@ impl Door {
         }
         lock(&board.theirs).clear();
         Some(all)
+    }
+
+    /// The user can keep the clipboard back in the desktop's dialog, and some desktops do not have it to give.
+    pub fn pastes(&self) -> bool {
+        self.board.is_some()
     }
 
     /// Puts a text in with the paste keys of the app. What was on the clipboard comes back once no more text follows.
@@ -580,11 +598,19 @@ impl Door {
         let Monitor { stream, at, size } = monitor().ok_or("I may not use the mouse: no monitor is shared with me.")?;
         Self::run(async {
             let (w, h) = pixels(&self.conn, at).await.unwrap_or(size);
+            let (x, y) = (x * w as f64, y * h as f64);
+            // The portal ends the permission over a place beyond the size it tells of, which on an enlarged screen may be less
+            // than the pixels: the rest of the way is a move, and those count like that size.
+            let near = (x.min(size.0 as f64 - 1.0), y.min(size.1 as f64 - 1.0));
+            let rest = ((x - near.0) * size.0 as f64 / w as f64, (y - near.1) * size.1 as f64 / h as f64);
             // Down first: a pointer that leaves GNOME's top corner slantwise presses against it, which opens the overview.
             self.send("NotifyPointerMotion", (&self.session, Options::new(), 0.0, 90.0)).await?;
             // twice: at any other edge that holds the pointer the first move goes only along it
             for _ in 0..2 {
-                self.send("NotifyPointerMotionAbsolute", (&self.session, Options::new(), stream, x * w as f64, y * h as f64)).await?;
+                self.send("NotifyPointerMotionAbsolute", (&self.session, Options::new(), stream, near.0, near.1)).await?;
+            }
+            if rest != (0.0, 0.0) {
+                self.send("NotifyPointerMotion", (&self.session, Options::new(), rest.0, rest.1)).await?;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
             // the left button, as the kernel counts them
@@ -603,6 +629,19 @@ mod tests {
         let second = super::Monitor { stream: 1, at: (1280, 0), size: (1024, 768) };
         assert!(second.is(&area(1280.0, 0.0, 1024.0, 768.0)) && !second.is(&area(0.0, 0.0, 1280.0, 800.0)));
         assert!(second.is(&area(2560.0, 0.0, 2048.0, 1536.0))); // counted twice as fine
+    }
+
+    #[test]
+    fn lets_go_of_an_app_that_does_not_answer() {
+        let read = |from: std::io::PipeReader| super::read_all(std::os::fd::OwnedFd::from(from).into());
+        let (from, mut to) = std::io::pipe().unwrap();
+        std::io::Write::write_all(&mut to, b"half").unwrap();
+        assert_eq!(read(from), None);
+        assert!(std::io::Write::write_all(&mut to, b"the rest").is_err()); // closed
+        let (from, mut to) = std::io::pipe().unwrap();
+        std::io::Write::write_all(&mut to, b"all of it").unwrap();
+        drop(to);
+        assert_eq!(read(from).unwrap(), b"all of it");
     }
 
     #[test]

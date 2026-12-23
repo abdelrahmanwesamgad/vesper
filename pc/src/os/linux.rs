@@ -1411,16 +1411,20 @@ fn gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"))
 }
 
-fn layout_now() -> Layout {
+fn layout_now(door: &portal::Door) -> Layout {
     if !gnome() {
         return Layout::Latin;
     }
+    // GNOME starts ibus wherever it is installed
+    let ibus = || std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|p| std::fs::read(p.path().join("comm")).is_ok_and(|name| name == b"ibus-daemon\n"));
     let out = command("gsettings").args(["list-recursively", "org.gnome.desktop.input-sources"]).stdout(Stdio::piped()).output();
-    out.map_or(Layout::Latin, |o| layout_in(&String::from_utf8_lossy(&o.stdout)))
+    out.map_or(Layout::Latin, |o| layout_in(&String::from_utf8_lossy(&o.stdout), ibus(), door.pastes()))
 }
 
-/// "org.gnome.desktop.input-sources sources [('xkb', 'us'), ('xkb', 'rs+latin')]", and the like for the other settings
-fn layout_in(settings: &str) -> Layout {
+/// "org.gnome.desktop.input-sources sources [('xkb', 'us'), ('xkb', 'rs+latin')]", and the like for the other settings.
+/// GNOME writes down which one the user has switched to, but only while ibus runs, and not when each window has its own.
+/// Otherwise any may be on: what works with all of them needs the clipboard; without that the likely one has to do.
+fn layout_in(settings: &str, ibus: bool, pastes: bool) -> Layout {
     let read = |key: &str| settings.lines().find_map(|l| l.split_once(' ')?.1.strip_prefix(key)?.strip_prefix(' ')).unwrap_or_default();
     let list = |key| {
         let words: Vec<&str> = read(key).split('\'').skip(1).step_by(2).collect();
@@ -1429,10 +1433,9 @@ fn layout_in(settings: &str) -> Layout {
     let all = list("sources");
     let english = |s: &&(String, String)| s.0 == "xkb" && !letter_places(&s.1).is_empty();
     let other = || Layout::Other(all.iter().find(english).map_or("us".into(), |s| s.1.clone()));
-    // the last one the user has switched to is on; GNOME writes it down only while ibus runs, and not when each window has its own
-    let on = list("mru-sources").into_iter().find(|s| all.contains(s)).filter(|_| read("per-window") != "true");
+    let on = list("mru-sources").into_iter().find(|s| all.contains(s));
     match on.as_ref().or(all.first()) {
-        _ if on.is_none() && !all.iter().all(|s| english(&s)) && all.len() > 1 => other(),
+        _ if pastes && (!ibus || read("per-window") == "true") && all.len() > 1 && !all.iter().all(|s| english(&s)) => other(),
         Some((kind, _)) if kind == "ibus" => Layout::Method,
         Some(s) if !english(&s) => other(),
         _ => Layout::Latin,
@@ -1500,7 +1503,7 @@ fn key_on(layout: &Layout, sym: u32) -> (Key, bool) {
 }
 
 fn press_through(door: &portal::Door, mods: &[u32], sym: u32) -> Result<(), String> {
-    let (key, shift) = key_on(&layout_now(), sym);
+    let (key, shift) = key_on(&layout_now(door), sym);
     if shift && !mods.contains(&SHIFT) { door.stroke(&[mods, &[SHIFT]].concat(), key) } else { door.stroke(mods, key) }
 }
 
@@ -1509,7 +1512,7 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
     let now = front();
     let terminal = crate::risk::is_terminal(&now.app);
     // in a terminal every line would run on its own, and some terminals take shift+return for something else
-    let layout = layout_now();
+    let layout = layout_now(door);
     let whole = !text.is_ascii() || layout != Layout::Latin;
     if whole || (terminal && text.contains('\n')) {
         let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }, key_on(&layout, 'v' as u32).0);
@@ -2028,7 +2031,7 @@ fn overview(open: bool) -> bool {
 /// Finds an app by name in GNOME's search, and presses Return.
 fn search_for(door: &std::sync::Arc<portal::Door>, name: &str) -> Result<(), String> {
     sleep(ms(600)); // it slides in
-    if layout_now() == Layout::Latin {
+    if layout_now(door) == Layout::Latin {
         for c in name.chars() {
             door.stroke(&[], Key::Sym(keysym(c)))?;
         }
@@ -2660,19 +2663,21 @@ mod tests {
 
     #[test]
     fn letters_on_another_keyboard() {
-        let on = |sources: &str, last: &str, own: bool| {
+        let settings = |sources: &str, last: &str, own: bool| {
             let line = |key: &str, value: &str| format!("org.gnome.desktop.input-sources {key} {value}\n");
-            layout_in(&(line("mru-sources", last) + &line("per-window", &own.to_string()) + &line("sources", sources)))
+            line("mru-sources", last) + &line("per-window", &own.to_string()) + &line("sources", sources)
         };
+        let on = |sources: &str, last: &str| layout_in(&settings(sources, last, false), true, true);
         let (two, none) = ("[('xkb', 'us'), ('xkb', 'ara')]", "@a(ss) []");
         let other = |own: &str| Layout::Other(own.into());
-        assert_eq!((on(two, "[('xkb', 'ara'), ('xkb', 'us')]", false), on(two, two, false)), (other("us"), Layout::Latin));
-        // it may be the Arabic one: what works with both is right
-        assert_eq!((on(two, none, false), on(two, two, true)), (other("us"), other("us")));
-        assert_eq!((on("[('xkb', 'ara')]", none, false), on("[('xkb', 'us'), ('xkb', 'rs+latin')]", none, false), layout_in("")), (other("us"), Layout::Latin, Layout::Latin));
-        assert_eq!(on("[('xkb', 'ru'), ('xkb', 'fr')]", "[('xkb', 'ru')]", false), other("fr"));
-        let words = "[('xkb', 'us'), ('ibus', 'mozc-jp')]";
-        assert_eq!((on(words, "[('ibus', 'mozc-jp')]", false), on(words, none, false)), (Layout::Method, other("us")));
+        // the user has switched to it, has not switched, or has another one now than those two
+        assert_eq!((on(two, "[('xkb', 'ara'), ('xkb', 'us')]"), on(two, two), on(two, none), on(two, "[('xkb', 'fr')]")), (other("us"), Layout::Latin, Layout::Latin, Layout::Latin));
+        assert_eq!((on("[('xkb', 'ara')]", none), on("[('xkb', 'us'), ('xkb', 'rs+latin')]", none), layout_in("", true, true)), (other("us"), Layout::Latin, Layout::Latin));
+        assert_eq!(on("[('xkb', 'ru'), ('xkb', 'fr')]", "[('xkb', 'ru')]"), other("fr"));
+        assert_eq!(on("[('xkb', 'us'), ('ibus', 'mozc-jp')]", "[('ibus', 'mozc-jp')]"), Layout::Method);
+        // nobody has written it down: it may be the Arabic one, and what works with both is right if there is a clipboard
+        let unsure = |own: bool, ibus: bool, pastes: bool| layout_in(&settings(two, two, own), ibus, pastes);
+        assert_eq!((unsure(true, true, true), unsure(false, false, true), unsure(true, false, false)), (other("us"), other("us"), Layout::Latin));
 
         assert_eq!(places_in("<AC01> = 38; <AD01> = 24; key <AC01> { [ q, Q ] }; key <AD01> { type= \"X\", symbols[Group1]= [ a, A ] };"), [('q', 30), ('a', 16)]);
         assert!(places_in("<AC01> = 38; key <AC01> { [ Arabic_sheen, backslash, a ] };").is_empty());
