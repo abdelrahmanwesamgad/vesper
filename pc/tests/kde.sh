@@ -62,8 +62,6 @@ wl-paste -n > "$OUT/clip-1.txt" 2>&1
 check "gives the clipboard back" '[ "$(cat "$OUT/clip-1.txt")" = "what was there" ]'
 step '{"kind":"key","text":"ctrl+a"}' '{"kind":"key","text":"ctrl+c"}'; sleep 1; wl-paste -n > "$OUT/clip-2.txt" 2>&1
 check "copies with ctrl+a and ctrl+c" 'grep -qx "second line" "$OUT/clip-2.txt" && grep -qxF "مرحبا بالعالم 😀 é" "$OUT/clip-2.txt"'
-step '{"kind":"key","text":"ctrl+a"}' '{"kind":"key","text":"delete"}'; step '{"kind":"type","text":"مرحبا 😀"}' '{"kind":"type","text":" é 😀 end"}'; step '{"kind":"key","text":"ctrl+s"}'; sleep 2; cp "$OUT/note.txt" "$OUT/note-3.txt"
-check "adds nothing of its own to letters that take more than one byte" '[ "$(cat "$OUT/note-3.txt")" = "مرحبا 😀 é 😀 end" ]'
 kwin /Layouts KeyboardLayouts.setLayout 1 > "$OUT/layout.txt"
 step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"English, while Arabic is on"}'; step '{"kind":"key","text":"ctrl+s"}'; sleep 2; cp "$OUT/note.txt" "$OUT/note-2.txt"
 kwin /Layouts KeyboardLayouts.getLayout >> "$OUT/layout.txt"; kwin /Layouts KeyboardLayouts.setLayout 0 >> "$OUT/layout.txt"
@@ -116,6 +114,10 @@ check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 
 # the way people use it: a click on the bat, a typed command, and a pretend AI answers
 check "the app itself stays open" 'kill -0 $APP'
+step '{"kind":"key","text":"ctrl+a"}' '{"kind":"key","text":"delete"}'
+for _ in 1 2; do step '{"kind":"click_xy","x":640,"y":36}'; sleep 1; step '{"kind":"type","text":"write hello"}'; step "$RETURN"; sleep 5; done
+step '{"kind":"key","text":"ctrl+s"}'; sleep 2; cp "$OUT/note.txt" "$OUT/note-3.txt"
+check "writes Arabic and a smiley where nothing is selected, and nothing else" '[ "$(cat "$OUT/note-3.txt")" = "Hello from Vesper, مرحبا 😀Hello from Vesper, مرحبا 😀" ]'
 step '{"kind":"key","text":"ctrl+a"}'
 step '{"kind":"click_xy","x":640,"y":36}'; sleep 1
 step '{"kind":"type","text":"draw how rain is made"}'; PLAIN=$OUT/seen-$SEEN.jpg; step "$RETURN"; sleep 10; look drawing
@@ -125,7 +127,7 @@ step '{"kind":"click_xy","x":300,"y":400}'; step '{"kind":"type","text":"through
 check "clicks go through the drawing" 'grep -q "through the drawing" "$OUT/through.txt"'
 kill $APP; sleep 1
 check "the desktop asked only once for each" '[ "$(grep -c "presses Approve" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses OK" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-for f in monitors asks person look steps ai app picture editor note-1 clip-1 clip-2 note-2 note-3 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows through; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
+for f in monitors asks person look steps ai app picture editor note-1 clip-1 clip-2 note-2 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows note-3 through; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
 echo "=== log"; cat "$DATA/vesper.log"; echo "=== kwin"; tail -n 60 "$OUT/kwin.txt"
 kill $(jobs -p) 2> /dev/null; pkill -x "kcalc|kwrite|konsole"
 exit $BAD
