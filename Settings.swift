@@ -1,5 +1,6 @@
 // The settings page.
 import SwiftUI
+import Speech
 import UniformTypeIdentifiers
 
 enum SettingsWindow {
@@ -16,6 +17,16 @@ enum SettingsWindow {
             for menu in [NSMenu(), file, edit] { bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = menu }
             NSApp.mainMenu = bar
         }
+    }
+    /// The page as a picture, for the README and to look at every language; nothing appears on the screen.
+    static func picture(to file: String) {
+        _ = NSApplication.shared
+        let view = NSHostingView(rootView: SettingsPage(app: nil).frame(height: 900)), w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        w.contentView = view
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
     }
     static func show(_ app: App) {
         if !NSApp.isActive { front = NSWorkspace.shared.frontmostApplication }
@@ -58,7 +69,7 @@ struct SettingsPage: View {
     @AppStorage("avatar") private var avatar = Avatar.bat.rawValue
     @AppStorage("color") private var color = Look.usual.main
     @AppStorage("color2") private var color2 = Look.usual.second
-    @AppStorage("locale") private var locale = "en-US"
+    @AppStorage("locale") private var locale = Texts.locale
     @AppStorage("shortcut") private var shortcut = 0
     @AppStorage("byName") private var byName = false
     @AppStorage("hideBat") private var hidden = false
@@ -78,7 +89,7 @@ struct SettingsPage: View {
     }
     var body: some View {
         Form {
-            Section("Looks") {
+            Section(tr("Looks")) {
                 HStack(spacing: 10) {
                     ForEach(Avatar.allCases, id: \.rawValue) { a in
                         Button { if a != .picture || Look.picture != nil { avatar = a.rawValue } else { choose() } } label: {
@@ -89,56 +100,64 @@ struct SettingsPage: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 6)
                             .background(RoundedRectangle(cornerRadius: 10).fill(avatar == a.rawValue ? Color(nsColor: Look.color(color)).opacity(0.25) : .clear))
                             .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel("Avatar: \(a.title)").accessibilityAddTraits(avatar == a.rawValue ? .isSelected : [])
+                        }.buttonStyle(.plain).accessibilityLabel(tr("Avatar: \(a.title)")).accessibilityAddTraits(avatar == a.rawValue ? .isSelected : [])
                     }
                 }
-                if avatar == Avatar.picture.rawValue { Button("Choose another picture…") { choose() } }
-                ColorPicker("Main color (avatar and pointer)", selection: hex($color), supportsOpacity: false)
-                ColorPicker("Second color", selection: hex($color2), supportsOpacity: false)
-                if color != Look.usual.main || color2 != Look.usual.second { Button("Original colors") { color = Look.usual.main; color2 = Look.usual.second } }
-                Toggle("Show the avatar", isOn: Binding(get: { !hidden }, set: { if $0 == hidden { app?.toggleBat() } }))
+                if avatar == Avatar.picture.rawValue { Button(tr("Choose another picture…")) { choose() } }
+                ColorPicker(tr("Main color (avatar and pointer)"), selection: hex($color), supportsOpacity: false)
+                ColorPicker(tr("Second color"), selection: hex($color2), supportsOpacity: false)
+                if color != Look.usual.main || color2 != Look.usual.second { Button(tr("Original colors")) { color = Look.usual.main; color2 = Look.usual.second } }
+                Toggle(tr("Show the avatar"), isOn: Binding(get: { !hidden }, set: { if $0 == hidden { app?.toggleBat() } }))
             }
-            Section("Talking") {
-                Toggle("Start when I say “Hey Vesper”", isOn: $byName).onChange(of: byName) { if !byName { app?.stopDozing() } }
+            Section(tr("Talking")) {
+                Toggle(tr("Start when I say “Hey Vesper”"), isOn: $byName).onChange(of: byName) { if !byName { app?.stopDozing() } }
                 if byName {
                     LabeledContent {
-                        Button(lessonText == nil ? "Teach it" : "Stop") {
+                        Button(tr(lessonText == nil ? "Teach it" : "Stop")) {
                             if lessonText != nil { app?.stopTeaching(); lessonText = nil } else { app?.teach { lessonText = $0; learned = learnedNames } }
                         }
-                        if !learned.isEmpty, lessonText == nil { Button("Forget") { UserDefaults.standard.removeObject(forKey: "learnedNames"); learned = [] } }
+                        if !learned.isEmpty, lessonText == nil { Button(tr("Forget")) { UserDefaults.standard.removeObject(forKey: "learnedNames"); learned = [] } }
                     } label: {
-                        Text("Teach it your voice")
-                        Text(lessonText ?? (learned.isEmpty ? "Say “Hey Vesper”, or any name you like, four times." : "It knows: " + learned.map { "“\($0)”" }.joined(separator: ", ")))
+                        Text(tr("Teach it your voice"))
+                        Text(lessonText ?? (learned.isEmpty ? tr("Say “Hey Vesper”, or any name you like, four times.") : tr("It knows: " + learned.map { "“\($0)”" }.joined(separator: ", "))))
                     }
                 }
-                if byName { Text("The microphone stays on. What it hears stays on this Mac until you say the name. Not with a Bluetooth microphone.").font(.caption).foregroundStyle(.secondary) }
-                Picker("I speak", selection: $locale) { Text("English").tag("en-US"); Text("العربية").tag("ar-SA") }
-                    .onChange(of: locale) { app?.stopDozing() } // it opens again in that language
-                Picker("Shortcut", selection: $shortcut) { ForEach(App.shortcuts.indices, id: \.self) { Text(App.shortcuts[$0].0).tag($0) } }
+                if byName { Text(tr("The microphone stays on. What it hears stays on this Mac until you say the name. Not with a Bluetooth microphone.")).font(.caption).foregroundStyle(.secondary) }
+                Picker(tr("I speak"), selection: $locale) {
+                    ForEach(Texts.languages, id: \.1) { Text(Texts.name($0.0)).tag($0.1) }
+                    Divider()
+                    ForEach(Texts.others, id: \.self) { Text(Texts.name($0)).tag($0) }
+                }
+                    .onChange(of: locale) { app?.stopDozing(); app?.nameMenu() } // it opens again in that language
+                if byName, SFSpeechRecognizer(locale: Locale(identifier: locale))?.supportsOnDeviceRecognition != true {
+                    Text(tr("This Mac can hear the name in this language only after you add the language under System Settings, Keyboard, Dictation.")).font(.caption).foregroundStyle(.orange)
+                }
+                Picker(tr("Shortcut"), selection: $shortcut) { ForEach(App.shortcuts.indices, id: \.self) { Text(App.shortcuts[$0].0).tag($0) } }
                     .onChange(of: shortcut) { app?.registerHotkey() }
             }
-            Section("AI") {
-                Picker("Thinks with", selection: $ai) { ForEach(AI.allCases, id: \.self) { a in Text(a.title + (a.installed ? "" : " – not installed")).tag(a) } }
+            Section(tr("AI")) {
+                Picker(tr("Thinks with"), selection: $ai) { ForEach(AI.allCases, id: \.self) { a in Text(a.installed ? a.title : tr(a.title + " – not installed")).tag(a) } }
                     .onChange(of: ai) { old, _ in UserDefaults.standard.set(ai.rawValue, forKey: "ai"); app?.switchAI(from: old) }
                 if ai == .web {
-                    TextField("Address", text: $address, prompt: Text(WebAI.home))
-                    TextField("Model", text: $model, prompt: Text("the name of the model"))
-                    SecureField("Key", text: $key, prompt: Text("none needed on this Mac")).onChange(of: key) { WebAI.key = key.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    Text("Any AI with an OpenAI-style address, for example Ollama, LM Studio or OpenRouter. The key is kept in the Keychain.").font(.caption).foregroundStyle(.secondary)
+                    TextField(tr("Address"), text: $address, prompt: Text(WebAI.home))
+                    TextField(tr("Model"), text: $model, prompt: Text(tr("the name of the model")))
+                    SecureField(tr("Key"), text: $key, prompt: Text(tr("none needed on this Mac"))).onChange(of: key) { WebAI.key = key.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    Text(tr("Any AI with an OpenAI-style address, for example Ollama, LM Studio or OpenRouter. The key is kept in the Keychain.")).font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Toggle("If it does not answer, ask another one", isOn: $standIn)
-                    if standIn { Text("Your request and what is on the screen then go to that company.").font(.caption).foregroundStyle(.secondary) }
+                    Toggle(tr("If it does not answer, ask another one"), isOn: $standIn)
+                    if standIn { Text(tr("Your request and what is on the screen then go to that company.")).font(.caption).foregroundStyle(.secondary) }
                 }
-                if !ai.installed { Text("Its command line program is not installed. The README says where to get it.").font(.caption).foregroundStyle(.orange) }
+                if !ai.installed { Text(tr("Its command line program is not installed. The README says where to get it.")).font(.caption).foregroundStyle(.orange) }
             }
-            Section("Safety and updates") {
-                Toggle("Never ask before risky steps", isOn: $bypass).onChange(of: bypass) { log("bypass permissions \(bypass ? "ON" : "off")") }
-                if bypass { Text("Vesper now deletes, sends and pays without asking when it thinks you want that.").font(.caption).foregroundStyle(.orange) }
-                Toggle("Update automatically", isOn: $autoUpdate).onChange(of: autoUpdate) { app?.autoUpdate() }
-                LabeledContent("Version", value: builtFrom.isEmpty ? "own build" : String(builtFrom.prefix(7)))
+            Section(tr("Safety and updates")) {
+                Toggle(tr("Never ask before risky steps"), isOn: $bypass).onChange(of: bypass) { log("bypass permissions \(bypass ? "ON" : "off")") }
+                if bypass { Text(tr("Vesper now deletes, sends and pays without asking when it thinks you want that.")).font(.caption).foregroundStyle(.orange) }
+                Toggle(tr("Update automatically"), isOn: $autoUpdate).onChange(of: autoUpdate) { app?.autoUpdate() }
+                LabeledContent(tr("Version"), value: builtFrom.isEmpty ? tr("own build") : String(builtFrom.prefix(7)))
             }
         }
         .formStyle(.grouped)
+        .environment(\.layoutDirection, Texts.language == "ar" ? .rightToLeft : .leftToRight)
         .frame(width: 480).frame(minHeight: 420, idealHeight: 640, maxHeight: .infinity)
         .onAppear { ai = AI.chosen; key = WebAI.key }
     }

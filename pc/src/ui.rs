@@ -6,6 +6,7 @@ use crate::os::{self, Display, Rect};
 use crate::paint::{self, Mood};
 use crate::run::{self, Cancel, Gate, log};
 use crate::settings;
+use crate::texts::{LANGUAGES, tr};
 use crate::win::{self, Event, Layer, MenuItem, Mouse, Windows};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -128,6 +129,10 @@ struct Brain {
     todo: Vec<Do>,
 }
 
+fn said_in(list: &str, words: &str) -> bool {
+    crate::texts::said(crate::texts::language(), list).contains(&crate::texts::plain(words))
+}
+
 /// "yes" or "no" as an answer to the question.
 fn answer_in(text: &str) -> Option<bool> {
     let words = hearing::spoken_words(text);
@@ -135,13 +140,16 @@ fn answer_in(text: &str) -> Option<bool> {
     match said.as_str() {
         "yes" | "allow" | "go ahead" | "نعم" => Some(true),
         "no" | "cancel" | "stop" | "لا" => Some(false),
+        // a yes of another language can be an everyday word in this one
+        s if said_in("#yes", s) => Some(true),
+        s if said_in("#no", s) => Some(false),
         _ => None,
     }
 }
 
 /// The drawing shows that it is done; else the answer is written out.
 fn drawing_says_it(reply: &str, drawing: bool) -> bool {
-    drawing && ["Done.", "تم."].contains(&reply)
+    drawing && (["Done.", "تم."].contains(&reply) || reply == tr("Done."))
 }
 
 fn capitalized(s: &str) -> String {
@@ -153,8 +161,9 @@ impl Brain {
     fn busy(&self) -> bool {
         self.job.is_some()
     }
+    /// Vesper's own words.
     fn show(&mut self, text: impl Into<String>) {
-        self.pill = Some(text.into());
+        self.pill = Some(tr(&text.into()));
     }
     fn hide_after(&mut self, s: f64, now: Instant) {
         self.hide_pill = self.pill.clone().map(|p| (now + secs(s), p));
@@ -349,7 +358,7 @@ impl Brain {
             return;
         }
         (self.heard, self.still) = (text.clone(), false);
-        self.show(text.clone());
+        self.pill = Some(text.clone());
         let waiting = self.voice == Voice::Waiting;
         if (waiting && self.session) || (!waiting && !self.busy()) {
             self.plan_at = Some(now + secs(LAST_WORD)); // think during the pause that ends a sentence
@@ -400,7 +409,7 @@ impl Brain {
         self.stop_listening();
         self.released = None;
         match hearing::decide(&self.heard, self.session, self.busy()) {
-            Outcome::EndSession(why) => self.end_session(why, now),
+            Outcome::EndSession(why) => self.end_session(&why, now),
             Outcome::Stop => self.stop_now(now),
             Outcome::Steer => {
                 self.push(Do::Add(self.heard.clone()));
@@ -525,7 +534,7 @@ impl Brain {
     fn status(&mut self, id: u64, what: &str) {
         if self.job.as_ref().is_some_and(|j| j.0 == id && !j.1.is_set()) {
             self.mood = if what.starts_with("thinking") { Mood::Thinking } else { Mood::Working };
-            self.show(capitalized(what));
+            self.pill = Some(capitalized(&tr(what)));
         }
     }
 
@@ -907,10 +916,11 @@ const AI: u32 = 100;
 const LOOK: u32 = 200;
 const COLOR: u32 = 220;
 const SHORTCUT: u32 = 300;
+const LANGUAGE: u32 = 400;
 
 fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
-    let item = |id: u32, name: &str, ticked: bool| MenuItem { id, name: name.into(), ticked, inside: vec![] };
-    let under = |name: &str, inside: Vec<MenuItem>| MenuItem { id: PARENT, name: name.into(), ticked: false, inside };
+    let item = |id: u32, name: &str, ticked: bool| MenuItem { id, name: tr(name), ticked, inside: vec![] };
+    let under = |name: &str, inside: Vec<MenuItem>| MenuItem { id: PARENT, name: tr(name), ticked: false, inside };
     let line = MenuItem::default;
     let chosen = chosen_ai(&settings::text("ai"), all);
     let mut ais: Vec<MenuItem> = all.iter().enumerate().filter(|(_, a)| a.2).map(|(n, a)| item(AI + n as u32, a.1, a.0 == chosen)).collect();
@@ -924,6 +934,9 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
     avatar.push(line());
     avatar.push(item(HIDE, if settings::on("hide") { "Show" } else { "Hide" }, false));
     let keys = SHORTCUTS.iter().enumerate().map(|(n, s)| item(SHORTCUT + n as u32, s, *s == shortcut_setting())).collect();
+    let spoken = settings::text("language");
+    let mut languages = vec![item(LANGUAGE, "Same as the computer", spoken.is_empty())];
+    languages.extend(LANGUAGES.iter().enumerate().map(|(n, l)| item(LANGUAGE + 1 + n as u32, l.1, l.0 == spoken)));
     vec![
         item(LISTEN, "Listen until I stop it", session),
         item(TYPE, "Type a command…", false),
@@ -933,6 +946,7 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
         item(TEACH, "Teach it your voice…", false),
         under("Avatar", avatar),
         under("Shortcut", keys),
+        under("Language", languages),
         line(),
         item(NEVER_ASK, "Never ask before risky steps", settings::on("never_ask")),
         item(STAND_IN, "Use another AI if this one fails", settings::on("stand_in")),
@@ -1491,6 +1505,11 @@ impl App {
                     self.brain.hide_after(6.0, now);
                 }
             }
+            LANGUAGE..=409 => {
+                let code = (id - LANGUAGE).checked_sub(1).map_or("", |n| LANGUAGES[n as usize].0);
+                settings::set("language", json!(code));
+                self.tray.clear(); // it is painted again in the new language
+            }
             LOOK..=202 => {
                 settings::set("look", json!(LOOKS[(id - LOOK) as usize].0));
                 self.face_at = None;
@@ -1711,14 +1730,14 @@ impl App {
             (Some(what), None) => {
                 let d = os::display();
                 let s = d.scale;
-                let (picture, buttons) = paint::question(what, s as f32);
+                let (picture, buttons) = paint::question(&tr(what), s as f32);
                 let (wide, high) = (picture.width() as f64, picture.height() as f64);
                 let area = Rect::new(d.area.x + (d.area.w - wide) / 2.0, d.area.y + (d.area.h - high) / 2.0, wide, high);
                 let buttons = buttons.map(|b| Rect::new(area.x + b.0 as f64 * s, area.y + b.1 as f64 * s, b.2 as f64 * s, b.3 as f64 * s));
                 let layer = w.layer(true);
                 w.show(layer, area.x as i32, area.y as i32, &picture, None);
                 // the box takes the keyboard, so a stray Return cancels and reaches no app
-                w.open_bar(area.x as i32, (area.y + area.h + 8.0 * s) as i32, area.w as u32, (48.0 * s) as u32, s, "Return or Esc: Cancel");
+                w.open_bar(area.x as i32, (area.y + area.h + 8.0 * s) as i32, area.w as u32, (48.0 * s) as u32, s, &tr("Return or Esc: Cancel"));
                 self.bar_open = false;
                 self.ask_box = Some((layer, buttons, area));
             }
@@ -1738,7 +1757,7 @@ impl App {
         }
         if self.brain.bar && !self.bar_open {
             let b = self.bar_area();
-            w.open_bar(b.x as i32, b.y as i32, b.w as u32, b.h as u32, self.scale, "Control computer");
+            w.open_bar(b.x as i32, b.y as i32, b.w as u32, b.h as u32, self.scale, &tr("Control computer"));
             self.bar_open = true;
         } else if !self.brain.bar && self.bar_open {
             w.close_bar();

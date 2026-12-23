@@ -137,6 +137,7 @@ final class Ear {
 
 /// "OK bye bye", "see you later Vesper": nothing but a goodbye.
 func isGoodbye(_ text: String) -> Bool {
+    if goodbyeHere(spokenWords(text).joined(separator: " ")) { return true }
     let said = plainArabic(spokenWords(text).joined(separator: " "))
     let polite = "(?:(?:ok|okay|alright|great|cool|thanks|thank you|and|vesper|طيب|شكرا) )*"
     let bye = "(?:(?:bye|good bye|goodbye)(?: bye)*(?: for now)?|bye-?bye|see (?:you|ya)(?: later| soon| tomorrow| around)?|talk to you later|stop listening|باي(?: باي)?|مع السلامه|وداعا|اشوفك بعدين)"

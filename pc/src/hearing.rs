@@ -187,6 +187,9 @@ fn normalize_words(text: &str) -> String {
 
 fn is_goodbye_normalized(said: &str) -> bool {
     let Some(first) = said.split(' ').next() else { return false };
+    if goodbye_in(crate::texts::language(), said) {
+        return true;
+    }
     if !matches!(
         first,
         "ok" | "okay" | "alright" | "great" | "cool" | "thanks" | "thank" | "and" | "vesper"
@@ -203,6 +206,20 @@ fn is_goodbye_normalized(said: &str) -> bool {
         Regex::new(&format!("^{polite}{bye}(?: {bye})*(?: vesper)?$")).expect("valid goodbye regex")
     })
     .is_match(said)
+}
+
+/// "ok danke tschüss vesper": nothing but polite words and a goodbye at the end.
+fn goodbye_in(language: &str, said: &str) -> bool {
+    let (polite, bye) = (crate::texts::said(language, "#polite"), crate::texts::said(language, "#bye"));
+    let said = crate::texts::plain(said);
+    let mut rest = said.strip_suffix(" vesper").unwrap_or(&said);
+    loop {
+        if bye.iter().any(|b| b == rest) {
+            return true;
+        }
+        let Some(word) = polite.iter().map(String::as_str).chain(["vesper"]).find(|w| rest.strip_prefix(*w).is_some_and(|r| r.starts_with(' '))) else { return false };
+        rest = rest[word.len()..].trim_start();
+    }
 }
 
 pub fn is_goodbye(text: &str) -> bool {
@@ -378,8 +395,8 @@ pub fn queued_command(words: &[String]) -> Option<String> {
 }
 
 /// Reply shown when a goodbye ends the voice session.
-pub fn goodbye_reply(text: &str) -> &'static str {
-    if crate::instant::is_arabic(text) { "مع السلامة" } else { "See you later" }
+pub fn goodbye_reply(text: &str) -> String {
+    if crate::instant::is_arabic(text) { "مع السلامة".into() } else { crate::texts::tr("See you later") }
 }
 
 /// True when it is worth starting an early plan during a short pause.
@@ -394,7 +411,7 @@ pub fn should_plan_ahead(heard: &str, planned: Option<&str>) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// End the voice session with this message.
-    EndSession(&'static str),
+    EndSession(String),
     /// Cancel the running command now.
     Stop,
     /// Feed the words into the running command ("got it: …").
@@ -701,8 +718,8 @@ mod tests {
         assert!(!should_plan_ahead("   ", None));
 
         // settle decisions: session vs one-command, busy vs idle
-        assert_eq!(decide("see you later", true, false), Outcome::EndSession("See you later"));
-        assert_eq!(decide("مع السلامة", true, true), Outcome::EndSession("مع السلامة"));
+        assert_eq!(decide("see you later", true, false), Outcome::EndSession("See you later".into()));
+        assert_eq!(decide("مع السلامة", true, true), Outcome::EndSession("مع السلامة".into()));
         assert_eq!(decide("  ", true, false), Outcome::Ignore);
         assert_eq!(decide("stop", true, true), Outcome::Stop);
         assert_eq!(decide("no the other one", true, true), Outcome::Steer);

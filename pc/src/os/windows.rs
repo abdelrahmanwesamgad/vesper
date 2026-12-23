@@ -2029,6 +2029,14 @@ pub fn start_at_login(on: bool) -> Result<(), String> {
     }
 }
 
+/// The language the computer speaks, "de-DE" or "de_DE.UTF-8".
+pub fn language() -> String {
+    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName, MAX_LOCALE_NAME};
+    let mut name = [0u16; MAX_LOCALE_NAME as usize];
+    let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut name), 0) };
+    String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize])
+}
+
 /// Where settings, the speech model and the log are kept; made if missing, readable only by the user.
 pub fn data_dir() -> PathBuf {
     // the folder in AppData is readable by its user only

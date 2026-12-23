@@ -206,13 +206,13 @@ fn risky_label_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(send|delete|remove|pay|buy|purchase|order|post|publish|submit|transfer|trash|discard|erase|empty|reset|uninstall|checkout|check out|payment|confirm|authorize|approve|allow|log out|sign out|subscribe|unsubscribe|replace|overwrite|format|comment|don['’]t save|reply|donate|reserve|bid|merge|wipe|withdraw|move to bin|run|execute)s?\b|أرسل|اشتر|اطلب|ادفع|مسح|استبدال|إرسال|ارسال|حذف|دفع|شراء|نشر",
+            r"(?i)\b(send|delete|remove|pay|buy|purchase|order|post|publish|submit|transfer|trash|discard|erase|empty|reset|uninstall|checkout|check out|payment|confirm|authorize|approve|allow|log out|sign out|subscribe|unsubscribe|replace|overwrite|format|comment|don['’]t save|reply|donate|reserve|bid|merge|wipe|withdraw|move to bin|run|execute)s?\b|أرسل|اشتر|اطلب|ادفع|مسح|استبدال|إرسال|ارسال|حذف|دفع|شراء|نشر|إزالة|تأكيد|سماح|إفراغ|تفريغ|إعادة تعيين|تسجيل الخروج|إلغاء التثبيت|تنفيذ|تحويل|تبرع|اشتراك|الرد|سلة المهملات",
         )
         .unwrap()
     })
 }
 
-/// The same in German, French, Spanish, Portuguese and Italian, as buttons say it.
+/// The same in German, French, Spanish, Portuguese, Italian, Russian and Turkish, as buttons say it.
 fn risky_abroad_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -222,6 +222,8 @@ fn risky_abroad_re() -> &'static Regex {
             r"enviar|eliminar|borrar|quitar|comprar|pagar|pedir|publicar|transferir|papelera|vaciar|descartar|restablecer|cerrar sesión|confirmar|autorizar|permitir|reemplazar|sobrescribir|responder|donar|suscribirse|desinstalar|ejecutar",
             r"excluir|apagar|remover|encomendar|lixeira|lixo|esvaziar|redefinir|sair da conta|terminar sessão|substituir|doar|assinar|executar",
             r"invia|inviare|elimina|eliminare|cancella|rimuovi|acquista|compra|paga|ordina|pubblica|trasferisci|cestino|svuota|scarta|ripristina|esci dall['’]account|conferma|autorizza|consenti|sostituisci|sovrascrivi|rispondi|dona|abbonati|iscriviti|disinstalla|esegui",
+            r"отправить|послать|удалить|стереть|очистить|убрать|оплатить|оплата|заплатить|купить|заказать|оформить заказ|опубликовать|разместить|перевести|корзин[ауы]|сбросить|выйти|подтвердить|разрешить|одобрить|подписаться|отписаться|заменить|перезаписать|ответить|пожертвовать|забронировать|не сохранять|форматировать|выполнить|запустить",
+            r"gönder|yolla|s[iİ]l|kaldır|temizle|öde|ödeme yap|satın al|s[iİ]pariş ver|yayınla|paylaş|aktar|havale et|çöp kutusu(na taşı)?|çöpe at|boşalt|sıfırla|oturumu kapat|çıkış yap|onayla|[iİ]z[iİ]n ver|abone ol|abonel[iİ]kten çık|değ[iİ]şt[iİ]r|üzer[iİ]ne yaz|yanıtla|bağış yap|rezerve et|kaydetme|b[iİ]ç[iİ]mlend[iİ]r|çalıştır|yürüt",
         ]
         .join("|");
         Regex::new(&format!(r"(?i)\b({pattern})\b")).unwrap()

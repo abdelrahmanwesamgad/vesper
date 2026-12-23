@@ -69,25 +69,6 @@ fn arabic_app(plain: &str) -> Option<&'static str> {
     })
 }
 
-fn arabic_reply(reply: &str) -> Option<&'static str> {
-    Some(match reply {
-        "Stopped." => "توقفت.",
-        "Cancelled." => "تم الإلغاء.",
-        "Windows is asking you something. Answer it yourself, then ask me again." => {
-            "Windows يسألك شيئًا. أجب بنفسك ثم اطلب مني مرة أخرى."
-        }
-        "Your system is asking you something. Answer it yourself, then ask me again." => {
-            "النظام يسألك شيئًا. أجب بنفسك ثم اطلب مني مرة أخرى."
-        }
-        "I couldn't do that: there is no page to go back to." => "لا توجد صفحة سابقة.",
-        "I couldn't do that: there is no page to go forward to." => "لا توجد صفحة تالية.",
-        "This window runs as administrator, Vesper cannot click or type in it." => {
-            "هذه النافذة تعمل كمسؤول، لا يستطيع Vesper النقر أو الكتابة فيها."
-        }
-        _ => return None,
-    })
-}
-
 pub fn plain_arabic(s: &str) -> String {
     s.chars()
         .map(|c| match c {
@@ -464,11 +445,10 @@ pub fn is_arabic(s: &str) -> bool {
 
 /// Vesper's own sentences in the language of the command.
 pub fn in_language(command: &str, reply: &str) -> String {
-    if is_arabic(command) {
-        arabic_reply(reply).unwrap_or(reply).to_owned()
-    } else {
-        reply.to_owned()
-    }
+    let language = if is_arabic(command) { "ar" } else { crate::texts::language() };
+    // what the AI says is left alone
+    let own = !reply.contains(' ') || ["I ", "Started ", "Moved, ", "No AI ", "Windows is ", "Your system ", "This window "].iter().any(|s| reply.starts_with(s));
+    if own { crate::texts::translate(language, reply) } else { reply.to_owned() }
 }
 
 #[cfg(test)]

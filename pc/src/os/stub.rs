@@ -138,6 +138,10 @@ pub fn pointer() -> (f64, f64) {
 pub fn start_at_login(_on: bool) -> Result<(), String> {
     Ok(())
 }
+/// The language the computer speaks, "de-DE" or "de_DE.UTF-8".
+pub fn language() -> String {
+    "en".into()
+}
 /// Where settings, the speech model and the log are kept; made if missing, readable only by the user.
 pub fn data_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join("vesper-test");

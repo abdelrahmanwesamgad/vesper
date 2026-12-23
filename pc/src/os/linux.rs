@@ -1975,6 +1975,12 @@ fn data_home() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".local/share"))
 }
 
+/// The language the computer speaks, "de-DE" or "de_DE.UTF-8".
+pub fn language() -> String {
+    // LANGUAGE is a list and wins over LANG where people choose their desktop's language
+    std::env::var("LANGUAGE").ok().and_then(|l| l.split(':').next().map(str::to_string)).filter(|l| !l.is_empty()).unwrap_or_else(locale)
+}
+
 fn locale() -> String {
     let set = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()));
     set.unwrap_or_default()

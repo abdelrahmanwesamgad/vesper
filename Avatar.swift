@@ -5,7 +5,7 @@ enum Mood: CaseIterable { case idle, listening, thinking, working, happy }
 
 enum Avatar: String, CaseIterable {
     case bat, cat, ghost, picture
-    var title: String { self == .picture ? "Your picture" : rawValue.capitalized }
+    var title: String { tr(self == .picture ? "Your picture" : rawValue.capitalized) }
 }
 
 /// What the user chose in the settings.

@@ -12,6 +12,7 @@ mod risk;
 mod rules;
 mod run;
 mod settings;
+mod texts;
 mod ui;
 mod update;
 mod win;

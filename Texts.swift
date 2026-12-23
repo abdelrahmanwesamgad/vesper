@@ -1,0 +1,85 @@
+// Vesper's own words in other languages: texts/<language>.json, by the English text. What is missing there stays English.
+// Translated only on the way to the screen: the AI, the log and the safety rules see English.
+import Foundation
+import Speech
+
+enum Texts {
+    /// Language, and how Apple's recognizer calls it.
+    static let languages = [("en", "en-US"), ("ar", "ar-SA"), ("de", "de-DE"), ("es", "es-ES"), ("fr", "fr-FR"), ("it", "it-IT"), ("pt", "pt-BR"), ("ru", "ru-RU"), ("tr", "tr-TR")]
+    private static let tables: [String: [String: String]] = Dictionary(uniqueKeysWithValues: languages.map { l in
+        let file = Bundle.main.url(forResource: l.0, withExtension: "json", subdirectory: "texts")
+        return (l.0, file.flatMap { try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: $0)) } ?? [:])
+    })
+    /// Patterns first that say most, so that the best one is found first.
+    private static let patterns = tables.mapValues { t in t.filter { $0.key.contains("{}") }.sorted { ($0.key.count, $0.key) > ($1.key.count, $1.key) } }
+
+    /// What the user speaks: chosen in Settings, else the language of the Mac if Vesper has it, else English.
+    static var locale: String {
+        if let chosen = UserDefaults.standard.string(forKey: "locale") { return chosen }
+        let mac = short(Locale.preferredLanguages.first ?? "en")
+        return languages.first { $0.0 == mac }?.1 ?? "en-US"
+    }
+    static var language: String { short(locale) }
+    private static func short(_ id: String) -> String { String(id.prefix { $0 != "-" && $0 != "_" }) }
+    static func name(_ id: String) -> String { Locale(identifier: id).localizedString(forIdentifier: id).map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? id }
+    /// The other languages Apple's recognizer knows; Vesper's own words are English there.
+    static let others = SFSpeechRecognizer.supportedLocales().map { $0.identifier.replacingOccurrences(of: "_", with: "-") }.filter { id in !languages.contains { $0.1 == id } }.sorted { name($0) < name($1) }
+
+    /// What stands where the pattern has {}.
+    private static func holes(_ pattern: String, _ text: String) -> [String]? {
+        let parts = pattern.components(separatedBy: "{}")
+        guard text.count >= pattern.count - 2 * (parts.count - 1), text.hasPrefix(parts[0]), text.hasSuffix(parts.last!) else { return nil }
+        var rest = text.dropFirst(parts[0].count).dropLast(parts.last!.count), found: [String] = []
+        for part in parts.dropFirst().dropLast() {
+            guard let at = rest.range(of: part) else { return nil }
+            found.append(String(rest[..<at.lowerBound])); rest = rest[at.upperBound...]
+        }
+        return found + [String(rest)]
+    }
+    static func translate(_ language: String, _ text: String) -> String {
+        guard language != "en", let table = tables[language] else { return text }
+        if let there = table[text] { return there }
+        for (pattern, there) in patterns[language]! {
+            guard let found = holes(pattern, text) else { continue }
+            // these hold another sentence of Vesper's; everything else in a hole is a name or a word from the screen
+            let own = ["I couldn't do that: {}.", "{} (this app does not say what is there)"].contains(pattern)
+            let parts = there.components(separatedBy: "{}")
+            return parts.enumerated().map { n, part in n == 0 ? part : (n <= found.count ? own ? translate(language, found[n - 1]) : found[n - 1] : "") + part }.joined()
+        }
+        return text
+    }
+    /// Words people say: "#polite" or "#bye".
+    static func said(_ what: String) -> [String] { (tables[language]?[what] ?? "").components(separatedBy: "|").filter { !$0.isEmpty }.map(plain) }
+    /// Without what a recognizer writes one way or another: hamza, and the dot that a small Turkish İ keeps.
+    static func plain(_ s: String) -> String { plainArabic(s).replacingOccurrences(of: "\u{307}", with: "", options: .literal) }
+}
+func tr(_ text: String) -> String { Texts.translate(Texts.language, text) }
+
+/// Vesper's own answers in the language of the command. What the AI says is left alone.
+func inLanguage(of command: String, _ reply: String) -> String {
+    let own = !reply.contains(" ") || ["I ", "Moved, ", "macOS is "].contains { reply.hasPrefix($0) }
+    return own ? Texts.translate(isArabic(command) ? "ar" : Texts.language, reply) : reply
+}
+/// "ok danke tschüss vesper": nothing but polite words and a goodbye at the end.
+func goodbyeHere(_ words: String) -> Bool {
+    let polite = Texts.said("#polite") + ["vesper"], bye = Texts.said("#bye")
+    var rest = Texts.plain(words)
+    if rest.hasSuffix(" vesper") { rest = String(rest.dropLast(7)) }
+    while !bye.contains(rest) {
+        guard let word = polite.first(where: { rest.hasPrefix($0 + " ") }) else { return false }
+        rest = String(rest.dropFirst(word.count + 1))
+    }
+    return true
+}
+
+func textsSelftest() {
+    let keys = ["Stopped.", "Allow", "Cancel", "Vesper wants to:", "delete the selection in {}"]
+    for (language, _) in Texts.languages where language != "en" {
+        precondition(keys.allSatisfy { Texts.translate(language, $0) != $0 }, language)
+        precondition(Texts.translate(language, "delete the selection in Finder").contains("Finder"), language)
+        precondition(Texts.translate(language, "click “Cancel”").contains("Cancel"), "a button keeps its own name")
+        precondition(!Texts.translate(language, "I couldn't do that: no window in front.").contains("window in front"), language)
+    }
+    precondition(Texts.translate("de", "Der Mond ist rund.") == "Der Mond ist rund." && Texts.translate("ja", "Allow") == "Allow")
+    precondition(inLanguage(of: "ارجع", "Cancelled.") == "تم الإلغاء." && inLanguage(of: "ارجع", "x y") == "x y")
+}

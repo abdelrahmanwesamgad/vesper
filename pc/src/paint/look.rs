@@ -121,7 +121,7 @@ pub fn question(what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
     let mut picture = picture(w, h, scale);
     let mut s = sheet(&mut picture, scale);
     s.fill(rounded(0.0, 0.0, w, h, 18.0), Color::from_rgba8(BACK.0, BACK.1, BACK.2, 250));
-    let title = shape(f, "Vesper wants to:", 15.0, Weight::BOLD);
+    let title = shape(f, &crate::texts::tr("Vesper wants to:"), 15.0, Weight::BOLD);
     s.text(f, &title, (24.0, 20.0), WHITE);
     let rtl = right_to_left(&lines);
     for (n, line) in lines.iter().enumerate() {
@@ -130,9 +130,9 @@ pub fn question(what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
         s.text(f, &shaped, (x, 48.0 + n as f32 * 20.0), WHITE);
     }
     // Cancel stands out: it is what Return and Esc do
-    for ((x, y, bw, bh), name, color, ink) in [(buttons[0], "Cancel", Color::WHITE, (31, 23, 64)), (buttons[1], "Allow", Color::from_rgba8(92, 79, 140, 255), (255, 255, 255))] {
+    for ((x, y, bw, bh), name, color, ink) in [(buttons[0], crate::texts::tr("Cancel"), Color::WHITE, (31, 23, 64)), (buttons[1], crate::texts::tr("Allow"), Color::from_rgba8(92, 79, 140, 255), (255, 255, 255))] {
         s.fill(rounded(x, y, bw, bh, 9.0), color);
-        let name = shape(f, name, 13.0, Weight::SEMIBOLD);
+        let name = shape(f, &name, 13.0, Weight::SEMIBOLD);
         s.text(f, &name, (x + (bw - name.width) / 2.0, y + 6.0), cosmic_text::Color::rgb(ink.0, ink.1, ink.2));
     }
     (picture, buttons)
