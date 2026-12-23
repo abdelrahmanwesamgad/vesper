@@ -375,9 +375,10 @@ func readScreen() -> (text: String, elements: [Element]) {
                                "AXComboBox", "AXLink", "AXMenuItem", "AXStaticText", "AXCell", "AXSlider", "AXMenuButton", "AXImage"]
     let window = attr(root, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
     let area = window.flatMap(frame) ?? .infinite
-    // Finder's columns also hold every file of the folders above; what is scrolled away comes last
+    // Finder's columns also hold every file of the folders above; what is scrolled away comes last,
+    // beginning with the last column: the folder that is open
     let finder = app.bundleIdentifier == "com.apple.finder"
-    var later: [(AXUIElement, Int, String)] = []
+    var later: [[(AXUIElement, Int, String)]] = [] // one per list
     func walk(_ e: AXUIElement, _ depth: Int, _ parent: String) {
         visited += 1
         if depth > 30 || visited > 6000 || visible.count >= 400 || Date() > limit { return }
@@ -401,13 +402,13 @@ func readScreen() -> (text: String, elements: [Element]) {
         if finder, ["AXList", "AXOutline", "AXTable"].contains(role),
            let shown = [kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute].lazy.compactMap({ attr(e, $0) as? [AXUIElement] }).first, shown.count < children.count {
             let seen = Set(shown)
-            later += children.filter { !seen.contains($0) }.map { ($0, depth + 1, inside) }
+            later.append(children.filter { !seen.contains($0) }.map { ($0, depth + 1, inside) })
             children = shown
         }
         for child in children { walk(child, depth + 1, inside) }
     }
     if let window { walk(window, 0, "") }
-    for (e, depth, parent) in later where visible.count + hidden.count < 180 { walk(e, depth, parent) }
+    for (e, depth, parent) in later.reversed().joined() where visible.count + hidden.count < 180 { walk(e, depth, parent) }
     let more = hidden.prefix(max(0, 180 - visible.count))
     let lines = (visible.map { $0.1 } + more.map { $0.1 + " (not visible, scroll to it)" }).enumerated().map { "\($0.offset) \($0.element)" }
     return ("front app: \(app.localizedName ?? "?")\n" + lines.joined(separator: "\n"), visible.map { $0.0 } + more.map { $0.0 })
@@ -427,6 +428,10 @@ func letGo() {
 /// Selects the file or folder an element of a Finder window belongs to, and makes sure: the next key renames, moves or deletes what is selected.
 /// nil if it is not in a list of files.
 func selectItem(_ e: AXUIElement) -> Bool? {
+    let role = attr(e, kAXRoleAttribute) as? String ?? ""
+    if ["AXButton", "AXCheckBox", "AXDisclosureTriangle", "AXPopUpButton", "AXMenuButton"].contains(role) { return nil } // "Eject" sits in a row too
+    if role == "AXTextField", attr(e, kAXFocusedAttribute) as? Bool == true { return nil } // a name being changed
+    if let own = attr(e, kAXWindowAttribute), let front = attr(AXUIElementCreateApplication(keyboardPid()), kAXFocusedWindowAttribute), !CFEqual(own, front) { return false } // the next key would go to another window
     var item = e, up = e
     for _ in 0..<4 {
         guard let p = attr(up, kAXParentAttribute) else { return nil }
@@ -565,8 +570,9 @@ func bestLink(_ name: String, _ labels: [String]) -> Int? {
     func words(_ s: String) -> String { " " + s.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " " }
     let want = plain(name), have = labels.map(plain)
     if words(want) == "  " { return nil }
+    let signs = want.contains { "+#".contains($0) } // C++ is not C
     return have.firstIndex { $0.components(separatedBy: " | ").contains(want) }
-        ?? have.indices.filter { words(have[$0]).contains(words(want)) }.min { have[$0].count < have[$1].count }
+        ?? have.indices.filter { words(have[$0]).contains(words(want)) && (!signs || have[$0].contains(want)) }.min { have[$0].count < have[$1].count }
 }
 
 /// A link of the page in front by its name. The browser searches, which takes milliseconds on pages far too long to read.
@@ -622,6 +628,7 @@ final class Opening {
         let old = Opening.pid(browser).flatMap { webPage($0)?.url } ?? ""
         lock.lock()
         from = (old, url.absoluteString, browser, Date())
+        stale = false
         lock.unlock()
     }
     private static func pid(_ browser: String) -> pid_t? { NSRunningApplication.runningApplications(withBundleIdentifier: browser).first?.processIdentifier }
@@ -705,7 +712,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             if !focus().writing { return (false, "Finder has no text field open") }
             usleep(60_000)
         }
-        guard typeText(a.text, cancel) else { return (false, "typing was interrupted") }
+        guard typeText(a.text, cancel) else { return (false, "typing was interrupted, only the start of the text is there") }
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
     case "key":
@@ -1255,7 +1262,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if cancelled { return "Cancelled." }
         if announced != nil { history.append("NOT asked: confirm must be followed by its action in the same plan") }
         if let failed {
-            failures += 1
+            if inbox.isEmpty { failures += 1 } // a correction is no failure
             if failures >= 2 { return "I couldn't do that: \(failed)." }
             continue // let the model see the new screen and try another way
         }
@@ -1981,6 +1988,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     /// The command is now real: clear the last one's drawings and listen for Esc twice.
     func takeOver() {
         busy = true
+        if panel.typing, field.stringValue.isEmpty { closeBar() } // an empty bar must not hold up a spoken command
+        drafting.set(panel.typing)
         bat.mood = .thinking
         canvas.clear()
         showPill("Working")
@@ -2006,6 +2015,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             DispatchQueue.main.async {
                 if let m = self.escMonitor { NSEvent.removeMonitor(m); self.escMonitor = nil }
                 self.busy = false
+                drafting.set(false)
+                let rest = inbox.take() // said while the last action ran: too late for that command, so it is the next one
+                if !rest.isEmpty, !cancel.isSet { self.start(rest.joined(separator: " ")); return }
                 if cancel.isSet { self.bat.mood = .idle; self.showPill("Stopped"); self.hidePill(after: 1.5); return }
                 self.bat.mood = .happy
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if self.bat.mood == .happy { self.bat.mood = .idle } }
@@ -2153,6 +2165,7 @@ func selftest() {
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)
     precondition(passages("Intro\nKnown moons\n16\nOther", about: "moons satellites") == "Known moons / 16" && passages("One\n\nTwo", about: "") == "One / Two")
     precondition(passages("a\nb", about: "zebra") == nil && passages(String(repeating: "word ", count: 9000), about: "word")!.count <= 6000)
+    precondition(bestLink("C++", ["C programming language", "C++ (language)"]) == 1 && bestLink("C#", ["C"]) == nil)
     precondition(sameWords("Open Notes.", "open notes") && !sameWords("open notes", "open notes and type"))
     let dropped = Gate("x"); dropped.decide(false); dropped.decide(true)
     precondition(dropped.dropped && !dropped.wait())
