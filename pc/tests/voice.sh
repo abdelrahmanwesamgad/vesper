@@ -30,7 +30,15 @@ mkdir -p "$DATA/نماذج é" && cp "$DATA"/models/en-1/* "$DATA/نماذج é/
 VESPER_MODELS=$(own "$DATA/نماذج é") "$V" hear "$OUT/name.wav" > "$OUT/letters.txt" 2>&1
 check "reads the model from a folder with special letters" 'grep -qiE "^heard: .*open(ed)? the calculator" "$OUT/letters.txt"'
 rm -r "$DATA/نماذج é"
-grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters}.txt
+# another language, with the model for it; the machines with Windows have no German voice, but that model knows English too
+if [ "$(uname -s)" = Linux ]; then
+  pico2wave -l de-DE -w "$OUT/german.wav" "Schließe das Fenster und öffne den Rechner."; SAYS='^heard: .*das Fenster und öffne den Rechner'
+else
+  cp "$OUT/name.wav" "$OUT/german.wav"; SAYS='^heard: .*open(ed)? the calculator'
+fi
+VESPER_SPEECH=de "$V" hear "$OUT/german.wav" Calculator > "$OUT/german.txt" 2> "$OUT/fetch-many.txt"
+check "fetches the model for German and hears a command" 'grep -qiE "$SAYS" "$OUT/german.txt"'
+grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters,german}.txt
 
 # the running app
 echo '{"ai":"web","web_address":"http://127.0.0.1:9/v1","web_model":"none","by_name":true}' > "$DATA/settings.json"
