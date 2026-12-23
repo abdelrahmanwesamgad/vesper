@@ -1521,6 +1521,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         sessionItem?.state = .off
         waiting = false
         settleWork?.cancel()
+        aheadWork?.cancel()
+        ahead?.decide(false); ahead = nil
         stopListening()
         task?.cancel()
         bat.mood = .idle
@@ -1570,6 +1572,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     /// Acts on what was heard once: after `s` seconds without new words.
+    /// The early plan counts only if it is still alive; otherwise (failed, expired) start again.
+    func begin() {
+        aheadWork?.cancel()
+        if let gate = ahead, sameWords(gate.command, heard), gate.accept() { takeOver() }
+        else { ahead?.decide(false); start(heard) }
+    }
     func settle(after s: Double) {
         settleWork?.cancel()
         let work = DispatchWorkItem {
@@ -1577,13 +1585,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             self.waiting = false
             if self.session {
                 self.stopListening()
-                if sameWords(self.heard, "stop listening") { self.endSession() } else if !self.heard.isEmpty { self.start(self.heard) }
+                if sameWords(self.heard, "stop listening") { self.endSession() } else if !self.heard.isEmpty { self.begin() }
             }
             else if self.busy { if !self.heard.isEmpty { inbox.add(self.heard); self.showPill("got it: " + self.heard) } }
             else if self.heard.isEmpty { self.showPill("I heard nothing. Tap \(self.shortcut.name) to type."); self.hidePill(after: 3) }
-            // the early plan counts only if it is still alive; otherwise (failed, expired) start again
-            else if let gate = self.ahead, sameWords(gate.command, self.heard), gate.accept() { self.takeOver() }
-            else { self.ahead?.decide(false); self.start(self.heard) }
+            else { self.begin() }
             self.ahead = nil
         }
         settleWork = work
@@ -1594,7 +1600,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func planAhead() {
         aheadWork?.cancel()
         let work = DispatchWorkItem {
-            guard self.engine.isRunning, !self.busy, !self.heard.isEmpty, self.ahead?.command != self.heard else { return }
+            guard self.engine.isRunning, !self.busy, !self.heard.isEmpty, !sameWords(self.heard, "stop listening"), self.ahead?.command != self.heard else { return }
             self.ahead?.decide(false)
             let gate = Gate(self.heard)
             self.ahead = gate
@@ -1638,6 +1644,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 if self.busy && !self.waiting && !self.engine.isRunning { return } // late words must not hide progress
                 self.heard = text
                 self.showPill(text)
+                if self.waiting && self.session { self.planAhead() } // think during the pause that ends a sentence
                 if self.waiting { self.settle(after: self.session ? 1.2 : final ? 0 : 0.3) }
                 else if !self.busy { self.planAhead() }
             }
@@ -1923,7 +1930,8 @@ func selftest() {
             let gate = Gate(args.dropFirst(2).joined(separator: " "))
             var up = Date()
             DispatchQueue.global().asyncAfter(deadline: .now() + (Double(args[1]) ?? 1)) { up = Date(); gate.decide(true) }
-            print(run(gate.command, gate: gate, status: { print(String(format: "%5.1fs after release  ", Date().timeIntervalSince(up)) + $0) }, confirm: { _ in false }))
+            let show = { print(String(format: "%5.1fs after release  ", Date().timeIntervalSince(up)) + $0) }
+            show(run(gate.command, gate: gate, status: show, confirm: { _ in false }))
         case "--do":
             let t = Date()
             print(run(args.dropFirst().joined(separator: " "),
