@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     ClientToScreen, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-    CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX,
+    CreateRectRgn, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX,
     DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
     FillRect, GetDC, GetTextMetricsW, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
     OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, SetWindowRgn,
@@ -256,6 +256,7 @@ pub struct Windows {
     bar_font_scale: f64,
     bar_bg_brush: Option<HBRUSH>,
     bar_prev_hwnd: Option<HWND>,
+    bar_plate: Option<Layer>,
     bar_open: bool,
     menu_open: bool,
     tray_icon: Option<HICON>,
@@ -483,6 +484,7 @@ impl Windows {
             bar_font_scale: 0.0,
             bar_bg_brush: None,
             bar_prev_hwnd: None,
+            bar_plate: None,
             bar_open: false,
             menu_open: false,
             tray_icon: None,
@@ -737,12 +739,20 @@ impl Windows {
             br.bar_close_requested = None;
         });
 
+        let radius = (h as f64 / 2.0).min(24.0 * scale);
+        let plate = match self.bar_plate {
+            Some(l) => l,
+            None => self.layer(false),
+        };
+        self.bar_plate = Some(plate);
+        self.show(plate, x, y, &crate::paint::plate(w as u32, h as u32, radius as f32, [30, 26, 44]), Some((0, 0, w as u32, h as u32)));
+
         unsafe {
             set_edit_rtl(edit, false);
             let _ = SetWindowTextW(edit, w!(""));
 
-            let radius = (h / 2).min((24.0 * scale).round() as i32).max(0);
-            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
+            // only the straight middle of the box: the edge of a region is jagged, so the round shape is a picture behind it
+            let rgn = CreateRectRgn(pad_x, 1, w - pad_x, h - 1);
             if !rgn.is_invalid() && SetWindowRgn(bar, Some(rgn), true) == 0 {
                 let _ = DeleteObject(rgn.into());
             }
@@ -1010,7 +1020,7 @@ impl Windows {
         if self.bar_font.is_some() && (self.bar_font_scale - scale).abs() < 0.01 {
             return;
         }
-        let px = ((18.0 * scale * 96.0 / 72.0).round() as i32).max(8);
+        let px = ((18.0 * scale).round() as i32).max(8);
         let font = unsafe {
             CreateFontW(
                 -px,
@@ -1071,6 +1081,9 @@ impl Windows {
             br.bar_open = false;
             br.bar_close_requested = None;
         });
+        if let Some(plate) = self.bar_plate {
+            self.hide(plate);
+        }
         if let Some(bar) = self.bar_hwnd {
             unsafe {
                 let _ = ShowWindow(bar, SW_HIDE);

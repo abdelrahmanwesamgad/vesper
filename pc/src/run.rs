@@ -464,7 +464,18 @@ fn open_app(name: &str) -> Result<String, String> {
     });
     let Some(app) = app else { return Err(format!("no app named {name}")) };
     os::open_app(app)?;
+    *lock(&OPENED) = Some(Instant::now());
     Ok(format!("opened {name}"))
+}
+
+static OPENED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The window of an app is there before what is in it: what is typed too early is lost. Costs nothing once it is ready.
+fn until_ready(cancel: &Cancel, limit: u64, ready: impl Fn(os::Focus) -> bool) {
+    let opened = *lock(&OPENED);
+    while !cancel.is_set() && opened.is_some_and(|t| t.elapsed() < Duration::from_millis(limit)) && !ready(os::focus()) {
+        pause(cancel, 40);
+    }
 }
 
 /// Does one action. Ok = it worked; the note goes to the history and the status line.
@@ -510,6 +521,7 @@ fn perform(a: &Action, elements: &[Element], cancel: &Cancel, d: &Display, stage
             Ok(format!("clicked at {},{}", a.x, a.y))
         }
         "type" => {
+            until_ready(cancel, 4000, |f| f.writing);
             if !type_in_pieces(&a.text, cancel, stage)? {
                 return Err("typing was interrupted, only the start of the text is there".into());
             }
@@ -524,6 +536,7 @@ fn perform(a: &Action, elements: &[Element], cancel: &Cancel, d: &Display, stage
                 type_in_pieces(&a.text, cancel, stage)?; // * ( ? ...
                 return Ok(format!("typed {}", a.text));
             } else {
+                until_ready(cancel, 1500, |f| !f.role.is_empty());
                 os::press(&a.text)?;
                 pause(cancel, 60);
             }

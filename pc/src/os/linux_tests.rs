@@ -7,7 +7,11 @@ fn open(name: &str) {
     start().unwrap();
     let app = apps().into_iter().find(|a| a.name.eq_ignore_ascii_case(name));
     open_app(&app.unwrap_or_else(|| panic!("{name} is not installed"))).unwrap();
-    sleep(ms(1000));
+    let began = Instant::now();
+    assert!(wait_until(10_000, || !read_screen().elements.is_empty()), "nothing can be read in {:?}", front());
+    println!("{name} can be read {:?} after its window came", began.elapsed());
+    wait_until(3000, || focus().writing);
+    println!("the keyboard is in {:?} after {:?}", focus(), began.elapsed());
 }
 
 fn read() -> Screen {
@@ -44,7 +48,7 @@ fn types_and_reads_back() {
 #[ignore]
 fn clicks_a_button_in_gtk3() {
     open("Mousepad");
-    press("ctrl+h").unwrap(); // the replace dialog
+    println!("{:?}", menu("Search > Find and Replace"));
     sleep(ms(800));
     let dialog = front().id;
     click(&button("Close")).unwrap();
@@ -91,6 +95,8 @@ fn scrolls_and_takes_a_screenshot() {
     press("ctrl+a").unwrap();
     type_text(&(1..80).map(|n| format!("line {n}\n")).collect::<String>()).unwrap();
     sleep(ms(500));
+    press("ctrl+end").unwrap(); // text put in at once leaves the view where it was
+    sleep(ms(500));
     let display = display();
     let shot = |name: &str| {
         let picture = screenshot(&display).unwrap();
@@ -102,7 +108,7 @@ fn scrolls_and_takes_a_screenshot() {
     let before = shot("scroll-before.jpg");
     assert!(before.len() > 1000 && before.starts_with(&[0xff, 0xd8]));
     read();
-    println!("{:?} at {:?} in {:?}", scroll(false), pointer(), front()); // up: after typing the end is in view
+    println!("{:?} at {:?} in {:?}", scroll(false), pointer(), front());
     sleep(ms(800));
     assert!(shot("scroll-after.jpg") != before, "nothing moved");
 }

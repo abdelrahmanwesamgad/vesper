@@ -572,6 +572,16 @@ fn draw_avatar(g: &mut Grid, look: &str, main: (u8, u8, u8), second: (u8, u8, u8
     }
 }
 
+/// The smooth shape behind the box to type in.
+#[cfg(windows)]
+pub fn plate(w: u32, h: u32, r: f32, color: [u8; 3]) -> Pixmap {
+    let mut picture = Pixmap::new(w.max(1), h.max(1)).expect("a box of a sensible size");
+    if let Some(shape) = rounded(0.0, 0.0, w as f32, h as f32, r) {
+        picture.fill_path(&shape, &solid(Color::from_rgba8(color[0], color[1], color[2], 255)), FillRule::Winding, Transform::identity(), None);
+    }
+    picture
+}
+
 /// The app icon: the bat in its own colors on a night-blue tile, as on the Mac but without the margin.
 pub fn icon(size: u32) -> Pixmap {
     let size = size.max(1);
