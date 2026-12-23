@@ -2155,7 +2155,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             w.isOpaque = false
             w.hasShadow = false
             w.level = .statusBar
-            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary] // stays when a click on the wallpaper moves the windows away
         }
         pet.contentView = bat
         if let s = NSScreen.main?.visibleFrame { pet.setFrameOrigin(NSPoint(x: s.midX - 32, y: s.maxY - 68)) }
