@@ -14,7 +14,7 @@ protocol Planner: AnyObject {
 
 enum AI: String, CaseIterable {
     case codex, claude, antigravity, web
-    var title: String { ["Codex (ChatGPT)", "Claude", "Antigravity (Gemini)", "Another AI (Ollama, OpenRouter, …)…"][AI.allCases.firstIndex(of: self)!] }
+    var title: String { ["Codex (ChatGPT)", "Claude", "Antigravity (Gemini)", "Another AI (Ollama, OpenRouter, …)"][AI.allCases.firstIndex(of: self)!] }
     var installed: Bool {
         switch self {
         case .codex: return findCodex() != nil
@@ -261,7 +261,7 @@ final class WebAI: Planner {
     }
 
     func plan(_ prompt: String, image: String?, talk: Talk, abandoned: () -> Bool, onAction: (Action) -> Bool) throws -> Plan? {
-        if WebAI.model.isEmpty { throw Codex.Failed(why: "no model is set. Right-click the bat > AI > Another AI", final: true) }
+        if WebAI.model.isEmpty { throw Codex.Failed(why: "no model is set. Right-click the avatar > Settings", final: true) }
         var given = false
         func act(_ a: Action) -> Bool { given = true; return onAction(a) }
         do { return try ask(prompt, image, forced: true, abandoned, act) }
@@ -306,39 +306,8 @@ final class WebAI: Planner {
     static func explain(_ text: String) -> Codex.Failed {
         let low = text.lowercased()
         if low.contains("could not connect") || low.contains("couldn't connect") || low.contains("could not resolve") || low.contains("failed to connect") { return .init(why: "nothing answers at \(address)", final: true) }
-        if ["api key", "api_key", "unauthorized", "401", "authentication"].contains(where: low.contains) { return .init(why: "the key is missing or wrong. Right-click the bat > AI > Another AI", final: true) }
+        if ["api key", "api_key", "unauthorized", "401", "authentication"].contains(where: low.contains) { return .init(why: "the key is missing or wrong. Right-click the avatar > Settings", final: true) }
         return .init(why: text.isEmpty ? "it sent no answer" : String(oneLine(text).prefix(160)))
-    }
-
-    /// Asks for the address, model and key. false = cancelled.
-    static func setUp() -> Bool {
-        let box = NSStackView(frame: NSRect(x: 0, y: 0, width: 340, height: 140)), alert = NSAlert()
-        box.orientation = .vertical
-        box.alignment = .leading
-        func field(_ title: String, _ value: String, _ f: NSTextField) -> NSTextField {
-            f.stringValue = value
-            f.widthAnchor.constraint(equalToConstant: 340).isActive = true
-            f.setAccessibilityLabel(title)
-            box.addArrangedSubview(NSTextField(labelWithString: title))
-            box.addArrangedSubview(f)
-            return f
-        }
-        let a = field("Address", address, NSTextField()), m = field("Model", model, NSTextField())
-        let k = field("Key (empty for one on this Mac; kept in the Keychain)", key, NSSecureTextField())
-        a.nextKeyView = m; m.nextKeyView = k; k.nextKeyView = a
-        alert.messageText = "Another AI"
-        alert.informativeText = "Any AI with an OpenAI-style address, for example Ollama, LM Studio or OpenRouter. It gets the same things Codex would: your command and what is on the screen."
-        alert.accessoryView = box
-        alert.addButton(withTitle: "Use it")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = m
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return false }
-        let clean = { (f: NSTextField) in f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
-        UserDefaults.standard.set(clean(a).isEmpty ? home : clean(a), forKey: "aiAddress")
-        UserDefaults.standard.set(clean(m), forKey: "aiModel")
-        if clean(k) != key { key = clean(k) }
-        return true
     }
 }
 

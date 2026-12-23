@@ -138,6 +138,26 @@ func smooth(_ p: [CGPoint]) -> [CGPoint] {
     return out
 }
 
+/// A drawn line is never quite straight: short steps that drift slowly to the side and back. The ends stay where they are, so shapes still meet.
+func byHand(_ p: [CGPoint]) -> [CGPoint] {
+    let long = pathLength(p)
+    guard long > 12 else { return p }
+    let drift = min(2.6, long / 70), a = Double.random(in: 0...6.28), b = Double.random(in: 0...6.28)
+    var out = [p[0]], gone = 0.0
+    for (from, to) in zip(p, p.dropFirst()) {
+        let d = Double(hypot(to.x - from.x, to.y - from.y))
+        if d == 0 { continue }
+        let steps = max(1, Int(d / 7))
+        for k in 1...steps {
+            let f = Double(k) / Double(steps), at = gone + d * f, calm = min(1, min(at, long - at) / 25)
+            let side = drift * calm * (0.7 * sin(at / 47 + a) + 0.3 * sin(at / 17 + b))
+            out.append(CGPoint(x: from.x + (to.x - from.x) * f - (to.y - from.y) / d * side, y: from.y + (to.y - from.y) * f + (to.x - from.x) / d * side))
+        }
+        gone += d
+    }
+    return out
+}
+
 func splitReply(_ text: String, limit: Int = 40) -> [String] {
     var lines: [String] = []
     for raw in text.components(separatedBy: .newlines) {
@@ -163,6 +183,13 @@ final class Cancel {
     private var set = false
     var isSet: Bool { lock.lock(); defer { lock.unlock() }; return set }
     func cancel() { lock.lock(); set = true; lock.unlock() }
+}
+
+/// The best voice installed; the plain ones sound robotic.
+func bestVoice(_ language: String) -> AVSpeechSynthesisVoice? {
+    let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(language) }, best = all.map(\.quality.rawValue).max() ?? 0
+    let usual = AVSpeechSynthesisVoice(language: language == "ar" ? "ar-SA" : "en-US")
+    return best > 1 ? all.first { $0.quality.rawValue == best } : usual
 }
 
 func drawColor(_ name: String, _ index: Int) -> NSColor {
@@ -243,7 +270,7 @@ Actions run in order, then you see the new screen; ids from an earlier SCREEN ar
 Use as few steps as possible and batch actions that do not depend on seeing the result.
 done = true when these actions finish the task and you do not need to read the result back (opening, typing, pressing,
 navigating), when SCREEN already shows it finished, or when it cannot be done. done = false only if you must see the new
-screen to continue or to answer. say = the reply for the user in the language COMMAND is in (also after a translation), spoken AFTER your actions ran and were allowed (so "Done, ..." and never "I will" or "once you confirm"): one short sentence, or a few when they asked for an explanation
+screen to continue or to answer. say = the reply for the user in the language COMMAND is in (also after a translation), spoken AFTER your actions ran and were allowed (so never "I will" or "once you confirm"). If they only wanted something done and it was, exactly "Done."; an answer, a problem or a question to them is never left out: one short sentence, or a few when they asked for an explanation
 (it is shown in a text box and spoken; empty when done is false).
 Before any action that sends, posts, buys, pays, deletes or overwrites, add an action of kind confirm (text = short
 description) right before it: the app asks the user first.
@@ -904,6 +931,7 @@ let opening = Opening()
 /// ok = false means it did not work; note goes to the history and the status line.
 func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ corner: CGPoint = .zero) -> (ok: Bool, note: String) {
     let spot = CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
+    if let at = actionSpot(a, elements, corner) { showPointer(at, a.kind.hasPrefix("click")) }
     if ["click", "click_xy", "type", "key", "menu", "window", "open_place"].contains(a.kind), systemPromptOpen() { return (false, "macOS is asking the user something") }
     switch a.kind {
     case "open_app":
@@ -991,7 +1019,9 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         usleep(60_000)
         return (true, "pressed \(a.text)")
     case "wait":
-        usleep(800_000)
+        usleep(150_000)
+        let ready = Date().addingTimeInterval(0.65) // a text field with the keyboard: what was waited for is there
+        while !focus().writing, !cancel.isSet, Date() < ready { usleep(30_000) }
         let until = Date().addingTimeInterval(5)
         while webPage()?.loaded == false, !cancel.isSet, Date() < until { usleep(100_000) }
         return (true, "waited")
@@ -1243,7 +1273,7 @@ final class Codex: Planner {
 
     /// nil = abandoned while waiting. Codex can think for seconds without sending anything, so waiting is cut in slices.
     private func read(abandoned: () -> Bool = { false }, offline: Date? = nil) throws -> [String: Any]? {
-        let limit = Date().addingTimeInterval(20)
+        let limit = Date().addingTimeInterval(10) // it normally says something within 2 s; a stuck one is started again
         while true {
             if let nl = buffer.firstIndex(of: 10) {
                 let line = buffer[buffer.startIndex..<nl]
@@ -1716,11 +1746,11 @@ final class Item {
         }
     }
     init(stroke raw: [CGPoint], color: NSColor, arrow: Bool) {
-        let points = smooth(raw)
+        let points = byHand(smooth(raw))
         self.points = points; self.color = color; self.arrow = arrow
         origin = .zero; lines = []; reply = false
         let length = pathLength(points)
-        duration = min(0.5, 0.12 + length / 2500)
+        duration = min(0.7, 0.15 + length / 2200)
     }
     static let font: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.white]
     /// The finished box.
@@ -1813,34 +1843,29 @@ final class Canvas {
         }
     }
 
+    /// Like a felt pen: thin where it touches down and lifts, a little uneven in between, quick in the middle.
     private func drawStroke(_ i: Item, _ t: Double) {
-        let pts = i.points
-        var left = pathLength(pts) * min(1, t / i.duration)
-        let path = NSBezierPath()
-        path.move(to: pts[0])
-        var from = pts[0], tip = pts[0]
-        for k in 1..<pts.count {
-            let a = pts[k - 1], b = pts[k], d = hypot(b.x - a.x, b.y - a.y)
-            if d == 0 { continue }
-            let step = min(d, left)
-            from = a
-            tip = CGPoint(x: a.x + (b.x - a.x) * step / d, y: a.y + (b.y - a.y) * step / d)
-            path.line(to: tip)
-            left -= step
-            if left <= 0 { break }
-        }
-        if t >= i.duration, i.arrow, tip != from { // arrowhead on the last segment
-            let angle = atan2(tip.y - from.y, tip.x - from.x)
-            for side in [-0.5, 0.5] {
-                path.move(to: tip)
-                path.line(to: CGPoint(x: tip.x - 14 * cos(angle + side), y: tip.y - 14 * sin(angle + side)))
-            }
+        let pts = i.points, n = pts.count - 1
+        let part = min(1, t / i.duration), eased = part * part * (3 - 2 * part), reach = Double(n) * eased
+        func line(_ a: CGPoint, _ b: CGPoint, _ width: Double) {
+            let p = NSBezierPath()
+            p.lineWidth = width; p.lineCapStyle = .round
+            p.move(to: a); p.line(to: b); p.stroke()
         }
         i.color.setStroke()
-        path.lineWidth = 3
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        path.stroke()
+        for k in 0..<n where Double(k) < reach {
+            let a = pts[k], b = pts[k + 1], f = min(1, reach - Double(k))
+            let ends = min(1, 0.45 + Double(min(k, n - k)) / 6), uneven = 0.55 * sin(Double(k) / 5 + a.x / 90) + 0.35 * sin(Double(k) / 2.3)
+            line(a, CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f), (3.6 + uneven) * ends)
+        }
+        if t >= i.duration, i.arrow { // two flicks; the direction comes from a longer piece, the last one wobbles
+            let tip = pts[n], from = pts[max(0, n - 5)], angle = atan2(tip.y - from.y, tip.x - from.x)
+            for (side, long) in [(-0.55, 17.0), (0.45, 15.0)] {
+                let end = CGPoint(x: tip.x - long * cos(angle + side), y: tip.y - long * sin(angle + side))
+                let mid = CGPoint(x: (tip.x + end.x) / 2 + 1.5 * sin(angle), y: (tip.y + end.y) / 2 - 1.5 * cos(angle))
+                line(tip, mid, 3.6); line(mid, end, 2.6)
+            }
+        }
     }
 
     private func dot(_ c: CGPoint, _ fill: NSColor, ring: Bool = false) {
@@ -1907,6 +1932,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     var listenStart = Date.distantPast, quickErrors = 0
     var waiting = false
     var session = false // hands-free: the mic reopens after every answer
+    var dozing = false // the microphone only waits for the name
+    var skip = 0 // words up to the name: not part of the command
+    var nextDoze = Date.distantPast
+    var byName: Bool { UserDefaults.standard.bool(forKey: "byName") }
+    let arrow = Pointer()
     var tapEnds = false // this press of the shortcut stops something
     var sessionItem: NSMenuItem?
     var ahead: Gate?
@@ -1934,43 +1964,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
         DispatchQueue.global().async { AI.chosen.planner.warm() }
         highlight = { rect, text, window in DispatchQueue.main.async { self.pointAt(rect, text, window) } }
+        showPointer = { p, click in DispatchQueue.main.async {
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            self.arrow.go(to: p, click: click, from: CGPoint(x: self.pet.frame.midX, y: top - self.pet.frame.midY))
+        } }
         showLabel = { p, text in DispatchQueue.main.async { self.canvas.add(Item(text: text, at: p, reply: false)) } }
         showDraw = { arrow, points, color in DispatchQueue.main.async { self.canvas.stroke(points, arrow: arrow, color: color) } }
         hideOverlays = { hidden in
-            let work = { for w in self.overlays + [self.pet, self.pill, self.panel, self.closer] { w.alphaValue = hidden ? 0 : 1 } }
+            let work = { for w in self.overlays + [self.pet, self.pill, self.panel, self.closer] as [NSWindow] { w.alphaValue = hidden ? 0 : 1 }; self.arrow.window.contentView?.isHidden = hidden }
             if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work); if hidden { usleep(80_000) } }
         }
 
         log("launched \(builtFrom.prefix(7)), accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess())")
         item.button?.title = "✦"
         let menu = NSMenu()
-        menu.addItem(withTitle: "Speak English", action: #selector(english), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Speak Arabic", action: #selector(arabic), keyEquivalent: "").target = self
-        let keys = NSMenu()
-        for (n, s) in App.shortcuts.enumerated() {
-            let item = keys.addItem(withTitle: s.0, action: #selector(pickShortcut(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = n
-            item.state = s.0 == shortcut.name ? .on : .off
-        }
-        menu.addItem(withTitle: "Shortcut", action: nil, keyEquivalent: "").submenu = keys
-        let ais = NSMenu()
-        for ai in AI.allCases {
-            let item = ais.addItem(withTitle: ai.title, action: #selector(pickAI(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = ai.rawValue
-        }
-        menu.addItem(withTitle: "AI", action: nil, keyEquivalent: "").submenu = ais
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit Vesper", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let bypass = menu.insertItem(withTitle: "Bypass permissions (never ask)", action: #selector(toggleBypass), keyEquivalent: "", at: 2) // above Quit
-        bypass.target = self
-        bypass.state = UserDefaults.standard.bool(forKey: "bypass") ? .on : .off
         sessionItem = menu.insertItem(withTitle: "Listen until I stop it", action: #selector(toggleSession), keyEquivalent: "", at: 0)
         sessionItem?.target = self
-        menu.insertItem(withTitle: "Show the bat", action: #selector(toggleBat), keyEquivalent: "", at: 1).target = self
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in self.doze() }
+        menu.insertItem(withTitle: "Show the avatar", action: #selector(toggleBat), keyEquivalent: "", at: 1).target = self
         let last = menu.items.count - 1 // Quit
-        menu.insertItem(withTitle: "Update automatically", action: #selector(toggleUpdates), keyEquivalent: "", at: last).target = self
-        menu.insertItem(withTitle: "Check for updates", action: #selector(checkUpdates), keyEquivalent: "", at: last + 1).target = self
+        menu.insertItem(withTitle: "Check for updates", action: #selector(checkUpdates), keyEquivalent: "", at: last).target = self
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.autoUpdate() }
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in self.autoUpdate() }
         voice.delegate = self
@@ -2067,23 +2082,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         if status != noErr { log("shortcut \(shortcut.name) is not available (\(status))") }
     }
 
-    @objc func pickShortcut(_ sender: NSMenuItem) {
-        UserDefaults.standard.set(sender.tag, forKey: "shortcut")
-        sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
-        registerHotkey()
-    }
-
-    @objc func pickAI(_ sender: NSMenuItem) {
-        guard let ai = AI(rawValue: sender.representedObject as? String ?? "") else { return }
-        if ai == .web, !WebAI.setUp() { return }
-        let old = AI.chosen
-        UserDefaults.standard.set(ai.rawValue, forKey: "ai")
+    /// The settings page changed the AI: let go of the old one, start the new one.
+    func switchAI(from old: AI) {
+        let ai = AI.chosen
         log("AI: \(ai.rawValue)")
         DispatchQueue.global().async {
             if old != ai { old.planner.cool() } // waits for a command that still uses it
             ai.planner.warm()
         }
     }
+    @objc func openSettings() { SettingsWindow.show(self) }
 
     func setSymbol(_ b: NSButton, _ name: String) {
         let names = ["stop.circle.fill": "Stop", "mic.fill": "Speak", "arrow.up.circle.fill": "Send"]
@@ -2182,15 +2190,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     // MARK: menu
 
-    @objc func toggleBypass(_ sender: NSMenuItem) {
-        sender.state = sender.state == .on ? .off : .on
-        UserDefaults.standard.set(sender.state == .on, forKey: "bypass")
-        log("bypass permissions \(sender.state == .on ? "ON" : "off")")
-    }
-    @objc func toggleUpdates() {
-        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "autoUpdate"), forKey: "autoUpdate")
-        autoUpdate()
-    }
     func autoUpdate() {
         guard UserDefaults.standard.bool(forKey: "autoUpdate") else { return }
         Update.fetch(asked: false) { ready, _ in if ready { self.installWhenIdle() } }
@@ -2204,7 +2203,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
     /// Never in the middle of a command, while listening, typing or talking.
     func installWhenIdle() {
-        if busy || session || engine.isRunning || waiting || panel.typing || voice.isSpeaking {
+        if busy || session || (engine.isRunning && !dozing) || waiting || panel.typing || voice.isSpeaking {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.installWhenIdle() }
         } else { Update.install() }
     }
@@ -2212,26 +2211,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         UserDefaults.standard.set(pet.isVisible, forKey: "hideBat")
         if pet.isVisible { pet.orderOut(nil) } else { pet.orderFrontRegardless() }
     }
+    func stopDozing() { if dozing { stopListening() } }
     @objc func toggleSession() { session ? endSession() : startSession() }
     /// Runs each time the menu opens: ticks what is on.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(english): item.state = locale == "ar-SA" ? .off : .on
-        case #selector(arabic): item.state = locale == "ar-SA" ? .on : .off
-        case #selector(pickAI(_:)):
-            let ai = AI(rawValue: item.representedObject as? String ?? "") ?? .codex
-            item.state = ai == AI.chosen ? .on : .off
-            item.title = ai.title + (ai.installed ? "" : " – not installed")
-            return ai.installed
-        case #selector(toggleUpdates): item.state = UserDefaults.standard.bool(forKey: "autoUpdate") ? .on : .off
         case #selector(toggleBat): item.state = pet.isVisible ? .on : .off
         case #selector(toggleSession): item.state = session ? .on : .off
         default: break
         }
         return true
     }
-    @objc func english() { UserDefaults.standard.set("en-US", forKey: "locale") }
-    @objc func arabic() { UserDefaults.standard.set("ar-SA", forKey: "locale") }
 
     func startSession() {
         if sayDeaf() { return }
@@ -2253,12 +2243,34 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         task?.cancel()
         bat.mood = .idle
         log("voice session off: \(why)")
+        arrow.hide(after: 0.5)
         showPill(why); hidePill(after: 3)
+    }
+
+    /// Listens for the name whenever nothing else needs the microphone, also during a command ("Vesper, stop"). Runs every second.
+    func doze() {
+        if dozing, bluetoothMicrophone() { stopListening(); return }
+        guard byName, !dozing || !engine.isRunning || Date().timeIntervalSince(listenStart) > 50, !waiting, !engine.isRunning || dozing, !session || busy || voice.isSpeaking,
+              Date() > nextDoze, deaf == nil, !bluetoothMicrophone() else { return }
+        listen(forName: true)
+    }
+    /// The name was heard. What follows it is the command; the same recognition goes on, so no word is lost.
+    func called(_ words: Int) {
+        dozing = false
+        skip = words
+        waiting = true
+        heard = ""
+        voice.stopSpeaking(at: .immediate)
+        if !session { log("called by name"); if !busy { comeHere() } }
+        session = true; quickErrors = 0
+        sessionItem?.state = .on
+        if !busy { bat.mood = .listening }
+        showPill("Listening")
     }
 
     /// Opens the mic for the next spoken command of a session.
     func hearNext() {
-        guard session, !busy, !voice.isSpeaking else { return }
+        guard session, !busy, !waiting, !voice.isSpeaking else { return }
         if let deaf { endSession("Allow \(deaf) in System Settings"); return }
         heard = ""
         listen()
@@ -2268,7 +2280,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.hearNext() } // only once our own voice has stopped
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.hearNext() } // only once our own voice has stopped
     }
 
     // MARK: voice
@@ -2295,7 +2307,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 sessionItem?.state = .on
                 log("voice session on")
                 waiting = true
-                if !heard.isEmpty { settle(after: 1.2) }
+                if !heard.isEmpty { settle(after: pauseAfter(heard)) }
                 return
             }
             bat.mood = busy ? .working : .idle
@@ -2326,13 +2338,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             self.waiting = false
             if self.session {
                 self.stopListening()
-                if sameWords(self.heard, "stop listening") { self.endSession() } else if self.heard.isEmpty { return }
+                if isGoodbye(self.heard) { self.endSession(isArabic(self.heard) ? "مع السلامة" : "See you later") } else if self.heard.isEmpty { return }
+                else if self.busy, ["stop", "cancel", "وقف", "توقف"].contains(spokenWords(self.heard).joined(separator: " ")) { self.stopNow() }
                 else if self.busy { inbox.add(self.heard); self.showPill("got it: " + self.heard) } // a command was typed meanwhile
                 else { self.begin() }
             }
             else if self.busy { if !self.heard.isEmpty { inbox.add(self.heard); self.showPill("got it: " + self.heard) } }
             else if self.heard.isEmpty {
-                if !self.sayDeaf() { self.showPill("I heard nothing. Click the bat to type."); self.hidePill(after: 3) }
+                if !self.sayDeaf() { self.showPill("I heard nothing. Click the avatar to type."); self.hidePill(after: 3) }
             }
             else { self.begin() }
             self.ahead = nil
@@ -2345,7 +2358,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func planAhead() {
         aheadWork?.cancel()
         let work = DispatchWorkItem {
-            guard self.engine.isRunning, !self.busy, !self.heard.isEmpty, !sameWords(self.heard, "stop listening"), self.ahead?.command != self.heard else { return }
+            guard self.engine.isRunning, !self.busy, !self.heard.isEmpty, !isGoodbye(self.heard), pauseAfter(self.heard) < 2, self.ahead?.command != self.heard else { return }
             self.ahead?.decide(false)
             let gate = Gate(self.heard)
             self.ahead = gate
@@ -2368,19 +2381,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         return true
     }
 
-    func listen() {
+    func listen(forName: Bool = false) {
+        dozing = false
+        skip = 0
         waiting = false
         task?.cancel()
         request = nil // whatever the old recognition still says is ignored
         guard deaf == nil else { return }
         guard let rec = SFSpeechRecognizer(locale: Locale(identifier: locale)), rec.isAvailable else { return }
         let req = SFSpeechAudioBufferRecognitionRequest() // on-device only when the system decides; forcing it fails without the offline model
+        req.contextualStrings = ["Vesper"]
+        if forName {
+            guard rec.supportsOnDeviceRecognition else { nextDoze = Date().addingTimeInterval(600); log("this Mac cannot listen for the name by itself"); return }
+            req.requiresOnDeviceRecognition = true // the sound of the room never leaves this Mac
+            dozing = true
+        }
         request = req
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { return }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buf, _ in req.append(buf) }
+        var transcript = Transcript()
         let asked = Date()
         try? engine.start()
         listenStart = Date()
@@ -2388,6 +2410,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         task = rec.recognitionTask(with: req) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, self.request === req else { return } // a newer listening has begun
+                let whole = result.map { transcript.add($0.bestTranscription.formattedString) }
+                if self.dozing {
+                    if let whole, let n = nameEnd(whole) { self.called(n) }
+                    else {
+                        if error != nil || result?.isFinal == true { // it ends after a silence: again, but not in a loop of instant failures
+                            self.dozing = false
+                            self.quickErrors = Date().timeIntervalSince(self.listenStart) < 1 ? self.quickErrors + 1 : 0
+                            if self.quickErrors > 3 { self.quickErrors = 0; self.nextDoze = Date().addingTimeInterval(30); self.stopListening() } else { self.dozing = true; self.listenStart = .distantPast; self.doze() }
+                        }
+                        return
+                    }
+                }
                 if let error {
                     log("speech: \(error.localizedDescription)")
                     // the recognizer also ends after a long silence: reopen it, but not in a loop of instant failures
@@ -2395,24 +2429,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                     if self.session {
                         if self.quickErrors >= 3 { self.endSession("Speech recognition is not working (see ~/Library/Logs/Vesper.log)."); return }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            if self.session, self.waiting, self.heard.isEmpty, self.request === req { self.stopListening(); self.hearNext() }
+                            if self.session, self.waiting, self.heard.isEmpty, self.request === req { self.waiting = false; self.stopListening(); self.hearNext() }
                         }
                     }
                 }
-                guard let text = result?.bestTranscription.formattedString, !text.isEmpty else { return }
+                guard let whole else { return }
+                let text = self.skip == 0 ? whole : whole.split(separator: " ").dropFirst(self.skip).joined(separator: " ")
+                if text.isEmpty { return }
                 self.quickErrors = 0
                 let final = result?.isFinal == true
                 if self.busy && !self.waiting && !self.engine.isRunning { return } // late words must not hide progress
                 self.heard = text
                 self.showPill(text)
                 if self.waiting && self.session { self.planAhead() } // think during the pause that ends a sentence
-                if self.waiting { self.settle(after: self.session ? 1.2 : final ? 0 : 0.3) }
+                if self.waiting { self.settle(after: self.session ? pauseAfter(text) : final ? 0 : 0.3) }
                 else if !self.busy { self.planAhead() }
             }
         }
     }
 
     func stopListening() {
+        dozing = false
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
@@ -2471,15 +2508,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 drafting.set(false)
                 let rest = inbox.take() // said while the last action ran: too late for that command, so it is the next one
                 if !rest.isEmpty, !cancel.isSet { self.start(rest.joined(separator: " ")); return }
-                if cancel.isSet { self.bat.mood = .idle; self.showPill("Stopped"); self.hidePill(after: 1.5); return }
+                self.arrow.hide(after: self.session ? 20 : 2)
+                if cancel.isSet { self.bat.mood = .idle; DispatchQueue.main.async { self.hearNext() }; self.showPill("Stopped"); self.hidePill(after: 1.5); return }
                 self.bat.mood = .happy
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if self.bat.mood == .happy { self.bat.mood = .idle } }
                 self.pill.orderOut(nil)
                 let top = (NSScreen.screens.first?.frame.maxY ?? 0) - self.pet.frame.minY
                 self.canvas.reply(reply, at: CGPoint(x: self.pet.frame.midX - 220, y: top + 36))
+                if !UserDefaults.standard.bool(forKey: "speak") || isPlainDone(reply, to: command) { self.hearNext(); return } // the next command can come at once
                 let u = AVSpeechUtterance(string: reply)
-                u.voice = AVSpeechSynthesisVoice(language: reply.range(of: "\\p{Arabic}", options: .regularExpression) != nil ? "ar-SA" : "en-US")
+                u.voice = bestVoice(reply.range(of: "\\p{Arabic}", options: .regularExpression) != nil ? "ar" : "en")
                 self.voice.speak(u)
+                if nameEnd(reply) == nil { self.doze() } // saying the name cuts it short
             }
         }
     }
@@ -2543,13 +2583,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func pointAt(_ rect: CGRect, _ text: String, _ window: CGRect?) {
         let r = rect.insetBy(dx: -8, dy: -8), sheets = canvas.sheets.map { CGRect(origin: $0.corner, size: $0.frame.size) }
         let all = sheets.first { $0.contains(CGPoint(x: r.midX, y: r.midY)) } ?? sheets.first ?? r
-        let oval: [CGPoint] = (0...24).map { (k: Int) -> CGPoint in
-            let turn: CGFloat = CGFloat(k) * .pi / 12
-            return CGPoint(x: r.midX + r.width / 2 * cos(turn), y: r.midY + r.height / 2 * sin(turn))
+        let oval: [CGPoint] = (0...27).map { (k: Int) -> CGPoint in // a pen starts a bit outside and goes past its start
+            let turn: CGFloat = CGFloat(k) * .pi / 12 - 2, out: CGFloat = 1.03 - CGFloat(k) * 0.002
+            return CGPoint(x: r.midX + r.width / 2 * out * cos(turn), y: r.midY + r.height / 2 * out * sin(turn))
         }
         let n = canvas.items.filter { !$0.lines.isEmpty }.count
         let color = ["orange", "blue", "green", "red", "yellow"][n % 5]
-        let circle = canvas.stroke(Array(oval.dropLast()) + [oval[0]], arrow: false, color: color)
+        let circle = canvas.stroke(oval, arrow: false, color: color)
         if text.isEmpty { return }
         let size = Item.size([text])
         let (label, start, end) = placeLabel(r, size, window ?? r, all, canvas.items.filter { !$0.lines.isEmpty }.map { CGRect(origin: $0.origin, size: Item.size($0.lines)) })
@@ -2580,6 +2620,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
 func selftest() {
     aiSelftest()
+    hearingSelftest()
     precondition(parseKey("cmd+shift+n")! == (45, [.maskCommand, .maskShift]))
     precondition(parseKey("Return")!.0 == 36)
     precondition(Codex.explain(["codexErrorInfo": "usageLimitExceeded", "message": "x"]).final && !Codex.explain(["message": "stream lost"]).final)
@@ -2692,7 +2733,7 @@ func selftest() {
     paper.add(Item(text: "here", at: CGPoint(x: 300, y: 80), reply: false), with: ring)
     let other = paper.stroke([CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)], arrow: false, color: "")
     precondition(ring.under(CGPoint(x: 150, y: 103)) && !ring.under(CGPoint(x: 100, y: 100)) && paper.items[1].under(CGPoint(x: 310, y: 90)))
-    precondition(other.under(CGPoint(x: 50, y: 5)) && !other.under(CGPoint(x: 120, y: 0)) && abs(ring.bounds.minX - 50) < 1)
+    precondition(other.under(CGPoint(x: 50, y: 5)) && !other.under(CGPoint(x: 120, y: 0)) && abs(ring.bounds.minX - 50) < 3) // a hand-drawn line drifts a little
     paper.dismiss(ring)
     precondition(paper.items.count == 1 && paper.items[0] === other)
     precondition(splitReply("one two three", limit: 7) == ["one two", "three"] && splitReply(String(repeating: "a", count: 9), limit: 4).count == 3)
@@ -2740,6 +2781,19 @@ func selftest() {
                     }
                 }
             } catch { print("failed: \((error as? Codex.Failed)?.why ?? "\(error)")") }
+        case "--hear": // --hear <sound file> <result file>: what the name listener makes of a recording
+            let req = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: args[1]))
+            req.requiresOnDeviceRecognition = true
+            req.contextualStrings = ["Vesper"]
+            var said = ""
+            let t = SFSpeechRecognizer(locale: Locale(identifier: args.count > 3 ? args[3] : "en-US"))!.recognitionTask(with: req) { r, e in
+                if let r { said = r.bestTranscription.formattedString }
+                if r?.isFinal == true || e != nil {
+                    try? "\(said) | name: \(nameEnd(said).map(String.init) ?? "no") | goodbye: \(isGoodbye(said)) \(e?.localizedDescription ?? "")".write(toFile: args[2], atomically: true, encoding: .utf8)
+                    exit(0)
+                }
+            }
+            withExtendedLifetime(t) { RunLoop.main.run(until: Date().addingTimeInterval(20)) }
         case "--ahead": // --ahead <seconds you keep holding the key> <command>
             AI.chosen.planner.warm()
             let gate = Gate(args.dropFirst(2).joined(separator: " "))

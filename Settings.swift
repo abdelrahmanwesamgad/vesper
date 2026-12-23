@@ -1,0 +1,120 @@
+// The settings page.
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum SettingsWindow {
+    private static var window: NSWindow?
+    static func show(_ app: App) {
+        if window == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsPage(app: app)))
+            w.title = "Vesper Settings"
+            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
+        if NSApp.mainMenu == nil { // without an Edit menu, cmd+V does nothing in a text field
+            let bar = NSMenu(), edit = NSMenu(title: "Edit"), file = NSMenu(title: "File")
+            for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+                edit.addItem(withTitle: title, action: Selector((action)), keyEquivalent: key)
+            }
+            file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+            for menu in [NSMenu(), file, edit] { bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = menu }
+            NSApp.mainMenu = bar
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// One avatar in one mood, as a picture.
+func avatarPicture(_ avatar: Avatar, _ size: Double, mood: Mood = .idle) -> NSImage {
+    NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
+        let v = Bat(frame: r)
+        v.avatar = avatar
+        v.mood = mood
+        v.draw(r)
+        return true
+    }
+}
+
+struct SettingsPage: View {
+    let app: App?
+    @AppStorage("avatar") private var avatar = Avatar.bat.rawValue
+    @AppStorage("color") private var color = Look.usual.main
+    @AppStorage("color2") private var color2 = Look.usual.second
+    @AppStorage("locale") private var locale = "en-US"
+    @AppStorage("shortcut") private var shortcut = 0
+    @AppStorage("byName") private var byName = false
+    @AppStorage("speak") private var speak = false
+    @AppStorage("hideBat") private var hidden = false
+    @AppStorage("bypass") private var bypass = false
+    @AppStorage("autoUpdate") private var autoUpdate = false
+    @AppStorage("aiAddress") private var address = WebAI.home
+    @AppStorage("aiModel") private var model = ""
+    @State private var ai = AI.chosen
+    @State private var key = ""
+    @State private var picture = 0 // counts up when another file is chosen
+
+    private func hex(_ value: Binding<Int>) -> Binding<Color> {
+        Binding(get: { Color(nsColor: Look.color(value.wrappedValue)) }, set: { value.wrappedValue = Look.hex(NSColor($0)) })
+    }
+    var body: some View {
+        Form {
+            Section("Looks") {
+                HStack(spacing: 10) {
+                    ForEach(Avatar.allCases, id: \.rawValue) { a in
+                        Button { if a != .picture || Look.picture != nil { avatar = a.rawValue } else { choose() } } label: {
+                            VStack(spacing: 2) {
+                                Image(nsImage: avatarPicture(a, 62)).id("\(color)-\(color2)-\(picture)")
+                                Text(a.title).font(.caption)
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(avatar == a.rawValue ? Color(nsColor: Look.color(color)).opacity(0.25) : .clear))
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("Avatar: \(a.title)").accessibilityAddTraits(avatar == a.rawValue ? .isSelected : [])
+                    }
+                }
+                if avatar == Avatar.picture.rawValue { Button("Choose another picture…") { choose() } }
+                ColorPicker("Main color (avatar and pointer)", selection: hex($color), supportsOpacity: false)
+                ColorPicker("Second color", selection: hex($color2), supportsOpacity: false)
+                if color != Look.usual.main || color2 != Look.usual.second { Button("Original colors") { color = Look.usual.main; color2 = Look.usual.second } }
+                Toggle("Show the avatar", isOn: Binding(get: { !hidden }, set: { if $0 == hidden { app?.toggleBat() } }))
+            }
+            Section("Talking") {
+                Toggle("Start when I say “Vesper”", isOn: $byName).onChange(of: byName) { if !byName { app?.stopDozing() } }
+                if byName { Text("The microphone stays on. What it hears stays on this Mac until you say the name. Not with a Bluetooth microphone.").font(.caption).foregroundStyle(.secondary) }
+                Toggle("Read answers aloud", isOn: $speak).onChange(of: speak) { if !speak { app?.voice.stopSpeaking(at: .immediate) } }
+                if speak { Text("Vesper uses the best voice installed. Better ones: System Settings > Accessibility > Read & Speak > System voice > Manage Voices.").font(.caption).foregroundStyle(.secondary) }
+                Picker("I speak", selection: $locale) { Text("English").tag("en-US"); Text("العربية").tag("ar-SA") }
+                Picker("Shortcut", selection: $shortcut) { ForEach(App.shortcuts.indices, id: \.self) { Text(App.shortcuts[$0].0).tag($0) } }
+                    .onChange(of: shortcut) { app?.registerHotkey() }
+            }
+            Section("AI") {
+                Picker("Thinks with", selection: $ai) { ForEach(AI.allCases, id: \.self) { a in Text(a.title + (a.installed ? "" : " – not installed")).tag(a) } }
+                    .onChange(of: ai) { old, _ in UserDefaults.standard.set(ai.rawValue, forKey: "ai"); app?.switchAI(from: old) }
+                if ai == .web {
+                    TextField("Address", text: $address, prompt: Text(WebAI.home))
+                    TextField("Model", text: $model, prompt: Text("the name of the model"))
+                    SecureField("Key", text: $key, prompt: Text("none needed on this Mac")).onChange(of: key) { WebAI.key = key.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    Text("Any AI with an OpenAI-style address, for example Ollama, LM Studio or OpenRouter. The key is kept in the Keychain.").font(.caption).foregroundStyle(.secondary)
+                } else if !ai.installed { Text("Its command line program is not installed. The README says where to get it.").font(.caption).foregroundStyle(.orange) }
+            }
+            Section("Safety and updates") {
+                Toggle("Never ask before risky steps", isOn: $bypass).onChange(of: bypass) { log("bypass permissions \(bypass ? "ON" : "off")") }
+                if bypass { Text("Vesper now deletes, sends and pays without asking when it thinks you want that.").font(.caption).foregroundStyle(.orange) }
+                Toggle("Update automatically", isOn: $autoUpdate).onChange(of: autoUpdate) { app?.autoUpdate() }
+                LabeledContent("Version", value: builtFrom.isEmpty ? "own build" : String(builtFrom.prefix(7)))
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480, height: 640)
+        .onAppear { ai = AI.chosen; key = WebAI.key }
+    }
+    private func choose() {
+        let open = NSOpenPanel()
+        open.allowedContentTypes = [.image]
+        guard open.runModal() == .OK, let url = open.url, let image = NSImage(contentsOf: url) else { return }
+        if Look.keep(image) { avatar = Avatar.picture.rawValue; picture += 1 }
+    }
+}
