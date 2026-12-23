@@ -4,16 +4,10 @@ import UniformTypeIdentifiers
 
 enum SettingsWindow {
     private static var window: NSWindow?
-    static func show(_ app: App) {
-        if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsPage(app: app)))
-            w.title = "Vesper Settings"
-            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            w.isReleasedWhenClosed = false
-            w.center()
-            window = w
-        }
-        if NSApp.mainMenu == nil { // without an Edit menu, cmd+V does nothing in a text field
+    private static var front: NSRunningApplication?
+    /// Without an Edit menu, cmd+V does nothing in a text field.
+    static func addEditMenu() {
+        if NSApp.mainMenu == nil {
             let bar = NSMenu(), edit = NSMenu(title: "Edit"), file = NSMenu(title: "File")
             for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
                 edit.addItem(withTitle: title, action: Selector((action)), keyEquivalent: key)
@@ -21,6 +15,21 @@ enum SettingsWindow {
             file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
             for menu in [NSMenu(), file, edit] { bar.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = menu }
             NSApp.mainMenu = bar
+        }
+    }
+    static func show(_ app: App) {
+        if !NSApp.isActive { front = NSWorkspace.shared.frontmostApplication }
+        if window == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsPage(app: app)))
+            w.title = "Vesper Settings"
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                app.stopTeaching()
+                if NSApp.isActive { front?.activate() } // the next command is for the app from before
+            }
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -60,6 +69,8 @@ struct SettingsPage: View {
     @AppStorage("aiModel") private var model = ""
     @State private var ai = AI.chosen
     @State private var key = ""
+    @State private var lessonText: String?
+    @State private var learned = learnedNames
     @State private var picture = 0 // counts up when another file is chosen
 
     private func hex(_ value: Binding<Int>) -> Binding<Color> {
@@ -89,8 +100,20 @@ struct SettingsPage: View {
             }
             Section("Talking") {
                 Toggle("Start when I say “Hey Vesper”", isOn: $byName).onChange(of: byName) { if !byName { app?.stopDozing() } }
+                if byName {
+                    LabeledContent {
+                        Button(lessonText == nil ? "Teach it" : "Stop") {
+                            if lessonText != nil { app?.stopTeaching(); lessonText = nil } else { app?.teach { lessonText = $0; learned = learnedNames } }
+                        }
+                        if !learned.isEmpty, lessonText == nil { Button("Forget") { UserDefaults.standard.removeObject(forKey: "learnedNames"); learned = [] } }
+                    } label: {
+                        Text("Teach it your voice")
+                        Text(lessonText ?? (learned.isEmpty ? "Say “Hey Vesper”, or any name you like, four times." : "It knows: " + learned.map { "“\($0)”" }.joined(separator: ", ")))
+                    }
+                }
                 if byName { Text("The microphone stays on. What it hears stays on this Mac until you say the name. Not with a Bluetooth microphone.").font(.caption).foregroundStyle(.secondary) }
                 Picker("I speak", selection: $locale) { Text("English").tag("en-US"); Text("العربية").tag("ar-SA") }
+                    .onChange(of: locale) { app?.stopDozing() } // it opens again in that language
                 Picker("Shortcut", selection: $shortcut) { ForEach(App.shortcuts.indices, id: \.self) { Text(App.shortcuts[$0].0).tag($0) } }
                     .onChange(of: shortcut) { app?.registerHotkey() }
             }

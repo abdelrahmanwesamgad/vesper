@@ -1581,7 +1581,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         _ = opening.wait(until: interrupted)
         RunLoop.current.run(until: Date().addingTimeInterval(0.02)) // refreshes frontmostApplication
         let screen = readScreen(), area = activeDisplay(), chosen = selectedText()
-        hints.set(screen.elements.map(\.label))
+        hints.set(secretsInFront() ? [] : screen.elements.map(\.label))
         var place = keyboardPid()
         let drawing = wantsPicture.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)) != nil
         let image = ((screen.elements.count < 8 && focus().role != "AXTextArea") || drawing) && ai.seesPictures ? screenshot(area) : nil // app exposes nothing, or positions are needed: look. A document with few controls is no such app, and a picture costs up to a second
@@ -1802,7 +1802,9 @@ final class Canvas {
     /// The item the mouse is on, if it changed.
     var hovering: (Item?) -> Void = { _ in }
 
+    var old = false
     func add(_ item: Item, with: Item? = nil) {
+        if old { clear() }
         groups += 1
         item.group = with?.group ?? groups
         items.append(item)
@@ -1815,7 +1817,7 @@ final class Canvas {
         strokes += 1
         return item
     }
-    func clear() { items = []; generation += 1; strokes = 0; refresh(); look() }
+    func clear() { old = false; items = []; generation += 1; strokes = 0; refresh(); look() }
     func dismiss(_ item: Item) { items.removeAll { $0.group == item.group }; refresh(); look() }
 
     private func look() {
@@ -1935,6 +1937,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let engine = AVAudioEngine()
     var ear: Ear?
+    var scraps = 0 // how often in a row it heard only talk that was not for it
+    var teaching: ((String) -> Void)? // gets what was heard while the name is learned
     var heard = "", pressed = -TimeInterval.infinity, busy = false
     var current = Cancel() // the command that is running now
     var listenStart = Date.distantPast, quickErrors = 0
@@ -1956,6 +1960,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let began = Date()
+        SettingsWindow.addEditMenu()
         // the shortcut, system wide: press and release events, no permission needed. First, so that a tap during a slow start waits its turn
         var types = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
@@ -2165,7 +2170,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func controlTextDidChange(_ n: Notification) { syncAction() }
 
     func submit(_ text: String) {
-        if busy { inbox.add(text); closeBar(); showPill("got it: " + text) } else { closeBar(); start(text) } // in the inbox before Vesper goes on
+        if busy { inbox.add(text); closeBar(); showPill("got it: " + text) } else { // in the inbox before Vesper goes on
+            closeBar()
+            if waiting { waiting = false; settleWork?.cancel(); stopListening(); ear?.cancel() } // the microphone opens again after the command
+            start(text)
+        }
     }
 
     @objc func micClicked() {
@@ -2218,6 +2227,29 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         if pet.isVisible { pet.orderOut(nil) } else { pet.orderFrontRegardless() }
     }
     func stopDozing() { if dozing { stopListening() } }
+    /// Four times the name as this person says it; what the recognizer makes of it counts as the name from then on.
+    func teach(_ show: @escaping (String?) -> Void) {
+        if sayDeaf() { show(nil); return }
+        if session { endSession() }
+        var names: [String] = [], times = 0, pause: DispatchWorkItem?
+        teaching = { [weak self] said in
+            pause?.cancel()
+            let work = DispatchWorkItem {
+                guard let self, self.teaching != nil else { return }
+                if let name = lesson(said) { times += 1; if !names.contains(name) { names.append(name) } }
+                if times == 4 {
+                    UserDefaults.standard.set(names, forKey: "learnedNames")
+                    log("learned its name: \(names)")
+                    self.stopTeaching(); show(nil)
+                } else { show("I heard “\(said)”. Say it again (\(times + 1) of 4)."); self.listen(forName: true) }
+            }
+            pause = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+        }
+        show("Say it now (1 of 4).")
+        listen(forName: true)
+    }
+    func stopTeaching() { teaching = nil; stopListening() }
     @objc func toggleSession() { session ? endSession() : startSession() }
     /// Runs each time the menu opens: ticks what is on.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -2255,10 +2287,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     /// Listens for the name whenever nothing else needs the microphone, also during a command ("Vesper, stop"). Runs every second.
     func doze() {
+        if teaching != nil { return }
         if dozing, bluetoothMicrophone() { stopListening(); return }
         guard byName, !dozing || !engine.isRunning || Date().timeIntervalSince(listenStart) > 50, !waiting, !engine.isRunning || dozing, !session || busy,
               Date() > nextDoze, deaf == nil, !bluetoothMicrophone() else { return }
+        if dozing, engine.isRunning, let ear, Date().timeIntervalSince(listenStart) < 3600 { listenStart = Date(); ear.renew(); return }
         listen(forName: true)
+        if !dozing { stopListening() } // it could not start: an engine left running would block every later try
     }
     /// The name was heard. What follows it is the command; the same recognition goes on, so no word is lost.
     func called(_ words: Int) {
@@ -2386,6 +2421,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         dozing = false
         skip = 0
         waiting = false
+        settleWork?.cancel() // an old deadline is not for this one
         ear?.cancel()
         ear = nil // whatever the old recognition still says is ignored
         guard deaf == nil else { return }
@@ -2400,6 +2436,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         weak var mine: Ear?
         let ear = Ear(rec, forName: forName) { [weak self] whole, final, error in
             guard let self, let mine, self.ear === mine else { return } // a newer listening has begun
+            if let teaching = self.teaching { if let whole, !whole.isEmpty { teaching(whole) }; return }
             if self.dozing {
                 if let whole, let n = nameEnd(whole) { self.called(n) }
                 else {
@@ -2423,8 +2460,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 }
             }
             guard let whole else { return }
+            if self.skip > 0, let n = nameEnd(whole), abs(n - self.skip) < 3 { self.skip = n } // the words before the name may be rewritten
             let text = self.skip == 0 ? whole : whole.split(separator: " ").dropFirst(self.skip).joined(separator: " ")
-            if text.isEmpty { return }
+            if text.isEmpty {
+                if final, error == nil, self.session, self.waiting { self.waiting = false; self.stopListening(); self.hearNext() } // only the name was said
+                return
+            }
             self.quickErrors = 0
             if self.busy && !self.waiting && !self.engine.isRunning { return } // late words must not hide progress
             self.heard = text
@@ -2465,7 +2506,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func start(_ command: String) {
         aheadWork?.cancel()
         ahead?.decide(false); ahead = nil
-        heard = command
         takeOver()
         launch(command, gate: nil)
     }
@@ -2476,7 +2516,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         if panel.typing, field.stringValue.isEmpty { closeBar() } // an empty bar must not hold up a spoken command
         drafting.set(panel.typing)
         bat.mood = .thinking
-        canvas.clear()
+        canvas.old = true // goes when something new is shown: this may only be talk in the room
         showPill("Working")
         if let m = escMonitor { NSEvent.removeMonitor(m) }
         escMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in
@@ -2496,7 +2536,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             }, confirm: self.ask))
             // a guess nobody approved (dropped, expired, or failed before the key came up) leaves no trace and never holds the app busy
             if gate?.finish() == false { return }
-            log("\(command) -> \(reply)")
+            log(isNothing(reply) ? "talk that was not for Vesper" : "\(command) -> \(reply)")
             DispatchQueue.main.async {
                 if let m = self.escMonitor { NSEvent.removeMonitor(m); self.escMonitor = nil }
                 self.busy = false
@@ -2505,7 +2545,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 if !rest.isEmpty, !cancel.isSet { self.start(rest.joined(separator: " ")); return }
                 self.arrow.hide(after: self.session ? 20 : 2)
                 if cancel.isSet { self.bat.mood = .idle; DispatchQueue.main.async { self.hearNext() }; self.showPill("Stopped"); self.hidePill(after: 1.5); return }
-                if isNothing(reply) { self.bat.mood = .idle; self.hidePill(after: 0); self.hearNext(); return }
+                if isNothing(reply) {
+                    self.canvas.old = false; self.bat.mood = .idle; self.hidePill(after: 0); self.scraps += 1
+                    if self.scraps >= 3, self.byName, self.session { self.endSession("Say “Hey Vesper” when you need me") } else { self.hearNext() } // people are talking to each other
+                    return
+                }
+                self.scraps = 0
                 self.bat.mood = .happy
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if self.bat.mood == .happy { self.bat.mood = .idle } }
                 self.pill.orderOut(nil)

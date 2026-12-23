@@ -8,13 +8,30 @@ func spokenWords(_ text: String) -> [String] {
 }
 
 /// How many words there are up to and with the name; nil = not called. The recognizer often writes the name as a word it knows better.
-func nameEnd(_ text: String) -> Int? {
+func nameEnd(_ text: String, learned: [String] = learnedNames) -> Int? {
     let names: Set = ["vesper", "vespers", "vesper's", "vespa", "vespar", "فيسبر", "فسبر", "ڤيسبر"]
-    let alike: Set = ["vista", "vesta", "vester", "wesper", "jesper", "casper", "whisper"], hello: Set = ["hey", "hi", "ok", "okay", "hello"] // only right after a greeting
-    let words = text.split(separator: " ").map { spokenWords(String($0)) }
-    return words.indices.first { i in
-        words[i].contains(where: names.contains) || (i > 0 && words[i].contains(where: alike.contains) && words[i - 1].contains(where: hello.contains))
-    }.map { $0 + 1 } // counted as they are cut off later
+    let words = text.split(separator: " ").enumerated().flatMap { i, w in spokenWords(String(w)).map { (word: $0, end: i + 1) } } // the end is counted as the words are cut off later
+    let taught = learned.map(spokenWords).filter { !$0.isEmpty }
+    for i in words.indices {
+        if names.contains(words[i].word) { return words[i].end }
+        for name in taught where words[i...].prefix(name.count).map(\.word) == name { return words[i + name.count - 1].end }
+        // after a greeting whatever sounds like it will do: "hey vista", "hi fesber", "ok whisper", "hey best per"
+        guard i > 0, greetings.contains(words[i - 1].word) else { continue }
+        if soundsLikeName(words[i].word) { return words[i].end }
+        if i + 1 < words.count, soundsLikeName(words[i].word + words[i + 1].word) { return words[i + 1].end }
+    }
+    return nil
+}
+let greetings: Set = ["hey", "hi", "ok", "okay", "hello", "hay", "يا", "هاي"]
+func soundsLikeName(_ word: String) -> Bool {
+    word.range(of: "^(?:[vfbwckj]|wh|ph)?[aeiou]+s+t?(?:[pbft]|th|ph)[aeiou]+r?s?$", options: .regularExpression) != nil
+}
+/// How the recognizer writes the name when this person says it, or another name they chose.
+var learnedNames: [String] { UserDefaults.standard.stringArray(forKey: "learnedNames") ?? [] }
+/// nil: too short or too common to be a name.
+func lesson(_ said: String) -> String? {
+    let words = spokenWords(said)
+    return (1...4).contains(words.count) && words.joined().count >= 5 && !words.allSatisfy(greetings.contains) ? words.joined(separator: " ") : nil
 }
 
 /// After a pause macOS starts its text over. The pieces are put together, or the name and the first half of a sentence would be gone.
@@ -78,7 +95,7 @@ final class Ear {
         let req = SFSpeechAudioBufferRecognitionRequest() // on-device only when the system decides; forcing it fails without the offline model
         req.contextualStrings = ["Vesper"] + hints.all
         if forName {
-            req.contextualStrings = ["Vesper", "Hey Vesper", "Hi Vesper", "OK Vesper", "Vesper stop", "Vesper open"]
+            req.contextualStrings = ["Vesper", "Hey Vesper", "Hi Vesper", "OK Vesper", "Vesper stop", "Vesper open"] + learnedNames
             req.taskHint = .search // finds the name far more often
             req.requiresOnDeviceRecognition = true // the sound of the room never leaves this Mac
         }
@@ -105,6 +122,8 @@ final class Ear {
             DispatchQueue.main.async { [weak self] in if let self, !self.called, self.request != nil { self.begin() } }
         }
     }
+    /// The recognizer stops by itself after a minute.
+    func renew() { if !called, request != nil { begin() } }
     /// No more sound comes; the last words may still.
     func close() { lock.lock(); request?.endAudio(); lock.unlock() }
     func cancel() { lock.lock(); request = nil; lock.unlock(); task?.cancel() }
@@ -229,6 +248,7 @@ final class Pointer {
 /// Where an action happens on the screen, if it has a place.
 func actionSpot(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> CGPoint? {
     switch a.kind {
+    case "highlight" where a.x != 0 || a.y != 0: return CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
     case "click", "highlight": return elements.indices.contains(a.target) ? frame(elements[a.target].ax).map { CGPoint(x: $0.midX, y: $0.midY) } : nil
     case "click_xy", "label": return CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
     case "type":
@@ -249,6 +269,10 @@ func hearingSelftest() {
     precondition(hints.all == ["Amelia", "Send"], "\(hints.all)")
     hints.set([])
     precondition(nameEnd("hi vista open Safari") == 2 && nameEnd("I like this vista") == nil)
+    precondition(["hey fesber what", "Hey, Vesta open", "OK whisper stop", "hey besper", "Hey Esther what"].allSatisfy { nameEnd($0, learned: []) == 2 } && nameEnd("hey best per go", learned: []) == 3)
+    precondition(["hey just wait", "hey is there more", "hi first of all", "okay but this is", "hey best buy", "hello sister", "it is faster", "hey what is up"].allSatisfy { nameEnd($0, learned: []) == nil })
+    precondition(nameEnd("so hey computer open", learned: ["hey computer"]) == 3 && nameEnd("hey you", learned: ["hey computer"]) == nil)
+    precondition(lesson("Hey, Best Purr!") == "hey best purr" && lesson("Hey") == nil && lesson("hey hi hello") == nil && lesson("so I said to him yesterday") == nil)
     var t = Transcript()
     precondition(["Hey", "Hey Vesper", "Open", "Open Safari"].map { t.add($0) }.last == "Hey Vesper Open Safari")
     var u = Transcript()
