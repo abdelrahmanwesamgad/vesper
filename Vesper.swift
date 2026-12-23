@@ -367,7 +367,8 @@ func stepRisk(_ a: Action, _ step: String, _ app: String, _ window: String) -> S
     case "menu": // the first name is the menu itself, and one is called Format
         let names = step.components(separatedBy: " > ")
         let risky = names.first == "choose Apple" || isRisky(names.dropFirst().joined(separator: " > ")) || step.range(of: riskyMenu, options: [.regularExpression, .caseInsensitive]) != nil
-        return risky || !englishMenus() ? step : nil
+        let runs = isTerminal(app) || ["Script", "Run", "Product", "Debug", "Shell"].contains { names.first == "choose " + $0 }
+        return risky || runs || !englishMenus() ? step : nil
     case "key": return keyRisk(a.text, app: app, window: window, focus())
     case "type":
         let f = focus(), line = plainText(a.text).contains("\n")
@@ -633,7 +634,7 @@ func findMenu(_ path: String) -> (item: AXUIElement?, note: String) {
 }
 /// Menus that list the user's own pages, windows, files or contacts: their names stay on this Mac.
 func isPrivate(_ path: [String]) -> Bool {
-    path.contains { name in ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To"].contains { name.hasPrefix($0) } }
+    path.contains { name in ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"].contains { name.hasPrefix($0) } }
 }
 /// Whether the browser in front has a page to go back ("[") or forward ("]") to; its menu knows. True if it does not say.
 func canTurn(_ way: String) -> Bool {
@@ -834,7 +835,7 @@ let opening = Opening()
 /// ok = false means it did not work; note goes to the history and the status line.
 func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ corner: CGPoint = .zero) -> (ok: Bool, note: String) {
     let spot = CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
-    if ["click", "click_xy", "type", "key", "menu"].contains(a.kind), systemPromptOpen() { return (false, "macOS is asking the user something") }
+    if ["click", "click_xy", "type", "key", "menu", "window", "open_place"].contains(a.kind), systemPromptOpen() { return (false, "macOS is asking the user something") }
     switch a.kind {
     case "open_app":
         if a.text.contains("/") { return (false, "open_app needs an app name, not a path") }
@@ -858,13 +859,19 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             let finder = perform(Action(kind: "open_app", target: 0, text: "Finder", x: 0, y: 0), elements, cancel)
             if !finder.ok { return finder }
             if cancel.isSet || systemPromptOpen() || frontPlace().app != "Finder" { return (false, "Finder did not stay in front") }
-            let done = perform(Action(kind: "key", target: 0, text: key, x: 0, y: 0), elements, cancel)
-            return done.ok ? (true, "opened \(a.text)") : done
+            if focus().writing { return (false, "a text field in Finder has the keyboard") }
+            let before = frontPlace().window, done = perform(Action(kind: "key", target: 0, text: key, x: 0, y: 0), elements, cancel)
+            if !done.ok { return done }
+            // the title says whether it opened; the home folder and other languages have names not known here
+            let name = ["cmd+alt+l": "Downloads", "cmd+shift+o": "Documents", "cmd+shift+d": "Desktop", "cmd+shift+a": "Applications"][key], until = Date().addingTimeInterval(2)
+            while frontPlace().window != name, frontPlace().window == before, !cancel.isSet, Date() < until { usleep(30_000) }
+            let now = frontPlace().window
+            return now != before || now == name || name == nil ? (true, "opened \(a.text)") : (false, "the folder did not open")
         }
-        let app = "System Settings"
+        let app = "System Settings", before = frontPlace()
         NSWorkspace.shared.open(url)
-        let until = Date().addingTimeInterval(4)
-        while frontPlace().app != app, !cancel.isSet, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        let until = Date().addingTimeInterval(before.app == app ? 1 : 4) // already there: the title changes, or it was that page
+        while frontPlace().app != app || (before.app == app && frontPlace().window == before.window), !cancel.isSet, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         usleep(150_000)
         return frontPlace().app == app ? (true, "opened \(a.text)") : (false, "\(a.text) did not come to the front")
     case "open_url":
@@ -924,10 +931,12 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         let found = findMenu(a.text)
         guard let item = found.item else { return (false, found.note) }
         if attr(item, kAXEnabledAttribute) as? Bool == false { return (false, "“\(found.note)” is greyed out now") }
+        AXUIElementSetMessagingTimeout(item, 1.5)
         let done = AXUIElementPerformAction(item, kAXPressAction as CFString)
         usleep(120_000)
         // an item that opens a dialog answers only when the dialog closes
-        return done == .success || done == .cannotComplete ? (true, "chose \(found.note)") : (false, "could not choose \(found.note)")
+        if done == .cannotComplete { return (false, "chose \(found.note), but the app has not answered yet: it may have opened a dialog, look at SCREEN before going on") }
+        return done == .success ? (true, "chose \(found.note)") : (false, "could not choose \(found.note)")
     case "scroll":
         let down = a.text.lowercased() != "up"
         // the wheel goes to whatever is under the pointer, so aim at the front window
@@ -1033,11 +1042,17 @@ func changeWindow(_ text: String) -> (ok: Bool, note: String) {
     }
     apply(); apply() // a size that did not fit at the old place fits at the new one
     usleep(60_000)
-    guard let got = frame(window) else { return (false, "this window cannot be moved") }
+    guard var got = frame(window) else { return (false, "this window cannot be moved") }
+    if got.maxX > area.maxX + 5 || got.maxY > area.maxY + 5 { // wider than asked for: keep all of it on the screen
+        goal.origin = CGPoint(x: max(area.minX, min(got.minX, area.maxX - got.width)), y: max(area.minY, min(got.minY, area.maxY - got.height)))
+        if let v = AXValueCreate(.cgPoint, &goal.origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, v) }
+        usleep(60_000)
+        got = frame(window) ?? got
+    }
     // some apps have a smallest size, so the place counts, and that something changed
     let there = abs(got.minX - goal.minX) < 30 && abs(got.minY - goal.minY) < 30, same = abs(got.width - goal.width) < 30 && abs(got.height - goal.height) < 30
     if !there { return (false, "the window did not move there") }
-    return (true, "window: \(how)" + (same ? "" : ", but this app does not allow that size"))
+    return (true, "window: \(how)" + (same ? "" : ", but the app does not allow that size"))
 }
 
 func activeDisplay() -> CGRect {
@@ -1346,7 +1361,8 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
                    "full screen": "fullscreen", "fullscreen": "fullscreen", "make this window full screen": "fullscreen", "exit full screen": "exit fullscreen", "leave full screen": "exit fullscreen",
                    "maximize": "maximize", "maximize this window": "maximize", "maximize the window": "maximize", "make this window bigger": "bigger", "make this window smaller": "smaller",
                    "center this window": "center", "center the window": "center"]
-    if let how = windows[low] { return act("window", how, "Done.") }
+    let video = ["full screen", "fullscreen"].contains(low) && named(front, browsers) // may mean the video on the page
+    if let how = windows[low], !video { return act("window", how, "Done.") }
     if let half = low.range(of: "^(put|move|snap) (this|the) window (on|to|in) the (left|right|top|bottom)( half| side)?( of the screen)?$", options: .regularExpression),
        let side = ["left", "right", "top", "bottom"].first(where: { low[half].contains(" the " + $0) }) { return act("window", side, "Done.") }
     if let (kind, text) = fixed[low] { return act(kind, text, "Done.") }
@@ -1359,7 +1375,7 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
         return act("open_url", url.string!, "Searching.")
     }
     // "open music" is the app, "open my music" and "open the music folder" are not
-    if let said = rest(["open the ", "open ", "show me ", "show ", "go to "]), said.lowercased().hasPrefix("my ") || said.lowercased().hasSuffix(" folder") || said.lowercased().hasSuffix(" settings") || said.lowercased() == "downloads",
+    if let said = rest(["open the ", "open ", "show me ", "show ", "go to "]), said.lowercased().hasPrefix("my ") || said.lowercased().hasSuffix(" folder") || said.lowercased().hasSuffix(" settings") || (said.lowercased() == "downloads" && !named(front, browsers)),
        place(said) != nil { return act("open_place", said, "Done.") }
     guard let said = rest(["open the ", "open ", "launch ", "go to ", "switch to ", "افتح "]), !said.isEmpty else { return nil }
     let name = arabicApps[plainArabic(said)] ?? said.lowercased()
@@ -1420,14 +1436,14 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     }
     if let (action, say) = instant(command) {
         // keys and scrolling are silently dropped without Accessibility
-        if ["key", "scroll", "type", "window"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
+        if ["key", "scroll", "type", "window", "open_place"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
         if !go() { return "" }
         let r = perform(action, [], cancel)
         status(r.note)
         if cancel.isSet { return "Stopped." }
         if !r.ok { return systemPromptOpen() ? promptReply : "I couldn't do that: \(r.note)." }
         memory.append("\(command) -> \(say)")
-        return say
+        return r.note.hasSuffix("does not allow that size") && !isArabic(command) ? "Moved, but the app does not allow that size." : say
     }
     // without this, clicks and keys are silently dropped and the model believes they worked
     if !AXIsProcessTrusted() { return go() ? noAccess : "" }
@@ -1515,9 +1531,9 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
-                if ["type", "key"].contains(a.kind), keyboardPid() != place {
+                if ["type", "key", "menu", "window"].contains(a.kind), keyboardPid() != place || (a.kind == "menu" && nextStep(a, elements, area.origin) != step) {
                     failed = "another window took the keyboard"
-                    history.append("FAILED: \(failed!), nothing was typed")
+                    history.append("FAILED: \(failed!), nothing was typed or chosen")
                     return false
                 }
                 if a.kind == "type", !acted, !chosen.isEmpty, chosen.count > 8000 || selectedText() != chosen { // it would replace something else
@@ -2450,6 +2466,8 @@ func selftest() {
         precondition(stepRisk(pick, item, "Safari", "") != nil, item)
     }
     precondition(stepRisk(pick, "choose File > Print…", "Safari", "") == nil && stepRisk(pick, "choose View > as List", "Finder", "") == nil && isPrivate(["File", "Open Recent"]) && !isPrivate(["Format", "Font"]))
+    precondition(instant("full screen", front: "Safari") == nil && instant("full screen", front: "Notes") != nil && instant("open downloads", front: "Safari") == nil && instant("open downloads", front: "Notes")!.0.kind == "open_place")
+    precondition(stepRisk(pick, "choose Edit > Paste", "Terminal", "") != nil && stepRisk(pick, "choose Script > Tidy", "Notes", "") != nil && isPrivate(["Go", "Recent Folders"]))
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
