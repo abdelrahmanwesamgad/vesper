@@ -1,0 +1,100 @@
+//! Tests on a real desktop, for Xvfb with xfwm4, mousepad (GTK3) and gnome-calculator (GTK4) on ubuntu-24.04:
+//! xvfb-run -s "-screen 0 1280x800x24" dbus-run-session -- sh -c 'xfwm4 & sleep 2; cargo test desktop:: -- --ignored --test-threads=1'
+use super::*;
+
+/// Accessibility must be on before the apps start, so every test begins here.
+fn open(name: &str) {
+    start().unwrap();
+    let app = apps().into_iter().find(|a| a.name.eq_ignore_ascii_case(name));
+    open_app(&app.unwrap_or_else(|| panic!("{name} is not installed"))).unwrap();
+    sleep(ms(1000));
+}
+
+fn read() -> Screen {
+    let started = Instant::now();
+    let screen = read_screen();
+    println!("read_screen: {:?}, {} elements\n{}", started.elapsed(), screen.elements.len(), screen.text);
+    screen
+}
+
+fn button(label: &str) -> Element {
+    let found = read().elements.into_iter().find(|e| e.role == "Button" && e.label.split(" | ").any(|p| p == label));
+    found.unwrap_or_else(|| panic!("no button {label}"))
+}
+
+fn typed() -> String {
+    press("ctrl+a").unwrap();
+    sleep(ms(300));
+    selected_text()
+}
+
+#[test]
+#[ignore]
+fn types_and_reads_back() {
+    open("Mousepad");
+    press("ctrl+a").unwrap();
+    for text in ["Hello, مرحبا, 你好 🙂", "Aa1 !?\nsecond line, long enough to go through EditableText: ÄÖÜ مرحبا 🙂"] {
+        type_text(text).unwrap();
+        sleep(ms(500));
+        assert_eq!(typed(), text);
+    }
+}
+
+#[test]
+#[ignore]
+fn clicks_a_button_in_gtk3() {
+    open("Mousepad");
+    press("ctrl+h").unwrap(); // the replace dialog
+    sleep(ms(800));
+    let dialog = front().id;
+    click(&button("Close")).unwrap();
+    sleep(ms(800));
+    assert_ne!(front().id, dialog);
+}
+
+#[test]
+#[ignore]
+fn clicks_a_button_in_gtk4() {
+    open("Calculator");
+    press("esc").unwrap();
+    let seven = button("7");
+    click(&seven).unwrap();
+    sleep(ms(500));
+    assert!(read().elements.iter().any(|e| e.role.starts_with("Text") && e.label.contains('7')));
+    // and with the real mouse, which proves the coordinates
+    press("esc").unwrap();
+    let (x, y) = seven.area.mid();
+    assert!(label_at(x, y).contains('7'), "at {x},{y}: {}", label_at(x, y));
+    click_at(x, y).unwrap();
+    sleep(ms(500));
+    assert!(read().elements.iter().any(|e| e.role.starts_with("Text") && e.label.contains('7')));
+}
+
+#[test]
+#[ignore]
+fn tiles_left_and_right() {
+    open("Mousepad");
+    let work = display().work;
+    for (how, left) in [("left", work.x), ("right", work.x + work.w / 2.0)] {
+        println!("{:?}", window(how));
+        sleep(ms(500));
+        let area = front().area;
+        assert!((area.x - left).abs() < 30.0 && (area.y - work.y).abs() < 30.0, "{how}: {area:?} in {work:?}");
+        assert!((area.w - work.w / 2.0).abs() < 30.0 && (area.h - work.h).abs() < 30.0, "{how}: {area:?} in {work:?}");
+    }
+}
+
+#[test]
+#[ignore]
+fn scrolls_and_takes_a_screenshot() {
+    open("Mousepad");
+    press("ctrl+a").unwrap();
+    type_text(&(1..80).map(|n| format!("line {n}\n")).collect::<String>()).unwrap();
+    sleep(ms(500));
+    let display = display();
+    let before = screenshot(&display).unwrap();
+    assert!(before.len() > 1000 && before.starts_with(&[0xff, 0xd8]));
+    scroll(false).unwrap();
+    sleep(ms(800));
+    assert_ne!(screenshot(&display).unwrap(), before);
+}

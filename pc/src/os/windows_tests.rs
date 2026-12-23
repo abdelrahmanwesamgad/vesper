@@ -1,0 +1,92 @@
+//! On a real desktop only (GitHub's windows-latest). They share one mouse and one front window:
+//! cargo test -- --ignored --test-threads=1 --nocapture
+use super::*;
+
+fn app(name: &str) -> App {
+    apps().into_iter().find(|a| a.name.eq_ignore_ascii_case(name)).unwrap_or_else(|| panic!("no app {name}"))
+}
+
+fn open(name: &str) {
+    start().unwrap();
+    println!("{:?}", open_app(&app(name)));
+    assert!(wait(8000, || front().app.contains(name) || front().window.contains(name)), "{name} is not in front: {:?}", front());
+    sleep(Duration::from_millis(1000));
+}
+
+fn read() -> Screen {
+    let t = Instant::now();
+    let screen = read_screen();
+    println!("read_screen: {} elements in {:?}\n{}", screen.elements.len(), t.elapsed(), screen.text);
+    screen
+}
+
+fn element(screen: &Screen, role: &str, label: &str) -> Element {
+    screen.elements.iter().find(|e| e.role == role && e.label.starts_with(label)).unwrap_or_else(|| panic!("no {role} {label}")).clone()
+}
+
+#[test]
+#[ignore]
+fn notepad_types_tiles_scrolls_and_is_photographed() {
+    open("Notepad");
+    press("ctrl+a").unwrap();
+    press("delete").unwrap();
+    let text = "Vesper äß مرحبا 😀";
+    type_text(&format!("{text}\nsecond line")).unwrap();
+    sleep(Duration::from_millis(500));
+    let screen = read();
+    let field = screen.elements.iter().find(|e| e.role == "TextArea").expect("no text field");
+    assert!(field.label.contains(text) && field.label.contains("second line"), "{}", field.label);
+    press("ctrl+a").unwrap();
+    assert!(selected_text().contains(text), "{}", selected_text());
+
+    // a button clicked by its label: the File menu of the new Notepad, or of the classic one
+    let file = screen.elements.iter().find(|e| e.label.starts_with("File") && (e.role == "MenuItem" || e.role == "Button"));
+    println!("{:?}", click(file.expect("no File")));
+    sleep(Duration::from_millis(500));
+    assert!(read().text.contains("Save"), "the File menu did not open");
+    press("esc").unwrap();
+
+    for how in ["left", "right"] {
+        println!("{:?}", window(how));
+        let (now, work) = (front().area, display().work);
+        let x = if how == "left" { work.x } else { work.x + work.w / 2.0 };
+        assert!((now.x - x).abs() < 30.0 && (now.w - work.w / 2.0).abs() < 30.0, "{how}: {now:?} in {work:?}");
+    }
+
+    press("ctrl+a").unwrap();
+    type_text(&"line\n".repeat(80)).unwrap();
+    scroll(false).unwrap();
+    scroll(true).unwrap();
+    let picture = screenshot(&display()).expect("no screenshot");
+    assert!(picture.len() > 1000 && picture.starts_with(&[0xFF, 0xD8]));
+    press("ctrl+a").unwrap();
+    press("delete").unwrap();
+    press("alt+f4").unwrap();
+}
+
+#[test]
+#[ignore]
+fn calculator_is_pressed_by_its_buttons() {
+    open("Calculator");
+    let screen = read();
+    for label in ["Seven", "Plus", "Five", "Equals"] {
+        println!("{:?}", click(&element(&screen, "Button", label)).unwrap());
+    }
+    sleep(Duration::from_millis(500));
+    assert!(read().text.contains("Display is 12"));
+    press("alt+f4").unwrap();
+}
+
+#[test]
+#[ignore]
+fn the_system_answers() {
+    start().unwrap();
+    assert!(!displays().is_empty() && display().scale >= 1.0);
+    assert!(apps().len() > 10);
+    println!("open: {:?}\nfront: {:?}\nfocus: {:?}\nbattery: {:?}", open_apps(), front(), focus(), battery());
+    println!("mute: {:?}, brightness: {:?}", press("unmute"), press("brightnessup"));
+    assert!(allowed().is_ok() && data_dir().is_dir());
+    start_at_login(true).unwrap();
+    start_at_login(false).unwrap();
+    start_at_login(false).unwrap();
+}

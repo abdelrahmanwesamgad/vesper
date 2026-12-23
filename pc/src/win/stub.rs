@@ -19,6 +19,9 @@ pub struct Windows {
     waker: Waker,
 }
 
+/// Takes Vesper's windows out of the picture while os::screenshot looks, and brings them back. Any thread may call it.
+pub fn cover(_hidden: bool) {}
+
 /// Runs until quit(). `make` is called once when everything is ready. A second copy of Vesper only wakes the first one
 /// (Event::Called; with `listen` = started as "vesper listen": Event::Shortcut down and up) and returns at once.
 pub fn run(_listen: bool, _make: impl FnOnce(&mut Windows) -> Box<dyn App>) -> Result<(), String> {

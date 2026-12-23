@@ -3,3 +3,4 @@ vendor/
 notes/
 .cargo/
 .cargo-home/
+models/

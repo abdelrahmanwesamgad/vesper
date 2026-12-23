@@ -942,7 +942,7 @@ impl Job<'_> {
             *lock(&NAMES) = if secrets { vec![] } else { names_in(r.screen.elements.iter().map(|e| e.label.as_str())) };
             r.place = os::front();
             // app exposes nothing, or positions are needed: look. A document with few controls is no such app, and a picture costs up to a second
-            let look = ai.sees_pictures() && (WANTS_PICTURE.is_match(&command) || (r.screen.elements.len() < 8 && os::focus().role != "document"));
+            let look = ai.sees_pictures() && (WANTS_PICTURE.is_match(&command) || (r.screen.elements.len() < 8 && !matches!(os::focus().role.as_str(), "document" | "TextArea")));
             let image = if look { os::screenshot(&r.display) } else { None };
             let prompt = self.prompt(&command, &r, image.is_some());
             if self.released && !begun {
