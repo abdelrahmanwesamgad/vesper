@@ -429,6 +429,17 @@ struct Top {
     coords: Coords,
 }
 
+/// GNOME and Cinnamon themselves: their screen always says that it is active.
+const SHELLS: [&str; 2] = ["gnome-shell", "cinnamon"];
+
+/// Whether something in the desktop's own screen has the keyboard, for example its search.
+async fn shell_focused(conn: &zbus::Connection, shell: &ObjectRefOwned) -> bool {
+    let last = seen().focused.clone().filter(|n| n.name_as_str() == shell.name_as_str());
+    let Some(node) = last else { return false };
+    let i = info(conn, &node).await;
+    i.is(State::Focused) && !matches!(i.role, Some(Role::Frame | Role::Window))
+}
+
 /// Finds the frame of the front window: by process and title on X11, the active one on Wayland.
 async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top> {
     let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
@@ -438,6 +449,9 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
         let dbus = &dbus;
         async move {
             let work = async {
+                if front.is_none() && SHELLS.contains(&info(conn, app).await.name.as_str()) && !shell_focused(conn, app).await {
+                    return None;
+                }
                 let owner = zbus::names::BusName::try_from(app.name_as_str()?).ok()?;
                 let pid = dbus.get_connection_unix_process_id(owner).await.unwrap_or(0);
                 let mut best: Option<(u32, ObjectRefOwned, String)> = None;
@@ -1800,7 +1814,7 @@ pub fn open_apps() -> Vec<String> {
             let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
             let apps = registry.get_children().await.ok()?;
             let infos = join_all(apps.iter().map(|app| async move { (info(conn, app).await.name, children(conn, app, false).await) })).await;
-            Some(infos.into_iter().filter(|(name, windows)| !windows.is_empty() && name != "gnome-shell").map(|(name, _)| known_name(&name)).collect())
+            Some(infos.into_iter().filter(|(name, windows)| !windows.is_empty() && !SHELLS.contains(&name.as_str())).map(|(name, _)| known_name(&name)).collect())
         })
         .unwrap_or_default(),
     };
@@ -2329,7 +2343,7 @@ pub fn system_prompt_open() -> bool {
         }
         let app = proxy::<AccessibleProxy>(conn, &node).await?.get_application().await.ok()?;
         let name = info(conn, &app).await.name.to_lowercase();
-        Some(["gnome-shell", "cinnamon"].contains(&name.as_str()))
+        Some(SHELLS.contains(&name.as_str()))
     })
     .unwrap_or(false)
 }

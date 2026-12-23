@@ -85,7 +85,8 @@ enum State {
     Closed,
     Asking(Instant),
     Open(Arc<Door>),
-    Refused(Instant),
+    /// With what to tell the user.
+    Refused(Instant, String),
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Closed);
@@ -99,30 +100,34 @@ fn set(new: State) {
     CHANGED.notify_all();
 }
 
-/// Sends a request that the user may have to answer in a dialog. None: the answer was no, or there is no such portal.
-async fn request<B: serde::Serialize + DynamicType>(conn: &zbus::Connection, interface: &str, method: &str, mut options: Options, body: impl FnOnce(Options) -> B) -> Option<Answer> {
+/// Sends a request that the user may have to answer in a dialog. REFUSED: the answer was no.
+async fn request<B: serde::Serialize + DynamicType>(conn: &zbus::Connection, interface: &str, method: &str, mut options: Options, body: impl FnOnce(Options) -> B) -> Result<Answer, String> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
+    let failed = |e: zbus::Error| format!("{method}: {e}");
     let token = format!("vesper{}", COUNT.fetch_add(1, Ordering::Relaxed));
-    let me = conn.unique_name()?.trim_start_matches(':').replace('.', "_");
-    let request = zbus::Proxy::new(conn, NAME, format!("{PATH}/request/{me}/{token}"), "org.freedesktop.portal.Request").await.ok()?;
-    let mut answers = request.receive_signal("Response").await.ok()?;
+    let me = conn.unique_name().map(|n| n.trim_start_matches(':').replace('.', "_")).unwrap_or_default();
+    let request = zbus::Proxy::new(conn, NAME, format!("{PATH}/request/{me}/{token}"), "org.freedesktop.portal.Request").await.map_err(failed)?;
+    let mut answers = request.receive_signal("Response").await.map_err(failed)?;
     options.insert("handle_token", token.into());
-    conn.call_method(Some(NAME), PATH, Some(interface), method, &body(options)).await.ok()?;
-    let message = answers.next().await?;
-    let (code, answer): (u32, Answer) = message.body().deserialize().ok()?;
-    (code == 0).then_some(answer)
+    conn.call_method(Some(NAME), PATH, Some(interface), method, &body(options)).await.map_err(failed)?;
+    let message = answers.next().await.ok_or_else(|| format!("{method}: no answer"))?;
+    match message.body().deserialize().map_err(failed)? {
+        (0u32, answer) => Ok(answer),
+        (1, _) => Err(REFUSED.into()),
+        (code, _) => Err(format!("{method}: {code}")),
+    }
 }
 
-async fn open() -> Option<Door> {
-    let conn = zbus::Connection::session().await.ok()?;
-    let made = request(&conn, REMOTE, "CreateSession", Options::from([("session_handle_token", "vesper".into())]), |o| (o,)).await?;
-    let session = String::try_from(made.get("session_handle")?.try_clone().ok()?).ok()?;
-    let session = OwnedObjectPath::try_from(session).ok()?;
+/// `token`: the permission from last time; with an empty one the desktop asks.
+async fn open(token: &str) -> Result<Door, String> {
+    let conn = zbus::Connection::session().await.map_err(|e| e.to_string())?;
+    let mut made = request(&conn, REMOTE, "CreateSession", Options::from([("session_handle_token", "vesper".into())]), |o| (o,)).await?;
+    let session = made.remove("session_handle").and_then(|s| String::try_from(s).ok()).and_then(|s| OwnedObjectPath::try_from(s).ok());
+    let session = session.ok_or("CreateSession: no session")?;
     // 3: the keyboard and the mouse, 2: until the user takes it back
     let mut wanted = Options::from([("types", 3u32.into()), ("persist_mode", 2u32.into())]);
-    let token = crate::settings::text("portal");
     if !token.is_empty() {
-        wanted.insert("restore_token", token.into());
+        wanted.insert("restore_token", token.to_owned().into());
     }
     request(&conn, REMOTE, "SelectDevices", wanted, |o| (&session, o)).await?;
     // the mouse can only be put at a place of a monitor that is shared
@@ -141,12 +146,12 @@ async fn open() -> Option<Door> {
     crate::settings::set("portal", token.into());
     let devices = got.remove("devices").and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
     if devices & 1 == 0 {
-        return None;
+        return Err(REFUSED.into());
     }
     let streams: Vec<(u32, Answer)> = got.remove("streams").and_then(|s| s.try_into().ok()).unwrap_or_default();
     let monitor = streams.into_iter().next().and_then(|(n, mut about)| Some((n, about.remove("size")?.try_into().ok()?)));
     let shared = got.remove("clipboard_enabled").and_then(|b| bool::try_from(b).ok()).unwrap_or(false);
-    Some(Door { conn, session, monitor: monitor.filter(|_| devices & 2 != 0), board: board.filter(|_| shared) })
+    Ok(Door { conn, session, monitor: monitor.filter(|_| devices & 2 != 0), board: board.filter(|_| shared) })
 }
 
 /// Asks for the permission in the background unless it is there; the dialog comes only the first time.
@@ -159,22 +164,44 @@ pub fn begin() {
     drop(now);
     let Some(bus) = super::bus() else { return set(State::Closed) };
     bus.rt.spawn(async {
-        let door = tokio::time::timeout(Duration::from_secs(180), open()).await.ok().flatten();
-        set(door.map_or_else(|| State::Refused(Instant::now()), |d| State::Open(Arc::new(d))));
+        let token = crate::settings::text("portal");
+        let ask = async {
+            match open(&token).await {
+                // an old permission that no longer works must not stand in the way of a new one
+                Err(why) if !token.is_empty() && why != REFUSED => {
+                    crate::run::log(&format!("the desktop's old permission does not work: {why}"));
+                    open("").await
+                }
+                done => done,
+            }
+        };
+        let door = tokio::time::timeout(Duration::from_secs(180), ask).await.unwrap_or_else(|_| Err(REFUSED.into()));
+        set(door.map_or_else(
+            |why| {
+                crate::run::log(&format!("no permission for the keyboard and the mouse: {why}"));
+                let text = if why == REFUSED { why } else { format!("Your desktop does not give me the keyboard and the mouse ({why}).") };
+                State::Refused(Instant::now(), text)
+            },
+            |d| State::Open(Arc::new(d)),
+        ));
     });
 }
 
 /// The permission, or in words for the user why there is none. Waits up to 3 s for it.
 pub fn door() -> Result<Arc<Door>, String> {
+    if !offered() {
+        return Err(super::WAYLAND.into());
+    }
     // one no counts for the whole command, or each of its steps would ask again
-    if !matches!(*state(), State::Refused(when) if when.elapsed() < Duration::from_secs(20)) {
+    if !matches!(*state(), State::Refused(when, _) if when.elapsed() < Duration::from_secs(20)) {
         begin();
     }
     let (now, _) = CHANGED.wait_timeout_while(state(), Duration::from_secs(3), |s| matches!(s, State::Asking(_))).unwrap_or_else(|e| e.into_inner());
     match &*now {
         State::Open(door) => Ok(door.clone()),
         State::Asking(_) => Err(ASKING.into()),
-        State::Refused(_) | State::Closed => Err(REFUSED.into()),
+        State::Refused(_, why) => Err(why.clone()),
+        State::Closed => Err(super::NO_A11Y.into()),
     }
 }
 
@@ -194,7 +221,7 @@ pub fn picture() -> Option<Vec<u8>> {
     let answer = bus.rt.block_on(async {
         let ask = async {
             let conn = zbus::Connection::session().await.ok()?;
-            request(&conn, "org.freedesktop.portal.Screenshot", "Screenshot", Options::from([("interactive", false.into())]), |o| ("", o)).await
+            request(&conn, "org.freedesktop.portal.Screenshot", "Screenshot", Options::from([("interactive", false.into())]), |o| ("", o)).await.inspect_err(|e| crate::run::log(&format!("no picture of the screen: {e}"))).ok()
         };
         tokio::time::timeout(Duration::from_secs(30), ask).await.ok().flatten()
     });

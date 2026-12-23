@@ -28,8 +28,8 @@ def below(x, depth=0):
 Atspi.init()
 while True:
     time.sleep(0.5)
-    try:
-        for app in children(Atspi.get_desktop(0)):
+    for app in children(Atspi.get_desktop(0)):
+        try:
             shell = app.get_name() == "gnome-shell"  # some questions are its own
             if not shell and "portal" not in (app.get_name() or ""):
                 continue
@@ -54,5 +54,5 @@ while True:
                         print("presses", name, x.get_state_set().contains(Atspi.StateType.FOCUSED), flush=True)
                         key(0xFF0D)
                     time.sleep(1)
-    except Exception as e:
-        print("error", e, flush=True)
+        except Exception as e:  # a window that is closing
+            print("error", e, flush=True)

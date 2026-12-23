@@ -18,7 +18,8 @@ for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.5; 
 XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export XAUTHORITY WAYLAND_DISPLAY=wayland-0 DISPLAY=:0
 dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR LIBGL_ALWAYS_SOFTWARE
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
-python3 person.py > "$OUT/person.txt" 2>&1 & sleep 2
+python3 person.py > "$OUT/person.txt" 2>&1 &
+for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do G_MESSAGES_DEBUG=all /usr/libexec/$p -v > "$OUT/$p.txt" 2>&1 & sleep 1; done
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; }
 
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
@@ -33,6 +34,8 @@ printf 'what was there' | xclip -selection clipboard -i
 xterm -u8 -xrm 'XTerm*VT100.translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)' -e "cat > '$OUT/typed.txt'" & sleep 4
 RETURN='{"kind":"key","text":"return"}'; PASTE='{"kind":"key","text":"ctrl+shift+v"}'; WAIT='{"kind":"wait"}'
 step '{"kind":"type","text":"Hello, World! (2 + 2 = 4)\nsecond line"}' "$RETURN" '{"kind":"scroll","text":"down"}' "$RETURN"
+"$V" screen > "$OUT/unread.txt" 2>&1
+check "says so when it cannot read the app in front" 'grep -qx "front app: an app that cannot be read" "$OUT/unread.txt"'
 step '{"kind":"type","text":"مرحبا بالعالم، هذا نص أطول من قطعة واحدة 😀 é"}' "$RETURN" "$WAIT" "$WAIT" "$PASTE" "$RETURN" "$WAIT"
 step '{"kind":"key","text":"ctrl+d"}'
 sleep 1
@@ -62,6 +65,7 @@ check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{unread,large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+[ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

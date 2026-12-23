@@ -25,7 +25,7 @@ check "opens an app and reads its window" 'grep -q "Button \"7\"" "$OUT/screen.t
 "$V" screen > "$OUT/after.txt" 2>&1
 check "presses a button in it" 'grep -q "Pressed" "$OUT/press.txt" && ! cmp -s "$OUT/screen.txt" "$OUT/after.txt" && grep -qE "(TextArea|TextField|StaticText)[^\"]*\"7" "$OUT/after.txt"'
 "$V" step '{"kind":"key","text":"ctrl+n"}' > "$OUT/key.txt" 2>&1
-check "says that it cannot press keys" 'grep -q "cannot press keys" "$OUT/key.txt"'
+check "says that it cannot press keys" 'grep -q "lets no program press keys" "$OUT/key.txt"'
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
 sleep 6
 check "the app itself starts and stays open" 'kill -0 $APP && grep -q "ready after" "$XDG_DATA_HOME/vesper/vesper.log"'
