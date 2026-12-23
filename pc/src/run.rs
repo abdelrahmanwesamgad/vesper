@@ -885,8 +885,13 @@ impl Job<'_> {
             Err(_) if os::system_prompt_open() => Err(PROMPT_REPLY.into()),
             Err(note) => Err(format!("I couldn't do that: {note}.")),
             Ok(note) => {
+                let say = match note.strip_prefix("started ") {
+                    Some(rest) => format!("Started {rest}."), // nobody can say whether it is open
+                    None if note.ends_with("does not allow that size") && !crate::instant::is_arabic(command) => "Moved, but the app does not allow that size.".into(),
+                    None => say,
+                };
                 remember(format!("{command} -> {say}"));
-                if note.ends_with("does not allow that size") && !crate::instant::is_arabic(command) { Ok("Moved, but the app does not allow that size.".into()) } else { Ok(say) }
+                Ok(say)
             }
         })
     }
@@ -1182,6 +1187,15 @@ mod tests {
         let prompt = lock(&ai.prompts)[1].clone();
         assert!(prompt.contains("EARLIER: write hello in a fresh note -> Written.\nCOMMAND: and once more\nDONE SO FAR: \nSCREEN SIZE: 1440 x 900\n"), "{prompt}");
         assert!(prompt.ends_with("SCREEN:\nfront app: Files\n0 button \"Bold\""), "{prompt}");
+    }
+
+    #[test]
+    fn says_when_it_cannot_see_the_app_that_it_started() {
+        let _one = computer(&[]);
+        let ai = fake("A", |_, _| unreachable!("this needs no AI"));
+        assert_eq!(go("open notepad", &ai, &Test::default()), "Notepad is open.");
+        assert_eq!(go("open the calculator", &ai, &Test::default()), "Started Calculator, but I can't see whether it is in front.");
+        assert_eq!(did(), ["open_app Notepad", "open_app Calculator"]);
     }
 
     #[test]

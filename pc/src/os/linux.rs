@@ -1398,7 +1398,7 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
     // in a terminal every line would run on its own, and some terminals take shift+return for something else
     if !text.is_ascii() || (terminal && text.contains('\n')) {
         let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] });
-        if pasted.is_ok() || !text.is_ascii() {
+        if pasted.is_ok() || !text.is_ascii() || pasted == Err(portal::KEPT.into()) {
             return pasted.map(|()| true);
         }
     }

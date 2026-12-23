@@ -19,7 +19,7 @@ const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"
 pub const ASKING: &str = "Your desktop is asking whether Vesper may use the keyboard and the mouse. Turn on “Allow Remote Interaction” if it is there, press “Share”, then ask me again.";
 const NO_KEYS: &str = "I may not use the keyboard and the mouse yet: your desktop's question has a switch “Allow Remote Interaction”, turn it on before you press “Share”. Ask me again and the question comes back.";
 const REFUSED: &str = "I may not use the keyboard and the mouse: your desktop asked, and the answer was no. Ask me again and it will ask once more.";
-const KEPT: &str = "I typed nothing: that needs the clipboard, and what is on it cannot be saved. Copy something else first.";
+pub const KEPT: &str = "I typed nothing: that needs the clipboard, and what is on it cannot be saved. Copy something else first.";
 const ENDED: &str = "Your desktop took the keyboard and the mouse away from me. Ask me again to give them back.";
 
 type Options = HashMap<&'static str, Value<'static>>;
