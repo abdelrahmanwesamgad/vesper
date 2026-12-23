@@ -142,7 +142,8 @@ You operate the user's Mac. Reply only with the JSON plan; never run shell comma
 Actions run in order, then you see the new screen; ids from an earlier SCREEN are no longer valid. Unused fields: 0 or "".
 - open_app: text = app name. open_url: text = http(s) URL (fastest way to reach a site or search).
 - click: target = element id from SCREEN. click_xy: x,y on the attached screenshot (only when no element fits).
-- type: text is typed into the focused field. key: text like "return", "cmd+n", "tab", "esc".
+- type: text is typed into the focused field. key: text like "return", "cmd+n", "tab", "esc",
+  "volumeup", "volumedown", "mute", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack".
 - wait: give a page or app time to load.
 - scroll: text = "down" or "up", one screenful of the window in front.
 - highlight: circle an element (target) or point (x,y, else 0,0) WITHOUT clicking, with an arrow and a label (text = 1 to 5
@@ -429,6 +430,16 @@ let keyCodes: [String: CGKeyCode] = [
     "[": 33, "]": 30, ";": 41, "'": 39, "\\": 42, "`": 50, "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
     "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111]
 
+/// The keys with symbols on them. macOS takes them as system events, not as key codes.
+let mediaKeys = ["volumeup": 0, "volumedown": 1, "brightnessup": 2, "brightnessdown": 3, "mute": 7, "playpause": 16, "nexttrack": 17, "previoustrack": 18]
+func mediaKey(_ text: String) -> Int? { mediaKeys[text.lowercased().filter(\.isLetter)] }
+func pressMedia(_ key: Int) {
+    for state in [0xA, 0xB] { // down, up
+        NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)), timestamp: 0,
+                           windowNumber: 0, context: nil, subtype: 8, data1: key << 16 | state << 8, data2: -1)?.cgEvent?.post(tap: .cghidEventTap)
+    }
+}
+
 func parseKey(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     // models also write "Page Down", "left arrow", "forward_delete"
     let plain = combo.lowercased().filter { !" _".contains($0) }.replacingOccurrences(of: "arrow", with: "")
@@ -491,6 +502,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
     case "key":
+        if let media = mediaKey(a.text) { pressMedia(media); usleep(50_000); return (true, "pressed \(a.text)") }
         if a.text.count == 1, parseKey(a.text) == nil { typeText(a.text, cancel); return (true, "typed \(a.text)") } // * ( ? ...
         guard let (code, flags) = parseKey(a.text) else { return (false, "unknown key \(a.text)") }
         for down in [true, false] {
@@ -1769,6 +1781,7 @@ func selftest() {
     precondition(guardsPrivacy(app: "System Settings", window: "Privacy & Security") && !guardsPrivacy(app: "System Settings", window: "Appearance"))
     precondition(keySends(" Return ", app: "WhatsApp", window: "") && keySends("cmd + enter", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
     precondition(parseKey("Backspace")!.0 == 51 && parseKey("cmd + Left Arrow")! == (123, .maskCommand) && parseKey("page_down")!.0 == 121)
+    precondition(mediaKey("Volume Down") == 1 && mediaKey("play/pause") == 16 && mediaKey("return") == nil && mediaKey("m") == nil)
     precondition(parseKey("hyper+n") == nil && parseKey("banana") == nil)
     precondition(isRisky("Send message") && isRisky("حذف الكل") && !isRisky("Sender settings") && !isRisky("New note"))
     let plan = try! JSONDecoder().decode(Plan.self, from: Data(#"{"actions":[{"kind":"key","target":0,"text":"cmd+n","x":0,"y":0}],"done":false,"say":""}"#.utf8))
