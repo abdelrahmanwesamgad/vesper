@@ -11,6 +11,7 @@ mod risk;
 mod rules;
 mod run;
 mod settings;
+mod ui;
 mod win;
 
 use std::process::ExitCode;
@@ -71,13 +72,16 @@ fn command(args: &[String]) -> Result<String, String> {
             println!("drawn: {}", stage.canvas.lock().unwrap_or_else(|e| e.into_inner()).in_words());
             reply.map(|_| String::new()).map_err(|_| String::new())
         }
-        [] => Err("no window yet".into()),
-        _ => Err("usage: vesper version | screen | step '<action as JSON>' | do \"<command>\" [--yes]".into()),
+        _ => Err("usage: vesper [listen] | version | screen | step '<action as JSON>' | do \"<command>\" [--yes]".into()),
     }
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    // without a command: the app itself
+    if args.is_empty() || args == ["listen"] {
+        return ExitCode::from(ui::open(!args.is_empty()) as u8);
+    }
     let (text, code) = match command(&args) {
         Ok(text) => (text, ExitCode::SUCCESS),
         Err(text) => (text, ExitCode::FAILURE),
