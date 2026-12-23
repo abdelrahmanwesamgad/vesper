@@ -8,6 +8,7 @@ from gi.repository import Atspi, Gio, GLib
 NAME = "org.gnome.Mutter.RemoteDesktop"
 GNOME = "GNOME" in os.environ["XDG_CURRENT_DESKTOP"]  # KDE needs no hands: its windows become active without
 YES = ("Share", "Allow", "Add") if GNOME else ("Approve", "Allow", "OK")
+NO = ("Deny", "Cancel")  # KDE's, as long as there is a file <argument>.no
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 def call(path, interface, method, args=None):
     return bus.call_sync(NAME, path, interface, method, args, None, 0, 5000, None).unpack()
@@ -88,8 +89,9 @@ while True:
                     on = state.contains(Atspi.StateType.CHECKED) or state.contains(Atspi.StateType.PRESSED)
                     if not shell and not on and actions(x) and ("Interaction" in name or role == "toggle button"):
                         print("switches on", role, name, x.do_action(0), flush=True)
+                words = NO if not GNOME and os.path.exists(sys.argv[1] + ".no") else YES
                 for x, role, name, state in parts:
-                    if "button" not in role or name not in YES or not state.contains(Atspi.StateType.SHOWING):
+                    if "button" not in role or name not in words or not state.contains(Atspi.StateType.SHOWING):
                         continue
                     if actions(x):
                         time.sleep(0.5)

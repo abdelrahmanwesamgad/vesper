@@ -26,6 +26,8 @@ def plan(command, before, screen):
     if "seven plus five" in command:
         buttons = [re.search(r'^(\d+) \w*Button "%s' % b, screen, re.M) for b in ("Seven", "Add", "Five", "Equals")]
         return [a("click", int(b[1])) for b in buttons if b], True, "Pressed."
+    if "arrows" in command:  # the keyboard at every step
+        return [a("key", text=k) for k in ("right", "left", "right")], True, "Went through them."
     if "draw" in command:
         sun = " ".join("%d,%d" % (300 + 60 * c, 260 + 60 * s) for c, s in [(1, 0), (.7, .7), (0, 1), (-.7, .7), (-1, 0), (-.7, -.7), (0, -1), (.7, -.7), (1, 0)])
         rays = [a("draw", "yellow", "%d,%d %d,%d" % (300 + 80 * c, 260 + 80 * s, 300 + 120 * c, 260 + 120 * s), 1) for c, s in [(1, 0), (.7, .7), (0, 1), (-.7, .7), (-1, 0), (0, -1)]]

@@ -1,18 +1,21 @@
 #!/bin/bash
-# The same on KDE: Plasma's window manager and panel without a monitor, its portal, and a person who says yes once.
+# The same on KDE: Plasma's window manager and panel without a monitor, its portal, and a person who says no once and then yes.
 # bash tests/kde.sh <vesper> <folder> [scaled|two]: on a monitor with the scale 1.5, or on two of them
 cd "$(dirname "$0")" || exit 1
 if [ -z "${VESPER_INSIDE:-}" ]; then
   export VESPER_INSIDE=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_MENU_PREFIX=plasma- LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1
-  XDG_RUNTIME_DIR=$(mktemp -d); XDG_CONFIG_HOME=$(mktemp -d); XDG_CACHE_HOME=$(mktemp -d); XDG_DATA_HOME=$(mktemp -d); export XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+  XDG_CONFIG_HOME=$(mktemp -d); XDG_CACHE_HOME=$(mktemp -d); XDG_DATA_HOME=$(mktemp -d); export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
   export MONITORS=$3 SIZE="--width 1280 --height 800"; mkdir -p "$2"
   [ "$3" = scaled ] && SIZE="--width 1920 --height 1200"; [ "$3" = two ] && SIZE="$SIZE --output-count 2"
   printf '[Layout]\nUse=true\nLayoutList=us,ara\n' > "$XDG_CONFIG_HOME/kxkbrc"
   unset DISPLAY WAYLAND_DISPLAY CI # with CI set KWin wants a graphics card
-  exec dbus-run-session -- bash -c 'pipewire > /dev/null 2>&1 & wireplumber > /dev/null 2>&1 & sleep 1
+  login() { XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- bash -c 'pipewire > /dev/null 2>&1 & wireplumber > /dev/null 2>&1 & sleep 1
     # a scale that is new in a session does not reach all of the X server: this session only sets it
     [ "$MONITORS" = scaled ] && kwin_wayland --virtual $SIZE --no-lockscreen --exit-with-session "kscreen-doctor output.1.scale.1.5" 2> /dev/null
-    exec kwin_wayland --virtual --xwayland $SIZE --no-lockscreen --exit-with-session "bash $0 $1 $2" 2> "$2/kwin.txt"' "$(pwd)/kde.sh" "$@"
+    exec kwin_wayland --virtual --xwayland $SIZE --no-lockscreen --exit-with-session "bash $0 $1 $2" 2> "$2/kwin.txt"' "$(pwd)/kde.sh" "$@"; }
+  login "$@"; BAD=$?
+  LATER=1 login "$@" || BAD=1
+  exit $BAD
 fi
 exec 2>&1
 V=$1; OUT=$2; BAD=0; DATA=$XDG_DATA_HOME/vesper; mkdir -p "$DATA" "$XDG_DATA_HOME/applications" ~/Pictures # KDE takes no picture without that folder
@@ -39,14 +42,25 @@ a, b = (i.convert("L").crop((0, i.height * 15 // 16, i.height * 2 // 5, i.height
 sys.exit(ImageStat.Stat(ImageChops.difference(a, b)).mean[0] > 15)' "$@"
 }
 RETURN='{"kind":"key","text":"return"}'; WAIT='{"kind":"wait"}'
+tell() { step '{"kind":"click_xy","x":640,"y":36}'; sleep 1; step "{\"kind\":\"type\",\"text\":\"$1\"}"; step "$RETURN"; sleep "$2"; } # the way people use it: a click on the bat, and a typed command
 
 printf 'x' > "$OUT/note.txt"; kwrite "$OUT/note.txt" > "$OUT/kwrite.txt" 2>&1 & sleep 5 # it was there before Vesper
+if [ -n "${LATER:-}" ]; then
+  python3 person.py "$OUT/talk" > "$OUT/person-later.txt" 2>&1 &
+  "$V" step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"after a new login"}' '{"kind":"key","text":"ctrl+s"}' > "$OUT/later.txt" 2>&1; sleep 2
+  check "after a new login it works without a question" '[ "$(cat "$OUT/note.txt")" = "after a new login" ] && ! grep "presses" "$OUT/person-later.txt"'
+  cat "$OUT/later.txt" "$OUT/person-later.txt"; kill $(jobs -p) 2> /dev/null; pkill -x kwrite
+  exit $BAD
+fi
 "$V" step '{"kind":"key","text":"escape"}' > "$OUT/asks.txt" 2>&1
 check "tells which button to press" 'grep -q "Press “Approve”" "$OUT/asks.txt"'
-python3 person.py > "$OUT/person.txt" 2>&1 &
+touch "$OUT/talk.no"; python3 person.py "$OUT/talk" > "$OUT/person.txt" 2>&1 &
+"$V" do "go through the arrows" > "$OUT/no.txt" 2>&1
+check "a no is said in words, and there is no second question in the same command" 'grep -q "the answer was no" "$OUT/no.txt" && [ "$(grep -c "presses Deny" "$OUT/person.txt")" = 1 ]'
+rm "$OUT/talk.no"
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
 for _ in $(seq 60); do [ -s "$DATA/permission" ] && break; sleep 0.5; done
-check "the desktop asks, and the yes is kept" '[ -s "$DATA/permission" ]'
+check "the desktop asks again, and the yes is kept" '[ -s "$DATA/permission" ]'
 for _ in $(seq 40); do grep -q "the desktop has the shortcut" "$DATA/vesper.log" && break; sleep 0.5; done; look start
 step '{"kind":"key","text":"ctrl+alt+space"}'; sleep 3
 check "the shortcut to talk works" 'grep -q "voice session on\|No microphone was found" "$DATA/vesper.log"'
@@ -112,10 +126,10 @@ check "takes a picture of the screen" 'file -b "$OUT/picture.jpg" | grep -q 1280
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 
-# the way people use it: a click on the bat, a typed command, and a pretend AI answers
+# with a pretend AI
 check "the app itself stays open" 'kill -0 $APP'
 step '{"kind":"key","text":"ctrl+a"}' '{"kind":"key","text":"delete"}'
-for _ in 1 2; do step '{"kind":"click_xy","x":640,"y":36}'; sleep 1; step '{"kind":"type","text":"write hello"}'; step "$RETURN"; sleep 5; done
+tell "write hello" 5; tell "write hello" 5
 step '{"kind":"key","text":"ctrl+s"}'; sleep 2; cp "$OUT/note.txt" "$OUT/note-3.txt"
 check "writes Arabic and a smiley where nothing is selected, and nothing else" '[ "$(cat "$OUT/note-3.txt")" = "Hello from Vesper, مرحبا 😀Hello from Vesper, مرحبا 😀" ]'
 step '{"kind":"key","text":"ctrl+a"}'
@@ -125,9 +139,15 @@ check "draws after a click on the bat and a typed command" 'grep -q "draw how ra
 check "the panel stays visible" 'same_panel "$PLAIN" "$OUT/seen-$SEEN.jpg"'
 step '{"kind":"click_xy","x":300,"y":400}'; step '{"kind":"type","text":"through the drawing"}'; sleep 1; screen through
 check "clicks go through the drawing" 'grep -q "through the drawing" "$OUT/through.txt"'
+TRAY=$(gdbus call --session -d org.kde.StatusNotifierWatcher -o /StatusNotifierWatcher -m org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems | grep -oE ":[0-9]+\.[0-9]+" | head -1)
+gdbus call --session -d "$TRAY" -o /MenuBar -m com.canonical.dbusmenu.Event 1 clicked "<0>" 0 > "$OUT/tray.txt" 2>&1; sleep 2 # "End" in the menu of KDE's icon for it
+tell "go through the arrows" 4; look ended
+check "says so when it is ended in the tray" 'grep -q "go through the arrows -> .*took the keyboard and the mouse away" "$DATA/vesper.log"'
+sleep 18; tell "go through the arrows" 5
+check "and a later command works again" 'grep -q "go through the arrows -> Went through them" "$DATA/vesper.log"'
 kill $APP; sleep 1
 check "the desktop asked only once for each" '[ "$(grep -c "presses Approve" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses OK" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-for f in monitors asks person look steps ai app picture editor note-1 clip-1 clip-2 note-2 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows note-3 through; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
+for f in monitors asks no person look steps ai app picture editor note-1 clip-1 clip-2 note-2 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows note-3 through tray; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
 echo "=== log"; cat "$DATA/vesper.log"; echo "=== kwin"; tail -n 60 "$OUT/kwin.txt"
 kill $(jobs -p) 2> /dev/null; pkill -x "kcalc|kwrite|konsole"
 exit $BAD
