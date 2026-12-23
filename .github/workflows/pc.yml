@@ -126,7 +126,7 @@ jobs:
             ~/.cargo/registry
             pc/target
           key: pc-${{ matrix.os }}-${{ hashFiles('pc/Cargo.lock') }}
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin libttspico-utils pulseaudio pulseaudio-utils
+      - run: bash tests/install.sh xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin libttspico-utils pulseaudio pulseaudio-utils
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
       - run: cargo build --release --locked
@@ -180,10 +180,9 @@ jobs:
         with:
           name: packages-linux
           path: packages
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ../packages/vesper_amd64.deb xterm foot xclip gnome-shell yaru-theme-gnome-shell gnome-control-center gnome-calculator gnome-text-editor at-spi2-core dbus dbus-x11 libglib2.0-bin mutter xwayland python3-gi gir1.2-atspi-2.0 xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk pipewire wireplumber gnome-settings-daemon
+      - run: bash tests/install.sh ../packages/vesper_amd64.deb xterm foot xclip gnome-shell yaru-theme-gnome-shell gnome-control-center gnome-calculator gnome-text-editor at-spi2-core dbus dbus-x11 libglib2.0-bin mutter xwayland python3-gi gir1.2-atspi-2.0 xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk pipewire wireplumber gnome-settings-daemon ${{ matrix.screen == 'enlarged' && 'ibus' || '' }}
       - if: matrix.screen == 'enlarged' # as on a laptop with a sharp screen, and with ibus GNOME writes down which keyboard is on
         run: |
-          sudo apt-get install -qy --no-install-recommends ibus
           echo "${{ matrix.os == 'ubuntu-24.04' && 'SIZE=2560x1600 SCALE=2' || 'SIZE=1920x1200 SCALE=1.5' }}" | tr ' ' '\n' >> "$GITHUB_ENV"
       - run: bash tests/portal.sh /usr/bin/vesper "$VESPER_PICTURES"
       - uses: actions/upload-artifact@v4
@@ -206,7 +205,7 @@ jobs:
         with:
           name: packages-linux
           path: packages
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ../packages/vesper_amd64.deb kwin-wayland plasma-workspace plasma-desktop xdg-desktop-portal-kde xdg-desktop-portal konsole kwrite kcalc pipewire wireplumber at-spi2-core dbus dbus-x11 libglib2.0-bin python3-gi python3-pil gir1.2-atspi-2.0 xwayland wl-clipboard fonts-noto-core fonts-noto-color-emoji file x11-utils libkscreen-bin
+      - run: bash tests/install.sh ../packages/vesper_amd64.deb kwin-wayland plasma-workspace plasma-desktop xdg-desktop-portal-kde xdg-desktop-portal konsole kwrite kcalc pipewire wireplumber at-spi2-core dbus dbus-x11 libglib2.0-bin python3-gi python3-pil gir1.2-atspi-2.0 xwayland wl-clipboard fonts-noto-core fonts-noto-color-emoji file x11-utils libkscreen-bin
       - run: sudo modprobe vgem && sudo udevadm settle && sudo chmod 666 /dev/dri/* # KWin shares no screen without a graphics card
       - run: bash tests/kde.sh /usr/bin/vesper "$VESPER_PICTURES" ${{ matrix.monitors }}
       - uses: actions/upload-artifact@v4
