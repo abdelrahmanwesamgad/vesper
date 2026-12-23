@@ -1017,6 +1017,10 @@ fn strokes(c: char, out: &mut Vec<INPUT>) {
 
 /// The text field of the new Notepad. It mixes up letters that wait in its queue, as keys and as messages: it gets the text as a whole.
 const NOTEPAD_FIELD: &str = "RichEditD2DPT";
+/// Its menu, its search box and its questions. The keyboard gets there, and back to the text, some time after the keys.
+const NOTEPAD_REST: &str = "InputSiteWindowClass";
+/// When esc or return was pressed there: the box may be closing.
+static CLOSING: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The window that gets the keys.
 fn focus_window() -> isize {
@@ -1025,18 +1029,27 @@ fn focus_window() -> isize {
     g.hwndFocus.0 as isize
 }
 
-/// Waits until the app has taken all keys sent before from its queue: messages overtake them.
+/// Waits until the app has taken all keys sent before from its queue: messages overtake them. An app answers only between two
+/// keys. (To share its input state, AttachThreadInput, would let go of ctrl in the middle of a shortcut.)
 fn keys_taken(h: isize) {
-    let (me, app) = unsafe { (GetCurrentThreadId(), GetWindowThreadProcessId(hwnd(h), None)) };
-    if !unsafe { AttachThreadInput(me, app, true) }.as_bool() {
-        return;
+    for _ in 0..8 {
+        unsafe { SendMessageTimeoutW(hwnd(h), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None) };
+        sleep(Duration::from_millis(1));
     }
-    // a key that means nothing; its on and off changes when the app takes it
-    let state = || unsafe { GetKeyState(0xE8) } & 1;
-    let before = state();
-    send(&[key(0xE8, false), key(0xE8, true)]);
-    wait(500, || state() != before);
-    let _ = unsafe { AttachThreadInput(me, app, false) };
+}
+
+fn in_notepads_rest() -> bool {
+    class_of(foreground()) == "Notepad" && class_of(focus_window()) == NOTEPAD_REST
+}
+
+/// Waits until the keyboard is where the key or click before has sent it in the new Notepad, for a box that opens at most so long.
+fn notepad_settles(limit: u64) {
+    let closing = locked(&CLOSING).take();
+    while closing.is_some_and(|at| at.elapsed() < Duration::from_millis(400)) && in_notepads_rest() {
+        sleep(Duration::from_millis(10));
+    }
+    // until a box is open Windows still names the text, or an empty frame
+    wait(limit, || !in_notepads_rest() || !matches!(focus_now().0.role.as_str(), "" | "Document" | "TextArea"));
 }
 
 /// Puts text where the cursor of a text field is, as one step for undo. When this returns it is there.
@@ -1054,11 +1067,14 @@ pub fn piece() -> usize {
 /// Any Unicode text into what has the keyboard; line breaks are Return only in a field with several lines.
 pub fn type_text(text: &str) -> Result<String, String> {
     allowed()?;
+    // no field has the keyboard while an app opens a window, like the one of ctrl+s
+    wait(2000, || focus_window() != 0);
     // a key pressed just before may still move the keyboard to another field: ctrl+f, ctrl+n
     let field = focus_window();
     if class_of(field) == NOTEPAD_FIELD {
         keys_taken(field);
     }
+    notepad_settles(1000);
     let (mut focus, mut one) = focus_now();
     // the box for a name takes a moment to open; without one, letters select files and Return opens them
     if front().app == "File Explorer" && !focus.writing {
@@ -1283,6 +1299,10 @@ pub fn press(keys: &str) -> Result<String, String> {
     let h = foreground();
     if modifiers == [0x12] && matches!(vk, 0x25 | 0x27) && browser_class(&class_of(h)) && !can_turn(h, if vk == 0x25 { "Back" } else { "Forward" }) {
         return Err(format!("there is no page to go {} to", if vk == 0x25 { "back" } else { "forward" }));
+    }
+    notepad_settles(400);
+    if matches!(vk, 0x0D | 0x1B) && in_notepads_rest() {
+        *locked(&CLOSING) = Some(Instant::now());
     }
     let_go();
     let ok = chord(&modifiers, vk);

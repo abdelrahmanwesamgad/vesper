@@ -108,13 +108,25 @@ fn notepad_gets_every_letter() {
         });
         assert_eq!(got.trim_end(), text);
     }
-    // what a shortcut opens gets the letters, not the field that had the keyboard before
+    // what a shortcut opens gets the letters, also when it starts with what is selected
     press("ctrl+f").unwrap();
-    type_text("second").unwrap();
+    type_text("Vesper").unwrap();
+    sleep(Duration::from_millis(700));
+    assert!(read().elements.iter().any(|e| e.role == "TextField" && e.label.ends_with("Vesper")));
+    // and when it closes the text gets the keys and the letters again
     press("esc").unwrap();
     press("ctrl+a").unwrap();
     let kept = selected_text();
-    assert!(kept.starts_with("11 Vesper") && kept.trim_end().ends_with("a second line of 11"), "{kept}");
+    assert!(kept.starts_with("11 Vesper") && kept.trim_end().ends_with("and a second line of 11"), "{kept}");
+    press("ctrl+home").unwrap();
+    press("ctrl+f").unwrap();
+    type_text("second").unwrap();
+    press("return").unwrap();
+    press("esc").unwrap();
+    type_text("third").unwrap();
+    press("ctrl+a").unwrap();
+    let kept = selected_text();
+    assert!(kept.starts_with("11 Vesper") && kept.trim_end().ends_with("and a third line of 11"), "{kept}");
     press("delete").unwrap();
     press("ctrl+n").unwrap();
     type_text("on a new page").unwrap();
