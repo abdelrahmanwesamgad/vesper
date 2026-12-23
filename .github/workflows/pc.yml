@@ -20,7 +20,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -28,6 +29,14 @@ jobs:
           key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
       - run: cargo build --release --locked
+      - run: cargo test --release --locked --no-run
+      - uses: actions/cache/save@v4 # also when a test fails later
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            pc/target
+          key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
       - run: cargo test --release --locked
       - name: On the real desktop, each part
         if: success() || failure()
@@ -51,7 +60,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -60,6 +70,14 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xfwm4 mousepad at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
       - run: cargo build --release --locked
+      - run: cargo test --release --locked --no-run
+      - uses: actions/cache/save@v4 # also when a test fails later
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            pc/target
+          key: pc-${{ matrix.os }}-${{ hashFiles('pc/Cargo.lock') }}
       - run: cargo test --release --locked
       - name: On a desktop, each part
         if: success() || failure()

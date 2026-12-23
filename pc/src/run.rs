@@ -1033,7 +1033,8 @@ pub fn run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stag
     try_run(command, cancel, gate, stage).unwrap_or_else(|why| why)
 }
 
-#[cfg(test)]
+// on the pretend computer of os/stub.rs
+#[cfg(all(test, not(any(windows, target_os = "linux"))))]
 mod tests {
     use super::*;
     use crate::action::Plan;
