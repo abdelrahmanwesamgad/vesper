@@ -1,0 +1,5 @@
+target/
+vendor/
+notes/
+.cargo/
+.cargo-home/

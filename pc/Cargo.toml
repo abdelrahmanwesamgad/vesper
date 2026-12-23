@@ -1,0 +1,24 @@
+[package]
+name = "vesper"
+version = "0.1.0"
+edition = "2024"
+license-file = "../LICENSE"
+publish = false
+
+[dependencies]
+base64 = "0.23.1"
+cosmic-text = "0.19.0"
+regex = "1.13.2"
+serde_json = "1.0.157"
+tiny-skia = "0.12.0"
+
+[profile.release]
+strip = true
+lto = "thin"
+panic = "abort"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
