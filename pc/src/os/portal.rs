@@ -51,6 +51,14 @@ impl Monitor {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Key {
+    /// what it writes: the desktop looks for it in the layout that is on
+    Sym(u32),
+    /// where it is, as the kernel counts the keys
+    Place(u32),
+}
+
 /// What lies on a clipboard: the same thing in several kinds.
 type Content = HashMap<String, Arc<[u8]>>;
 
@@ -436,8 +444,12 @@ impl Door {
             ENDED.into()
         })
     }
-    async fn key(&self, sym: u32, down: bool) -> Result<(), String> {
-        self.send("NotifyKeyboardKeysym", (&self.session, Options::new(), sym as i32, down as u32)).await
+    async fn key(&self, key: Key, down: bool) -> Result<(), String> {
+        let (method, number) = match key {
+            Key::Sym(sym) => ("NotifyKeyboardKeysym", sym),
+            Key::Place(code) => ("NotifyKeyboardKeycode", code),
+        };
+        self.send(method, (&self.session, Options::new(), number as i32, down as u32)).await
     }
     fn run<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
         let bus = super::bus().ok_or(super::NO_A11Y)?;
@@ -448,17 +460,18 @@ impl Door {
     }
 
     /// Presses a key with these held; they are let go also after an error.
-    pub fn stroke(&self, mods: &[u32], sym: u32) -> Result<(), String> {
+    pub fn stroke(&self, mods: &[u32], key: Key) -> Result<(), String> {
         Self::run(async {
             let mut done = Ok(());
-            for key in mods.iter().chain([&sym]) {
+            let mods = mods.iter().map(|m| Key::Sym(*m));
+            for key in mods.clone().chain([key]) {
                 if done.is_ok() {
-                    done = self.key(*key, true).await;
+                    done = self.key(key, true).await;
                 }
             }
-            done = self.key(sym, false).await.and(done);
-            for m in mods.iter().rev() {
-                done = self.key(*m, false).await.and(done);
+            done = self.key(key, false).await.and(done);
+            for m in mods.rev() {
+                done = self.key(m, false).await.and(done);
             }
             done
         })
@@ -499,8 +512,8 @@ impl Door {
     }
 
     /// Puts a text in with the paste keys of the app. What was on the clipboard comes back once no more text follows.
-    pub fn paste(self: &Arc<Self>, text: &str, mods: &[u32]) -> Result<(), String> {
-        let board = self.board.as_ref().ok_or("this app takes only the letters of an English keyboard from me")?;
+    pub fn paste(self: &Arc<Self>, text: &str, mods: &[u32], key: Key) -> Result<(), String> {
+        let board = self.board.as_ref().ok_or("your desktop takes only the letters of the keyboard layout that is on from me")?;
         let content: Arc<[u8]> = text.as_bytes().into();
         let fetched = || board.fetched.load(Ordering::SeqCst);
         let piece = Self::run(async {
@@ -519,7 +532,7 @@ impl Door {
         // GNOME and KDE keep a copy of what is new on the clipboard: that is not the app
         std::thread::sleep(Duration::from_millis(60));
         let sent = fetched();
-        let pressed = self.stroke(mods, 'v' as u32);
+        let pressed = self.stroke(mods, key);
         let until = Instant::now() + Duration::from_secs(2);
         while pressed.is_ok() && fetched() == sent && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));

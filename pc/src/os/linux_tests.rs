@@ -45,6 +45,32 @@ fn types_and_reads_back() {
     }
 }
 
+/// Shortcuts and letters while a keyboard with another alphabet is on, alone or as the second of two.
+#[test]
+#[ignore]
+fn types_with_an_arabic_keyboard() {
+    let layout = |names: &str| assert!(run("setxkbmap", &[names, "-option", "grp:menu_toggle"]));
+    open("Mousepad");
+    let x = x().unwrap();
+    for names in ["ara", "us,ara"] {
+        layout(names);
+        sleep(ms(300));
+        if names == "us,ara" {
+            const MENU: u8 = 135;
+            key_event(x, MENU, true).and(key_event(x, MENU, false)).unwrap();
+            let second = || x.conn.query_pointer(x.root).unwrap().reply().unwrap().mask.bits() & 0x6000 != 0;
+            assert!(wait_until(1000, second), "the second layout is not on");
+        }
+        for text in ["Vesper 12?", "مرحبا v"] {
+            press("ctrl+a").unwrap();
+            type_text(text).unwrap();
+            sleep(ms(500));
+            assert_eq!(typed(), text, "with {names}");
+        }
+    }
+    layout("us");
+}
+
 /// As `vesper do` works: the app is not running, no other window is open, the text comes in pieces as soon as it can.
 #[test]
 #[ignore]

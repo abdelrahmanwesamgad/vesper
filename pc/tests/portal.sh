@@ -99,6 +99,20 @@ step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 check "opens an app that the desktop starts, and writes Arabic and a smiley" 'grep -q "^front app: Text Editor" "$OUT/editor.txt" && grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
 step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised.txt" 2>&1
 check "brings an app that is open to the front" 'grep -q "^front app: Calculator" "$OUT/raised.txt"'
+# with an Arabic keyboard the desktop presses no English letter for anybody
+step '{"kind":"open_app","text":"Text Editor"}'; sleep 2
+gsettings set org.gnome.desktop.input-sources sources "[('xkb','us'),('xkb','ara')]"; sleep 1
+step '{"kind":"key","text":"super+space"}'; sleep 2; echo "on: $(gsettings get org.gnome.desktop.input-sources mru-sources)" | tee "$OUT/layout.txt"
+step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"English, 12 + 3?"}'; sleep 1
+"$V" screen > "$OUT/arabic.txt" 2>&1
+check "shortcuts and English letters with an Arabic keyboard" 'grep -q "on: \[(.xkb., .ara.)" "$OUT/layout.txt" && grep -q "TextArea \"English, 12 + 3?\"" "$OUT/arabic.txt"'
+step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised2.txt" 2>&1
+check "finds an app that is open with an Arabic keyboard" 'grep -q "^front app: Calculator" "$OUT/raised2.txt"'
+foot sh -c "cat > '$OUT/arabic-typed.txt'" 2>> "$OUT/foot.txt" & sleep 3
+step '{"kind":"type","text":"in a terminal: ls -la | wc"}' "$RETURN" "$WAIT" '{"kind":"key","text":"ctrl+d"}'; sleep 1
+check "types into a terminal with an Arabic keyboard" 'grep -qxF "in a terminal: ls -la | wc" "$OUT/arabic-typed.txt"'
+gsettings reset org.gnome.desktop.input-sources sources; gsettings reset org.gnome.desktop.input-sources mru-sources; sleep 1
+step '{"kind":"open_app","text":"Calculator"}'
 "$V" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1
 check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o "1280x800")" = 1280x800 ]'
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
@@ -118,7 +132,7 @@ step '{"kind":"type","text":"write hello"}'; step '{"kind":"key","text":"return"
 "$V" screen > "$OUT/hello.txt" 2>&1
 check "goes on after the screen was locked" 'grep -q "the desktop ended the permission" "$DATA/vesper.log" && grep -q "^front app: Text Editor" "$OUT/hello.txt" && grep -q "Hello from Vesper, مرحبا 😀" "$OUT/hello.txt"'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,arabic,raised2,arabic-typed,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

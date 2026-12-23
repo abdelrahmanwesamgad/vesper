@@ -39,6 +39,7 @@ struct Coords {
 }
 
 mod portal;
+use portal::Key;
 pub use portal::{settle, shortcut};
 
 const WAYLAND: &str = "This is a Wayland session, and this desktop lets no program press keys or click: Vesper can open apps, read windows and press their buttons. For the rest, log out and choose an “X11” or “Xorg” session on the login screen.";
@@ -1115,7 +1116,7 @@ pub fn click(e: &Element) -> Result<String, String> {
             false if grab() => {
                 // what is no field takes the key instead of the click
                 if !field {
-                    need_door()?.stroke(&[], ' ' as u32)?;
+                    need_door()?.stroke(&[], Key::Sym(' ' as u32))?;
                 }
             }
             false => return Err(format!("{}: nothing says where it is, make the window as large as the screen first", failed())),
@@ -1130,7 +1131,7 @@ pub fn click(e: &Element) -> Result<String, String> {
 pub fn scroll(down: bool) -> Result<String, String> {
     let Some(x) = x() else {
         // where the window is, only the desktop knows: the key goes to the right one
-        need_door()?.stroke(&[], if down { PAGE_DOWN } else { PAGE_UP })?;
+        need_door()?.stroke(&[], Key::Sym(if down { PAGE_DOWN } else { PAGE_UP }))?;
         return Ok(format!("scrolled {}", if down { "down" } else { "up" }));
     };
     let at = active(x).map_or_else(pointer, |w| w.area.mid());
@@ -1147,6 +1148,8 @@ pub fn scroll(down: bool) -> Result<String, String> {
 
 const RETURN: u32 = 0xff0d;
 const TAB: u32 = 0xff09;
+const HOME: u32 = 0xff50;
+const INSERT: u32 = 0xff63;
 const SHIFT: u32 = 0xffe1;
 const CONTROL: u32 = 0xffe3;
 const ALT: u32 = 0xffe9;
@@ -1391,14 +1394,100 @@ fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
     done
 }
 
-/// The same on Wayland. What an English keyboard does not have goes in as a whole, through the clipboard.
+/// What GNOME does with an English letter from Vesper: it presses only what the layout that is on has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Layout {
+    Latin,
+    /// Arabic, Russian ...: it presses nothing
+    Other,
+    /// an input method makes words of another language of it
+    Method,
+}
+
+fn gnome() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"))
+}
+
+fn layout_now() -> Layout {
+    if !gnome() {
+        return Layout::Latin;
+    }
+    let read = |key| {
+        let out = command("gsettings").args(["get", "org.gnome.desktop.input-sources", key]).stdout(Stdio::piped()).output();
+        out.map(|o| sources(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+    };
+    let all = read("sources");
+    // the last one that the user has switched to is on
+    match read("mru-sources").iter().find(|s| all.contains(s)).or(all.first()) {
+        Some((kind, _)) if kind == "ibus" => Layout::Method,
+        Some((_, id)) if !latin(id) => Layout::Other,
+        _ => Layout::Latin,
+    }
+}
+
+/// "[('xkb', 'us'), ('xkb', 'rs+latin')]"
+fn sources(text: &str) -> Vec<(String, String)> {
+    let words: Vec<&str> = text.split('\'').skip(1).step_by(2).collect();
+    words.chunks_exact(2).map(|w| (w[0].into(), w[1].into())).collect()
+}
+
+/// Whether this layout has the letters a to z. xkbcomp knows all of them, and Xwayland does not run without it.
+fn latin(id: &str) -> bool {
+    static KNOWN: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = known.iter().find(|k| k.0 == id) {
+        return k.1;
+    }
+    let ask = || {
+        let name = id.split_once('+').map_or(id.to_owned(), |(layout, variant)| format!("{layout}({variant})"));
+        let map = format!(
+            r#"xkb_keymap {{ xkb_keycodes {{ include "evdev" }}; xkb_types {{ include "complete" }}; xkb_compat {{ include "complete" }}; xkb_symbols {{ include "pc+{name}" }}; }};"#
+        );
+        let mut child = command("xkbcomp").args(["-w0", "-o", "-", "-xkb", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
+        std::io::Write::write_all(&mut child.stdin.take()?, map.as_bytes()).ok()?;
+        let out = child.wait_with_output().ok().filter(|o| o.status.success())?;
+        Some(has_letters(&String::from_utf8_lossy(&out.stdout)))
+    };
+    let yes = ask().unwrap_or(true);
+    known.push((id.into(), yes));
+    yes
+}
+
+/// "key <AC01> { [ a, A ] };"
+fn has_letters(map: &str) -> bool {
+    map.split_whitespace().zip(map.split_whitespace().skip(1)).any(|two| two == ("[", "a,"))
+}
+
+/// Where a character is on an English keyboard, as the kernel counts the keys, and whether it needs shift.
+fn place_of(sym: u32) -> Option<(u32, bool)> {
+    const KEYS: [&str; 2] = [r#"  1234567890-=  qwertyuiop[]  asdfghjkl;'` \zxcvbnm,./"#, r#"  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:"~ |ZXCVBNM<>?"#];
+    let c = char::from_u32(sym).filter(char::is_ascii_graphic)?;
+    (0..2).find_map(|shift| KEYS[shift].find(c).map(|at| (at as u32, shift == 1)))
+}
+
+/// With another alphabet on, the key at its place on an English keyboard: apps take that for the shortcut, as when a person presses it.
+fn key_on(layout: Layout, sym: u32) -> (Key, bool) {
+    match place_of(sym) {
+        Some((place, shift)) if layout == Layout::Other => (Key::Place(place), shift),
+        _ => (Key::Sym(sym), false),
+    }
+}
+
+fn press_through(door: &portal::Door, mods: &[u32], sym: u32) -> Result<(), String> {
+    let (key, shift) = key_on(layout_now(), sym);
+    if shift && !mods.contains(&SHIFT) { door.stroke(&[mods, &[SHIFT]].concat(), key) } else { door.stroke(mods, key) }
+}
+
+/// The same on Wayland. What the keyboard does not have goes in as a whole, through the clipboard.
 fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool, String> {
     let now = front();
     let terminal = crate::risk::is_terminal(&now.app);
     // in a terminal every line would run on its own, and some terminals take shift+return for something else
-    if !text.is_ascii() || (terminal && text.contains('\n')) {
-        let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] });
-        if pasted.is_ok() || !text.is_ascii() || pasted == Err(portal::KEPT.into()) {
+    let layout = layout_now();
+    let whole = !text.is_ascii() || layout != Layout::Latin;
+    if whole || (terminal && text.contains('\n')) {
+        let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }, key_on(layout, 'v' as u32).0);
+        if pasted.is_ok() || whole || pasted == Err(portal::KEPT.into()) {
             return pasted.map(|()| true);
         }
     }
@@ -1408,7 +1497,7 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
             return Ok(false);
         }
         // shift+return does not send in chats
-        if c == '\n' { door.stroke(&[SHIFT], RETURN)? } else { door.stroke(&[], keysym(c))? }
+        if c == '\n' { door.stroke(&[SHIFT], Key::Sym(RETURN))? } else { door.stroke(&[], Key::Sym(keysym(c)))? }
     }
     Ok(true)
 }
@@ -1494,7 +1583,7 @@ pub fn press(keys: &str) -> Result<String, String> {
     }
     let (mods, sym) = parsed.ok_or_else(|| format!("unknown key {keys}"))?;
     let Some(x) = x() else {
-        need_door()?.stroke(&mods, sym)?;
+        press_through(&*need_door()?, &mods, sym)?;
         sleep(ms(60));
         return pressed();
     };
@@ -1913,11 +2002,19 @@ fn overview(open: bool) -> bool {
 /// Finds an app by name in GNOME's search, and presses Return.
 fn search_for(door: &std::sync::Arc<portal::Door>, name: &str) -> Result<(), String> {
     sleep(ms(600)); // it slides in
-    for c in name.chars() {
-        door.stroke(&[], keysym(c))?;
+    if layout_now() == Layout::Latin {
+        for c in name.chars() {
+            door.stroke(&[], Key::Sym(keysym(c)))?;
+        }
+    } else {
+        // any letter opens the search, and the name takes its place: this field knows shift+insert with every layout
+        door.stroke(&[], Key::Place(30))?;
+        sleep(ms(200));
+        door.stroke(&[SHIFT], Key::Sym(HOME))?;
+        door.paste(name, &[SHIFT], Key::Sym(INSERT))?;
     }
     sleep(ms(700));
-    door.stroke(&[], RETURN)
+    door.stroke(&[], Key::Sym(RETURN))
 }
 
 /// Brings its window to the front, or starts it. Returns when it has the keyboard, after 12 s at the latest.
@@ -1935,10 +2032,9 @@ pub fn open_app(app: &App) -> Result<String, String> {
         }
         let mut started = false;
         // only the desktop itself may raise a window of an app that is open: its search does
-        let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"));
         // it finds the program too, and an English keyboard has no letters for "Калькулятор"
         let word = if e.name.is_ascii() { &e.name } else { &e.program };
-        let raise = gnome && word.is_ascii() && !word.is_empty() && open_apps().contains(&name);
+        let raise = gnome() && word.is_ascii() && !word.is_empty() && open_apps().contains(&name);
         match raise.then(portal::door) {
             Some(Ok(door)) if overview(true) => {
                 if let Err(why) = search_for(&door, word) {
@@ -2162,7 +2258,7 @@ fn window_by_keys(how: &str) -> Result<String, String> {
         "maximize" => (if kde { PAGE_UP } else { 0xff52 }, "window: maximize"),
         "minimize" => (if kde { PAGE_DOWN } else { 'h' as u32 }, "window minimized"),
         "fullscreen" | "exit fullscreen" => {
-            need_door()?.stroke(&[], 0xffc8)?; // F11
+            need_door()?.stroke(&[], Key::Sym(0xffc8))?; // F11
             return Ok("pressed F11 for full screen".into());
         }
         _ => return Err(format!("in a Wayland session a window can go left, right, to the whole screen or away, not “{how}”")),
@@ -2170,7 +2266,7 @@ fn window_by_keys(how: &str) -> Result<String, String> {
     if front().id == 0 {
         return Err("no window in front".into());
     }
-    need_door()?.stroke(&[SUPER], key)?;
+    press_through(&*need_door()?, &[SUPER], key)?;
     sleep(ms(300));
     Ok(done.into())
 }
@@ -2534,6 +2630,18 @@ mod tests {
         assert_eq!((mute_word("Mute "), mute_word("m")), (Some(true), None));
         assert_eq!((keysym('a'), keysym('é'), keysym('م'), keysym('🙂')), (0x61, 0xe9, 0x0100_0645, 0x0101_f642));
         assert_eq!(plain_text("a\r\nb\rc\u{2028}d\u{3}\u{8}\u{7f}\te 👩‍👩‍👧 مرحبا"), "a\nb\nc\nd\te 👩‍👩‍👧 مرحبا");
+    }
+
+    #[test]
+    fn letters_on_another_keyboard() {
+        assert_eq!(sources("[('xkb', 'us'), ('ibus', 'mozc-jp')]\n"), [("xkb".into(), "us".into()), ("ibus".into(), "mozc-jp".into())]);
+        assert!(sources("@a(ss) []\n").is_empty());
+        assert!(has_letters("key <AC01> {         [               a,               A ] };"));
+        assert!(!has_letters("key <AC01> { [ Arabic_sheen, backslash, a ] };"));
+        // the numbers of linux/input-event-codes.h
+        assert_eq!(["1", "=", "q", "a", "`", "\\", "v", "/"].map(|c| place_of(keysym(c.chars().next().unwrap())).unwrap().0), [2, 13, 16, 30, 41, 43, 47, 53]);
+        assert_eq!((place_of('?' as u32), place_of('|' as u32), place_of(RETURN), place_of(' ' as u32)), (Some((53, true)), Some((43, true)), None, None));
+        assert_eq!((key_on(Layout::Other, 'c' as u32).0, key_on(Layout::Latin, 'c' as u32).0), (Key::Place(46), Key::Sym('c' as u32)));
     }
 
     #[test]
