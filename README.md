@@ -20,7 +20,7 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 - **Ignores talk that is not for it**: the AI is told to do nothing when it picks up other people's conversation.
 - **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up".
 
-Vesper does not speak. Answers appear as text on the screen. It understands English and, on the Mac, Arabic speech.
+Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac it understands every language of Apple's speech recognition.
 
 | Points and explains | Asks before it deletes |
 |---|---|
@@ -74,7 +74,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 ![Five Vesper avatars: a violet bat, an orange cat, a blue ghost, a red bat and a gray cat](docs/avatars.png)
 
 - **Looks**: bat, cat, ghost or your own picture, in two colors you choose. You can also hide the avatar.
-- **Talking**: start by name, language, and another shortcut if ⌥Space is taken. If it misses its name, press **Teach it** and say "Hey Vesper", or any name you like, four times.
+- **Talking**: start by name, your language (for speech and for Vesper's own words), and another shortcut if ⌥Space is taken. If it misses its name, press **Teach it** and say "Hey Vesper", or any name you like, four times.
 - **AI**: which one Vesper uses. "If it does not answer, ask another one" is off until you turn it on.
 - **Safety and updates**: "Never ask before risky steps" and "Update automatically". Both are off until you turn them on.
 
@@ -117,7 +117,7 @@ Young project, built with Claude, Codex and Antigravity. Tested by hand mainly i
 The Windows and Linux version is new. After every change GitHub runs it on Windows 11, Windows Server 2022 (the desktop of Windows 10) and 2025, and on Ubuntu 22.04, 24.04 and 26.04 with GNOME, KDE Plasma, Cinnamon, MATE and Xfce: it opens apps, types, reads, clicks, moves windows, draws, asks, hears recorded speech, installs and updates ([tests](pc/tests)). It has seen few real desks and microphones so far: [tell us](https://github.com/abdelrahmanwesamgad/vesper/issues) what does not work on yours.
 
 - **Risky steps can slip through.** The check goes by button names, keys and app names, so it can miss a neutral button such as OK or Continue.
-- That check knows English, German, French, Spanish, Portuguese, Italian and some Arabic. Other languages are not covered, except that every menu item asks in an app whose menus are not in English.
+- That check knows English, German, French, Spanish, Portuguese, Italian, Russian, Turkish and Arabic, English best. Other languages are not covered, except that every menu item asks in an app whose menus are not in English.
 - On Windows and Linux it understands spoken English only. Typed commands can be in any language your AI knows.
 - The name can be missed, above all "Vesper" without "Hey". Teaching it your voice should help, but this is new and little tested. On the Mac, starting by name does not work with a Bluetooth microphone.
 - Talk that is not for Vesper is ignored by the AI's judgement, so it can get that wrong.

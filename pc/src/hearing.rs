@@ -709,6 +709,11 @@ mod tests {
         assert_eq!(queued_command(&[" ".into()]), None);
         assert_eq!(queued_command(&["open".into(), "Notepad".into()]).as_deref(), Some("open Notepad"));
         assert_eq!(goodbye_reply("see you later"), "See you later");
+        for (l, yes, no) in [("de", "danke tschüss vesper", "schreib tschüss"), ("fr", "merci au revoir", "salut"), ("es", "gracias adiós", "escribe adiós"),
+            ("it", "grazie arrivederci", "apri ciao"), ("pt", "obrigado tchau", "escreva tchau"), ("ru", "спасибо до свидания", "напиши пока"),
+            ("tr", "teşekkürler hoşça kal", "merhaba"), ("ar", "شكرا الى اللقاء", "سلام"), ("en", "thanks goodbye", "say goodbye")] {
+            assert!(goodbye_in(l, yes) && !goodbye_in(l, no), "{l}: {yes} / {no}");
+        }
         assert_eq!(goodbye_reply("مع السلامة"), "مع السلامة");
 
         assert!(should_plan_ahead("open Safari", None));
