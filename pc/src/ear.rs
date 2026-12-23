@@ -747,7 +747,7 @@ const QUIET: f32 = 20.0;
 const NOTHING: f32 = 4.0;
 
 enum Mode {
-    Doze { stream: OnlineStream, ring: VecDeque<f32> },
+    Doze { streams: [OnlineStream; 2], ring: VecDeque<f32> },
     Listen { said: Said, woken: bool },
 }
 
@@ -834,10 +834,14 @@ impl Session {
     }
 
     fn asleep(models: &Models, rate: i32) -> Mode {
-        let stream = models.kws.create_stream();
-        // it does not hear a name that comes right at its start
-        stream.accept_waveform(rate, &hush(rate as usize));
-        Mode::Doze { stream, ring: VecDeque::new() }
+        // The detector looks at the sound in steps of 0.16 s, and whether it hears a name depends on where in a step it begins:
+        // two of them half a step apart hear 41 of 49 recordings, one alone 34. It does not hear a name right at its start.
+        let streams = [1.0, 1.08].map(|quiet| {
+            let stream = models.kws.create_stream();
+            stream.accept_waveform(rate, &hush((rate as f32 * quiet) as usize));
+            stream
+        });
+        Mode::Doze { streams, ring: VecDeque::new() }
     }
 
     fn dozing(&self) -> bool {
@@ -880,16 +884,15 @@ impl Session {
         // read as a whole, the room before the voice must not be louder than after it
         let sound = if matches!(models.rec, Recognizer::Many(_)) { plain } else { pcm };
         match &mut self.mode {
-            Mode::Doze { stream, ring } => {
+            Mode::Doze { streams, ring } => {
                 ring.extend(sound);
                 ring.drain(..ring.len().saturating_sub(kept));
-                stream.accept_waveform(self.rate, pcm);
                 let mut called = None;
-                while models.kws.is_ready(stream) {
-                    models.kws.decode(stream);
-                    called = models.kws.get_result(stream).map(|r| r.keyword).filter(|k| !k.is_empty());
-                    if called.is_some() {
-                        break;
+                for stream in streams.iter() {
+                    stream.accept_waveform(self.rate, pcm);
+                    while called.is_none() && models.kws.is_ready(stream) {
+                        models.kws.decode(stream);
+                        called = models.kws.get_result(stream).map(|r| r.keyword).filter(|k| !k.is_empty());
                     }
                 }
                 if let Some(called) = called {
@@ -898,7 +901,7 @@ impl Session {
                     if matches!(models.rec, Recognizer::Many(_)) {
                         let words = models.read(&mut Said::Whole(sound.clone(), 0), self.rate, true).unwrap_or_default();
                         if !may_be_a_call(&words) {
-                            models.kws.reset(stream);
+                            streams.iter().for_each(|s| models.kws.reset(s));
                             return;
                         }
                     }
