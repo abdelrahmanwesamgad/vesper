@@ -607,11 +607,28 @@ func selectedText() -> String {
           AXUIElementCopyParameterizedAttributeValue(e, "AXStringForTextMarkerRange" as CFString, range, &text) == .success else { return "" }
     return text as? String ?? ""
 }
+/// The longer texts of the window in front, in reading order: the pages of a PDF, a message, a note. nil without any.
+func windowText() -> String? {
+    guard let window = attr(AXUIElementCreateApplication(keyboardPid()), kAXFocusedWindowAttribute) else { return nil }
+    var found: [String] = [], visited = 0
+    let limit = Date().addingTimeInterval(1)
+    func walk(_ e: AXUIElement, _ depth: Int) {
+        visited += 1
+        if depth > 30 || visited > 4000 || Date() > limit { return }
+        if ["AXStaticText", "AXTextArea"].contains(attr(e, kAXRoleAttribute) as? String ?? "") {
+            if let text = attr(e, kAXValueAttribute) as? String, text.count > 40 { found.append(text) } // shorter ones are names of controls
+            return
+        }
+        for child in attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+    }
+    walk(window as! AXUIElement, 0)
+    return found.isEmpty ? nil : found.joined(separator: "\n")
+}
 /// All text of the web page or document in front, one line per block; nil if there is none or the app does not tell.
 func pageText() -> String? {
     guard let page = webArea() else {
-        guard let e = focused(), attr(e, kAXRoleAttribute) as? String == "AXTextArea" else { return nil }
-        return attr(e, kAXValueAttribute) as? String
+        if let e = focused(), attr(e, kAXRoleAttribute) as? String == "AXTextArea", let text = attr(e, kAXValueAttribute) as? String, text.count > 200 { return text }
+        return windowText()
     }
     AXUIElementSetMessagingTimeout(page, 3)
     var range: CFTypeRef?, text: CFTypeRef?
@@ -645,7 +662,7 @@ func aboutPage(_ command: String) -> String? {
     func has(_ pattern: String) -> Bool { low.range(of: pattern, options: .regularExpression) != nil }
     if has("\\b(open|go to|visit|search|click)\\b|افتح|ابحث|اضغط") { return nil } // about a page that is not there yet
     if !has("\\b(this|the) (web ?)?(page|article|site|website|post)\\b|(هذه|هذي|هاي|هال) ?ال?صفحة|الصفحة|المقال"),
-       !(has("\\b(this|the) (document|text|note|file)\\b|المستند|النص|الملف") && has("\\?|؟|summar|according|لخص|ملخص|^(what|who|when|where|why|how|which|does|is|are)\\b")) { return nil }
+       !(has("\\b(this|the) (document|text|note|file|pdf|e?mail|message|letter)\\b|المستند|النص|الملف") && has("\\?|؟|summar|according|لخص|ملخص|^(what|who|when|where|why|how|which|does|is|are)\\b")) { return nil }
     if has("summar|\\babout\\?*$|tl;?dr|لخص|ملخص") { return "" }
     let empty: Set<String> = ["this", "the", "page", "web", "webpage", "article", "site", "website", "post", "what", "does", "did", "say", "says", "about", "its", "it", "is", "are", "was", "were",
                               "who", "when", "where", "why", "how", "many", "much", "which", "and", "for", "from", "of", "on", "in", "to", "a", "an", "me", "tell", "mention", "mentions", "there", "any",
@@ -1118,7 +1135,7 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
     let fixed: [String: (String, String)] = [
         "scroll down": ("scroll", "down"), "scroll up": ("scroll", "up"), "انزل": ("scroll", "down"), "اطلع": ("scroll", "up"),
         "new tab": ("key", "cmd+t"), "close tab": ("key", "cmd+w"), "copy": ("key", "cmd+c"), "paste": ("key", "cmd+v"),
-        "undo": ("key", "cmd+z"), "select all": ("key", "cmd+a"),
+        "undo": ("key", "cmd+z"), "undo that": ("key", "cmd+z"), "undo it": ("key", "cmd+z"), "تراجع": ("key", "cmd+z"), "redo": ("key", "cmd+shift+z"), "select all": ("key", "cmd+a"),
         "volume up": ("key", "volumeup"), "turn it up": ("key", "volumeup"), "louder": ("key", "volumeup"), "ارفع الصوت": ("key", "volumeup"),
         "volume down": ("key", "volumedown"), "turn it down": ("key", "volumedown"), "quieter": ("key", "volumedown"), "وطي الصوت": ("key", "volumedown"),
         "mute": ("key", "mute"), "unmute": ("key", "unmute"), "اكتم الصوت": ("key", "mute"),

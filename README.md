@@ -13,7 +13,7 @@
 - **Writes and draws on your screen**: labels, arrows and sketches when you ask it to point, show or explain.
 - **Asks first** before sending, deleting, buying or overwriting.
 - **Ask about a web page**: it reads the whole page, also what you have not scrolled to ("what does this page say about its rings?").
-- **Work with selected text**: "translate this to French", "explain the selected text". It also answers questions about a whole text document.
+- **Work with selected text**: "translate this to French", "explain the selected text". It also answers questions about a whole text document or a PDF in Preview.
 - **Stop any time**: press Esc twice, or tap ⌥Space.
 - **Change your mind midway**: click the bat while it works and type what you want instead. It waits while you type.
 - English and Arabic speech.
