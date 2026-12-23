@@ -395,9 +395,19 @@ func readScreen() -> (text: String, elements: [Element]) {
 
 // MARK: - hands
 
+/// After a key sent with cmd or shift macOS believes that key is still down, and the next click would be a cmd-click.
+func letGo() {
+    let e = CGEvent(source: nil)
+    e?.type = .flagsChanged
+    e?.flags = []
+    e?.setIntegerValueField(.eventSourceUserData, value: ours)
+    e?.post(tap: .cghidEventTap)
+}
+
 func clickAt(_ p: CGPoint) {
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
         let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
+        e?.flags = []
         e?.setIntegerValueField(.eventSourceUserData, value: ours)
         e?.post(tap: .cghidEventTap)
         usleep(8_000)
@@ -406,6 +416,7 @@ func clickAt(_ p: CGPoint) {
 
 /// false if Stop came before the end.
 @discardableResult func typeText(_ s: String, _ cancel: Cancel = Cancel()) -> Bool {
+    defer { letGo() }
     let place = keyboardPid()
     for (n, ch) in plainText(s).enumerated() {
         if cancel.isSet || (n % 8 == 7 && keyboardPid() != place) { return false } // stopped, or another app took the keyboard
@@ -579,6 +590,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             e?.setIntegerValueField(.eventSourceUserData, value: ours)
             e?.post(tap: .cghidEventTap)
         }
+        letGo()
         usleep(60_000)
         return (true, "pressed \(a.text)")
     case "wait":

@@ -140,5 +140,9 @@ for p in ["fast", "slow"] {
     let since = Date(), done = wait(12) { page("pressed \(p)") ? true : nil } == true
     expect(done, String(format: "the \(p) page is used, %.1f s after Allow", Date().timeIntervalSince(since)))
 }
+// a shortcut Vesper pressed must not leave cmd held down, or the next click is a cmd-click
+command("copy")
+sleep(2)
+expect(!CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand), "cmd is let go after a shortcut")
 print(bad ? "" : "all as expected")
 exit(bad ? 1 : 0)
