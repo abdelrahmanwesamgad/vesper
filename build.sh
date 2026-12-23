@@ -1,7 +1,19 @@
 #!/bin/sh
-# builds Vesper.app, runs the self-check
+# builds Vesper.app, runs the self-check, installs it
+# --no-install: stop before installing; --install: only install what was built, and open it (both used by the automatic update)
 set -e
 cd "$(dirname "$0")"
+install() { # the app that runs lives in /Applications
+  pkill -f 'Vesper.app/Contents/MacOS/Vesper$' || true
+  for _ in $(seq 1 30); do pgrep -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null || break; sleep 0.1; done # else a quick open fails
+  ditto Vesper.app /Applications/Vesper.app
+  rm -rf Vesper.app   # one copy only, so permissions and Spotlight point at the right one
+}
+if [ "$1" = --install ]; then
+  ./Vesper.app/Contents/MacOS/Vesper --selftest
+  install || true # also after a failed copy something must run again
+  exec open /Applications/Vesper.app
+fi
 mkdir -p Vesper.app/Contents/MacOS
 cat > Vesper.app/Contents/Info.plist <<'E'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -13,10 +25,13 @@ cat > Vesper.app/Contents/Info.plist <<'E'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>icon</string>
-<key>NSMicrophoneUsageDescription</key><string>Vesper listens while you hold Option+Space.</string>
+<key>NSMicrophoneUsageDescription</key><string>Vesper listens after you press its shortcut, until you stop it.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Vesper turns your speech into commands.</string>
 </dict></plist>
 E
+# the version, for the automatic update; none when files were changed by hand
+C=$(git rev-parse HEAD 2>/dev/null || true)
+[ -n "$C" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && /usr/libexec/PlistBuddy -c "Add :VesperCommit string $C" Vesper.app/Contents/Info.plist
 swiftc -O -swift-version 5 Vesper.swift Avatar.swift -parse-as-library -o Vesper.app/Contents/MacOS/Vesper
 # the icon is drawn by the app itself
 mkdir -p Vesper.app/Contents/Resources
@@ -32,8 +47,4 @@ iconutil -c icns "$I" -o Vesper.app/Contents/Resources/icon.icns
 ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
 codesign --force --sign "${ID:--}" Vesper.app
 ./Vesper.app/Contents/MacOS/Vesper --selftest
-# install: the app that runs lives in /Applications
-pkill -f 'Vesper.app/Contents/MacOS/Vesper$' || true
-for _ in $(seq 1 30); do pgrep -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null || break; sleep 0.1; done # else a quick open fails
-ditto Vesper.app /Applications/Vesper.app
-rm -rf Vesper.app   # one copy only, so permissions and Spotlight point at the right one
+[ "$1" = --no-install ] || install

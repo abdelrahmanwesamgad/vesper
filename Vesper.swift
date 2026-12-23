@@ -8,6 +8,65 @@ import IOKit.ps
 import Cocoa
 import Speech
 
+// MARK: - update
+
+let repo = ProcessInfo.processInfo.environment["VESPER_REPO"] ?? "https://github.com/abdelrahmanwesamgad/vesper.git"
+/// The commit this app was built from, "" when unknown.
+let builtFrom = Bundle.main.object(forInfoDictionaryKey: "VesperCommit") as? String ?? ""
+/// Builds the newest main in its own folder. Only a version that comes after this one: a build with your own commits is never replaced.
+/// $1 repo, $2 this version, $3 folder, $4 a version that did not build, $5 "asked" when the user asked for it
+let updateScript = """
+new=$(git ls-remote "$1" refs/heads/main | cut -f1)
+[ -n "$new" ] || exit 10
+[ "$new" = "$2" ] && exit 11
+[ "$new" = "$4" ] && [ "$5" != asked ] && exit 12
+[ "$5" = asked ] || security find-identity -v -p codesigning | grep -q "Apple Development" || exit 13
+rm -rf "$3"
+git clone -q "$1" "$3" && cd "$3" && git checkout -q "$new" || exit 10
+git merge-base --is-ancestor "$2" "$new" 2>/dev/null || exit 14
+echo "$new"
+nice ./build.sh --no-install
+"""
+enum Update {
+    static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Vesper/update").path
+    static var running = false // main thread only
+    /// Calls done on the main thread: ready to install, or why not.
+    static func fetch(asked: Bool, done: @escaping (Bool, String) -> Void) {
+        if running { return done(false, "Already checking for updates") }
+        if builtFrom.isEmpty { return done(false, "No updates for a build with your own changes") }
+        running = true
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", updateScript, "update", repo, builtFrom, folder, UserDefaults.standard.string(forKey: "badUpdate") ?? "", asked ? "asked" : ""]
+            p.environment = ProcessInfo.processInfo.environment.merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }
+            p.standardOutput = out
+            p.standardError = out
+            var text = "", code: Int32 = 10
+            if (try? p.run()) != nil {
+                text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                p.waitUntilExit()
+                code = p.terminationStatus
+            }
+            let why = [0: "ready", 10: "Could not reach GitHub", 11: "Vesper is up to date", 12: "That version did not build here", 13: "An update is ready to build: Check for updates installs it",
+                       14: "This build is not older than the one on GitHub"][code] ?? "The update did not build, nothing was changed"
+            log("update: \(why)" + (why.hasSuffix("changed") ? "\n" + text.suffix(1500) : ""))
+            if why.hasSuffix("changed"), let new = text.split(separator: "\n").first { UserDefaults.standard.set(String(new), forKey: "badUpdate") }
+            DispatchQueue.main.async { running = false; done(code == 0, why) }
+        }
+    }
+    /// Closes this app, puts the new one in its place and opens it.
+    static func install() {
+        log("update: installing")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [folder + "/build.sh", "--install"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
+}
+
 // MARK: - plan
 
 struct Action: Decodable {
@@ -1880,7 +1939,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work); if hidden { usleep(80_000) } }
         }
 
-        log("launched, accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess())")
+        log("launched \(builtFrom.prefix(7)), accessibility=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess())")
         item.button?.title = "✦"
         let menu = NSMenu()
         menu.addItem(withTitle: "Speak English", action: #selector(english), keyEquivalent: "").target = self
@@ -1900,6 +1959,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         sessionItem = menu.insertItem(withTitle: "Listen until I stop it", action: #selector(toggleSession), keyEquivalent: "", at: 0)
         sessionItem?.target = self
         menu.insertItem(withTitle: "Show the bat", action: #selector(toggleBat), keyEquivalent: "", at: 1).target = self
+        let last = menu.items.count - 1 // Quit
+        menu.insertItem(withTitle: "Update automatically", action: #selector(toggleUpdates), keyEquivalent: "", at: last).target = self
+        menu.insertItem(withTitle: "Check for updates", action: #selector(checkUpdates), keyEquivalent: "", at: last + 1).target = self
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.autoUpdate() }
+        Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in self.autoUpdate() }
         voice.delegate = self
         item.menu = menu
         bat.menu = menu // right-click the bat: the ✦ icon can hide behind the notch
@@ -2102,6 +2166,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         UserDefaults.standard.set(sender.state == .on, forKey: "bypass")
         log("bypass permissions \(sender.state == .on ? "ON" : "off")")
     }
+    @objc func toggleUpdates() {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "autoUpdate"), forKey: "autoUpdate")
+        autoUpdate()
+    }
+    func autoUpdate() {
+        guard UserDefaults.standard.bool(forKey: "autoUpdate") else { return }
+        Update.fetch(asked: false) { ready, _ in if ready { self.installWhenIdle() } }
+    }
+    @objc func checkUpdates() {
+        if !busy { showPill("Checking for updates…") }
+        Update.fetch(asked: true) { ready, why in
+            if !self.busy { self.showPill(ready ? "Updating…" : why); self.hidePill(after: 5) }
+            if ready { self.installWhenIdle() }
+        }
+    }
+    /// Never in the middle of a command, while listening, typing or talking.
+    func installWhenIdle() {
+        if busy || session || engine.isRunning || waiting || panel.typing || voice.isSpeaking {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.installWhenIdle() }
+        } else { Update.install() }
+    }
     @objc func toggleBat() {
         UserDefaults.standard.set(pet.isVisible, forKey: "hideBat")
         if pet.isVisible { pet.orderOut(nil) } else { pet.orderFrontRegardless() }
@@ -2112,6 +2197,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         switch item.action {
         case #selector(english): item.state = locale == "ar-SA" ? .off : .on
         case #selector(arabic): item.state = locale == "ar-SA" ? .on : .off
+        case #selector(toggleUpdates): item.state = UserDefaults.standard.bool(forKey: "autoUpdate") ? .on : .off
         case #selector(toggleBat): item.state = pet.isVisible ? .on : .off
         case #selector(toggleSession): item.state = session ? .on : .off
         default: break
