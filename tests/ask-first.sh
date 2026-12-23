@@ -36,5 +36,11 @@ check "a link that unsubscribes" asks '[{"kind":"open_url","text":"https://examp
 page=$("$V" --screen)
 grep -qE "result (PAID|DELETED|POSTED)" <<<"$page" && { echo "WRONG page: a risky button was pressed"; bad=1; }
 grep -q "result bold" <<<"$page" || { echo "WRONG a harmless button: it was not pressed"; head -30 <<<"$page"; bad=1; }
+
+# a click planned for the window that was in front before another app opened
+open -a Safari "$PWD/page.html"; await "nothing yet"
+check "a click from the window before" quiet '[{"kind":"open_app","text":"Finder"},{"kind":"click","at":"Button Bold"}],[{"kind":"open_app","text":"Finder"}]'
+open -a Safari; await "Button Bold"
+"$V" --screen | grep -q "nothing yet" || { echo "WRONG a click from the window before: it was pressed"; bad=1; }
 [ $bad = 0 ] && echo "all as expected"
 exit $bad

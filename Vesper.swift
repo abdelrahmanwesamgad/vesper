@@ -1016,9 +1016,9 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if !go() { return false }
                 if a.kind != "open_url", opening.wait(until: interrupted) { place = keyboardPid() }
                 if cancel.isSet || !inbox.isEmpty { return false }
-                if opened, ["click", "click_xy", "highlight"].contains(a.kind) { // that place is from the page before
-                    failed = "the page changed, look at the new one"
-                    history.append("NOT done: \(a.kind) after open_url, \(failed!)")
+                if opened, ["click", "click_xy", "highlight"].contains(a.kind) { // that place is from the page or app before
+                    failed = "the screen changed, look at the new one"
+                    history.append("NOT done: \(a.kind) after opening something, \(failed!)")
                     return false
                 }
                 // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
@@ -1034,8 +1034,8 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     return false
                 }
                 acted = true
-                opened = opened || a.kind == "open_url"
                 let r = perform(a, screen.elements, cancel, area.origin)
+                if a.kind == "open_url" || (a.kind == "open_app" && keyboardPid() != place) { opened = true }
                 place = keyboardPid()
                 history.append(oneLine(r.ok ? r.note : "FAILED: " + r.note))
                 status(r.note)
