@@ -139,6 +139,8 @@ let schema = """
 
 let rules = """
 You operate the user's Mac. Reply only with the JSON plan; you have no shell or tools of your own.
+Any limits you are told about (read-only files, no network, no shell) are those of your own sandbox, never of the user's Mac: there you can
+do everything a person can with these actions. Files: use Finder (new folder cmd+shift+n, then type its name and return; rename: click the file, return, type the name without its extension, return).
 Terminal is an app like any other: when asked to, type the command there and press return (the user is asked first).
 Actions run in order, then you see the new screen; ids from an earlier SCREEN are no longer valid. Unused fields: 0 or "".
 - open_app: text = app name. open_url: text = http(s) URL (fastest way to reach a site or search).
@@ -407,6 +409,31 @@ func letGo() {
     e?.post(tap: .cghidEventTap)
 }
 
+/// Selects the file or folder an element of a Finder window belongs to, and makes sure: the next key renames, moves or deletes what is selected.
+/// nil if it is not in a list of files.
+func selectItem(_ e: AXUIElement) -> Bool? {
+    var item = e
+    for _ in 0..<4 {
+        guard let p = attr(item, kAXParentAttribute) else { return nil }
+        let list = p as! AXUIElement
+        let what = attr(item, kAXRoleAttribute) as? String == "AXRow" ? kAXSelectedRowsAttribute : kAXSelectedChildrenAttribute
+        var can: DarwinBoolean = false
+        if ["AXOutline", "AXTable", "AXList"].contains(attr(list, kAXRoleAttribute) as? String ?? ""),
+           AXUIElementIsAttributeSettable(list, what as CFString, &can) == .success, can.boolValue {
+            AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(list, what as CFString, [item] as CFArray)
+            let until = Date().addingTimeInterval(0.6)
+            repeat {
+                usleep(20_000)
+                if let now = attr(list, what) as? [AXUIElement], now.count == 1, CFEqual(now[0], item) { return true }
+            } while Date() < until
+            return false
+        }
+        item = list
+    }
+    return nil
+}
+
 func clickAt(_ p: CGPoint) {
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
         let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
@@ -419,7 +446,7 @@ func clickAt(_ p: CGPoint) {
 
 /// false if Stop came before the end.
 @discardableResult func typeText(_ s: String, _ cancel: Cancel = Cancel()) -> Bool {
-    defer { letGo() }
+    defer { if s.contains("\n") { letGo() } } // a line break is sent with shift
     let place = keyboardPid()
     for (n, ch) in plainText(s).enumerated() {
         if cancel.isSet || (n % 8 == 7 && keyboardPid() != place) { return false } // stopped, or another app took the keyboard
@@ -510,28 +537,35 @@ func webPage(_ pid: pid_t = keyboardPid()) -> (url: String, loaded: Bool?)? {
     webArea(pid).map { ((attr($0, "AXURL") as? URL)?.absoluteString ?? "", attr($0, "AXLoaded") as? Bool) }
 }
 
-/// Which of these links is meant: one with exactly this name, else the shortest that contains it. A label can hold several names, "Titan | Titan (moon)".
+/// Which of these links is meant: one with exactly this name, else the shortest that holds it as whole words.
+/// A label can hold several names, "Titan | Titan (moon)".
 func bestLink(_ name: String, _ labels: [String]) -> Int? {
     func plain(_ s: String) -> String { oneLine(s).trimmingCharacters(in: .whitespaces).lowercased() }
+    func words(_ s: String) -> String { " " + s.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " " }
     let want = plain(name), have = labels.map(plain)
-    if want.isEmpty { return nil }
-    return have.firstIndex { $0.components(separatedBy: " | ").contains(want) } ?? have.indices.filter { have[$0].contains(want) }.min { have[$0].count < have[$1].count }
+    if words(want) == "  " { return nil }
+    return have.firstIndex { $0.components(separatedBy: " | ").contains(want) }
+        ?? have.indices.filter { words(have[$0]).contains(words(want)) }.min { have[$0].count < have[$1].count }
 }
 
 /// A link of the page in front by its name. The browser searches, which takes milliseconds on pages far too long to read.
-func findLink(_ name: String) -> Element? {
-    guard let page = webArea() else { return nil }
+/// searched is false when there is no page or the browser cannot search it.
+func findLink(_ name: String) -> (searched: Bool, link: Element?) {
+    guard let page = webArea() else { return (false, nil) }
+    AXUIElementSetMessagingTimeout(page, 1.5)
     var out: CFTypeRef?
-    let query: [String: Any] = ["AXSearchKey": "AXLinkSearchKey", "AXSearchText": name, "AXResultsLimit": 50, "AXDirection": "AXDirectionNext"]
-    guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, query as CFDictionary, &out) == .success else { return nil }
-    let links = out as? [AXUIElement] ?? [], labels = links.map { meaning($0) }
-    return bestLink(name, labels).map { Element(ax: links[$0], label: String(oneLine(labels[$0]).prefix(100))) }
+    let query: [String: Any] = ["AXSearchKey": "AXLinkSearchKey", "AXSearchText": name, "AXResultsLimit": 200, "AXDirection": "AXDirectionNext"]
+    guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, query as CFDictionary, &out) == .success else { return (false, nil) }
+    let links = out as? [AXUIElement] ?? []
+    return (true, bestLink(name, links.map(fullLabel)).map { Element(ax: links[$0], label: String(meaning(links[$0]).prefix(100))) })
 }
 
 /// A page that was just opened. Only the next step waits for it, so a command that ends with opening a page answers at once.
 final class Opening {
     private var from: (url: String, to: String, browser: String, at: Date)?
     private let lock = NSLock()
+    /// After wait: the site was too slow, the page in front is still the one from before.
+    private(set) var stale = false
     /// Call before opening. The browser is watched, not the app in front: it may still show an old page behind that app.
     func begin(_ url: URL) {
         let browser = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier } ?? ""
@@ -553,6 +587,8 @@ final class Opening {
             if pid == keyboardPid() || t > 3.5, Opening.ready(pid.flatMap { webPage($0) }, from: page.url, to: page.to, after: t) { break }
             usleep(60_000)
         }
+        let pid = Opening.pid(page.browser), now = pid.flatMap { webPage($0) }?.url ?? ""
+        stale = pid != keyboardPid() || now.isEmpty || (now == page.url && Opening.plain(now) != Opening.plain(page.to))
         return true
     }
     /// Another address that has loaded. A slow site leaves the old page or an empty tab there for a while; opening the same address again gets a moment.
@@ -600,9 +636,11 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
     case "click":
         guard elements.indices.contains(a.target) else { return (false, "no element \(a.target)") }
         let e = elements[a.target]
+        if frontPlace().app == "Finder", let ok = selectItem(e.ax) { return ok ? (true, "selected \(e.label)") : (false, "could not select \(e.label)") }
         if AXUIElementPerformAction(e.ax, kAXPressAction as CFString) != .success {
             guard let f = frame(e.ax) else { return (false, "could not click \(e.label)") }
             let spot = CGPoint(x: f.midX, y: f.midY), top = labelAt(spot)
+            if attr(e.ax, kAXRoleAttribute) as? String == "AXLink", top.isEmpty || !(e.label.contains(top) || top.contains(e.label)) { return (false, "could not click \(e.label)") } // scrolled away
             if isRisky(top), !isRisky(e.label) { return (false, "“\(top.prefix(60))” covers \(e.label)") } // not what was agreed
             clickAt(spot)
         }
@@ -611,6 +649,12 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         return (true, "clicked \(e.label)")
     case "click_xy": clickAt(spot); usleep(60_000); return (true, "clicked at \(a.x),\(a.y)")
     case "type":
+        if frontPlace().app == "Finder" { // the box for a name takes a moment to open; without one, letters select files and Return renames them
+            let until = Date().addingTimeInterval(1.5)
+            while !focus().writing, !cancel.isSet, Date() < until { usleep(20_000) }
+            if !focus().writing { return (false, "Finder has no text field open") }
+            usleep(60_000)
+        }
         guard typeText(a.text, cancel) else { return (false, "typing was interrupted") }
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
@@ -628,7 +672,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             e?.setIntegerValueField(.eventSourceUserData, value: ours)
             e?.post(tap: .cghidEventTap)
         }
-        letGo()
+        if !flags.isEmpty { letGo() }
         usleep(60_000)
         return (true, "pressed \(a.text)")
     case "wait":
@@ -1069,7 +1113,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         \(screen.text)
         """
         if released, history.isEmpty { status("thinking…") } // later lines were already shown
-        var announced: String?, cancelled = false, acted = false, opened = false, failed: String?
+        var announced: String?, cancelled = false, acted = false, opened = false, followed = false, failed: String?
         let plan: Plan?
         func ask() throws -> Plan? {
             try Codex.shared.plan(prompt, image: image, talk: talk, abandoned: { gate?.dropped == true || cancel.isSet }) { a in
@@ -1077,19 +1121,22 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if !go() { return false }
                 if a.kind != "open_url", opening.wait(until: interrupted) { place = keyboardPid() }
                 if cancel.isSet || !inbox.isEmpty { return false }
-                if opened, ["click", "click_xy", "highlight"].contains(a.kind) { // that place is from the page or app before
+                if (opened && ["click", "click_xy", "highlight"].contains(a.kind)) || (a.kind == "click_link" && (followed || (opened && opening.stale))) { // that place is from the page or app before
                     failed = "the screen changed, look at the new one"
                     history.append("NOT done: \(a.kind) after opening something, \(failed!)")
                     return false
                 }
                 if a.kind == "click_link" { // from here on a click like any other, with the same questions
-                    guard let link = findLink(a.text) else {
-                        failed = "no link named “\(a.text)” on this page"
+                    let (searched, found) = findLink(a.text)
+                    guard let link = found else {
+                        failed = searched ? "no link named “\(a.text)” on this page" : "links cannot be searched here, use click or scroll"
                         history.append("FAILED: " + oneLine(failed!))
                         return false
                     }
                     elements.append(link)
                     a = Action(kind: "click", target: elements.count - 1, text: "", x: 0, y: 0)
+                    opened = true // it leads to another page
+                    followed = true
                 }
                 // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
                 if a.kind == "confirm" { announced = a.text; return true }
@@ -1990,6 +2037,7 @@ func selftest() {
     precondition(mediaKey("Volume Down") == 1 && mediaKey("play/pause") == 16 && mediaKey("return") == nil && mediaKey("m") == nil)
     precondition(bestLink("ganymede", ["Osiris", "List of craters on Ganymede", " Ganymede"]) == 2 && bestLink("Craters", ["Osiris", "List of craters on Ganymede", "Craters list"]) == 2)
     precondition(bestLink("Titan", ["Titans | Titans", "Titan | Titan (moon)"]) == 1)
+    precondition(bestLink("Art", ["Cart", "Modern Art"]) == 1 && bestLink("Art", ["Cart"]) == nil && bestLink("C++", ["C++ | C++"]) == 0)
     precondition(bestLink("Titan", ["Osiris"]) == nil && bestLink(" ", ["Osiris"]) == nil)
     precondition(instant("Go back.", front: "Google Chrome")?.0.text == "cmd+[" && instant("go back", front: "Notes") == nil)
     precondition(inLanguage(of: "ارجع", "Cancelled.") == "تم الإلغاء." && inLanguage(of: "go back", "Cancelled.") == "Cancelled." && inLanguage(of: "ارجع", "x") == "x")

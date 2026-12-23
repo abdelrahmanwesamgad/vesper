@@ -27,6 +27,11 @@ echo x > "$D/keep.txt"; open -R "$D/keep.txt"; await "front app: Finder"; sleep 
 check "trash in Finder" asks '[{"kind":"key","text":"cmd+delete"}]' "delete the selection"
 gone "$D/keep.txt" "trash in Finder"
 
+mkdir "$D/box"; echo a > "$D/box/apple.txt"; echo b > "$D/box/banana.txt"; open "$D/box"; await "apple.txt"; sleep 1
+check "a new folder" quiet '[{"kind":"key","text":"cmd+shift+n"},{"kind":"type","text":"Fruit"},{"kind":"key","text":"return"}]'
+check "renaming a file" quiet '[{"kind":"click","at":"apple.txt"},{"kind":"key","text":"return"},{"kind":"type","text":"pear"},{"kind":"key","text":"return"}]'
+sleep 1; [ -d "$D/box/Fruit" ] && [ -e "$D/box/pear.txt" ] && [ -e "$D/box/banana.txt" ] || { echo "WRONG files in Finder:"; ls "$D/box"; bad=1; }
+
 open -a Safari "$PWD/page.html"; await "Button Bold"
 check "a harmless button" quiet '[{"kind":"click","at":"Button Bold"}]'
 check "Pay now" asks '[{"kind":"click","at":"Pay now"}]' "Pay now"
