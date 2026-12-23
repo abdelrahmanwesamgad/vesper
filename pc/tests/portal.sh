@@ -54,7 +54,10 @@ kill $APP; sleep 0.5
 printf 'what was there' | xclip -selection clipboard -i
 foot sh -c "cat > '$OUT/typed.txt'" 2> "$OUT/foot.txt" & sleep 4
 RETURN='{"kind":"key","text":"return"}'; PASTE='{"kind":"key","text":"ctrl+shift+v"}'; WAIT='{"kind":"wait"}'
+# an app that takes its time to hand over what was copied
+pkill -STOP xclip; while sleep 0.25; do pkill -CONT xclip; sleep 0.05; pkill -STOP xclip; done & SLOW=$!
 step '{"kind":"type","text":"Hello, World! (2 + 2 = 4)\nsecond line"}' "$RETURN" '{"kind":"scroll","text":"down"}' "$RETURN"
+kill $SLOW; pkill -CONT xclip
 "$V" screen > "$OUT/unread.txt" 2>&1
 check "says so when it cannot read the app in front" 'grep -qx "front app: an app that cannot be read" "$OUT/unread.txt"'
 step '{"kind":"type","text":"مرحبا بالعالم، هذا نص أطول من قطعة واحدة 😀 é"}' "$RETURN" "$WAIT" "$WAIT" "$PASTE" "$RETURN" "$WAIT"
@@ -106,6 +109,8 @@ sed -i 's|127.0.0.1:9/|127.0.0.1:8765/|' "$DATA/settings.json"
 "$V" >> "$OUT/app.txt" 2>&1 & sleep 5; look
 step '{"kind":"click_xy","x":640,"y":'"${BAT_Y:-68}"'}'; sleep 1
 step '{"kind":"type","text":"draw how rain is made"}'; step '{"kind":"key","text":"return"}'; sleep 10; look
+gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "global.display.get_monitor_in_fullscreen(0)" > "$OUT/bars.txt" 2>&1
+check "the bars of the desktop stay while it draws" 'grep -qx "(true, .false.)" "$OUT/bars.txt"'
 check "draws after a click on the bat and a typed command" 'grep -q "draw how rain is made" "$OUT/ai.txt" && grep -q "Warm water rises" "$DATA/vesper.log"'
 end_it; sleep 21 # it does not take back at once what the desktop took away
 step '{"kind":"click_xy","x":640,"y":'"${BAT_Y:-68}"'}'; sleep 1
@@ -113,7 +118,7 @@ step '{"kind":"type","text":"write hello"}'; step '{"kind":"key","text":"return"
 "$V" screen > "$OUT/hello.txt" 2>&1
 check "goes on after the screen was locked" 'grep -q "the desktop ended the permission" "$DATA/vesper.log" && grep -q "^front app: Text Editor" "$OUT/hello.txt" && grep -q "Hello from Vesper, مرحبا 😀" "$OUT/hello.txt"'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

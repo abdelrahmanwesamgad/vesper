@@ -71,6 +71,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// GNOME hands out pipes that do not wait: a read before the app has answered would be an error, and what the user has copied lost.
+fn waiting(pipe: zbus::zvariant::OwnedFd) -> std::fs::File {
+    let pipe = std::os::fd::OwnedFd::from(pipe);
+    let _ = rustix::io::ioctl_fionbio(&pipe, false);
+    pipe.into()
+}
+
 /// Answers the apps that paste, as long as the permission lasts.
 async fn serve(conn: zbus::Connection, session: OwnedObjectPath, board: Arc<Board>, mut signals: zbus::proxy::SignalStream<'static>) {
     while let Some(message) = signals.next().await {
@@ -95,7 +102,7 @@ async fn serve(conn: zbus::Connection, session: OwnedObjectPath, board: Arc<Boar
                     let to = to.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok());
                     let mut done = false;
                     if let (Some(content), Some(to)) = (content, to) {
-                        let mut to = std::fs::File::from(std::os::fd::OwnedFd::from(to));
+                        let mut to = waiting(to);
                         done = tokio::task::spawn_blocking(move || std::io::Write::write_all(&mut to, &content).is_ok()).await.unwrap_or(false);
                     }
                     let _ = conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionWriteDone", &(&session, serial, done)).await;
@@ -475,7 +482,7 @@ impl Door {
             }
             let from = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionRead", &(&self.session, &kind)).await;
             let Some(from) = from.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok()) else { continue };
-            let from = std::fs::File::from(std::os::fd::OwnedFd::from(from));
+            let from = waiting(from);
             let read = tokio::task::spawn_blocking(move || {
                 let mut content = vec![];
                 std::io::Read::read_to_end(&mut std::io::Read::take(from, 50_000_000), &mut content).ok().map(|_| content)
