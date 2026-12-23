@@ -2,7 +2,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SizedSample};
 use sha2::{Digest, Sha256};
-use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
+use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -431,8 +431,31 @@ fn fetch(dir: &Path, base: &str, files: &[(&str, u64, &str)], total: u64, tick: 
     Ok(())
 }
 
+enum Recognizer {
+    /// Writes word by word.
+    English(OnlineRecognizer),
+    /// Reads a sentence as a whole and knows by itself which language it is.
+    Many(OfflineRecognizer),
+}
+
+/// What was said since the last command.
+enum Said {
+    Stream(OnlineStream),
+    /// The sound, and how much of it was read.
+    Whole(Vec<f32>, usize),
+}
+
+impl Said {
+    fn take(&mut self, rate: i32, pcm: &[f32]) {
+        match self {
+            Said::Stream(s) => s.accept_waveform(rate, pcm),
+            Said::Whole(sound, _) => sound.extend(pcm),
+        }
+    }
+}
+
 struct Models {
-    rec: OnlineRecognizer,
+    rec: Recognizer,
     kws: KeywordSpotter,
     /// What the user speaks: "en" has its own model.
     speech: &'static str,
@@ -480,32 +503,79 @@ impl Models {
     }
 
     /// A new sentence. `hot`: the names that are more likely.
-    fn stream(&self, hot: &str, rate: i32) -> OnlineStream {
-        if self.speech == "en" {
-            return self.rec.create_stream_with_hotwords(hot);
+    fn sentence(&self, hot: &str) -> Said {
+        match &self.rec {
+            Recognizer::English(r) => Said::Stream(r.create_stream_with_hotwords(hot)),
+            Recognizer::Many(_) => Said::Whole(vec![], 0),
         }
-        let stream = self.rec.create_stream();
-        stream.set_option("language", self.speech);
-        // without a second of quiet before the voice it often writes nothing for a short command
-        stream.accept_waveform(rate, &hush(rate as usize));
-        stream
+    }
+
+    /// The words so far, or None if there is nothing new to read. `end`: the voice fell silent.
+    fn read(&self, said: &mut Said, rate: i32, end: bool) -> Option<String> {
+        match (&self.rec, said) {
+            (Recognizer::English(r), Said::Stream(s)) => {
+                if end {
+                    // the model writes a last word only after more than a second of silence ("open notepa"): it gets that at once
+                    s.accept_waveform(rate, &hush(rate as usize * 3 / 2));
+                }
+                let mut new = false;
+                while r.is_ready(s) {
+                    r.decode(s);
+                    new = true;
+                }
+                new.then(|| r.get_result(s).map(|r| r.text).unwrap_or_default())
+            }
+            (Recognizer::Many(r), Said::Whole(sound, read)) => {
+                let new = sound.len() - *read;
+                // someone who talks on sees the words now and then
+                if new == 0 || !end && new < rate as usize * 5 / 2 {
+                    return None;
+                }
+                *read = sound.len();
+                let s = r.create_stream();
+                let quiet = hush(rate as usize / 2);
+                s.accept_waveform(rate, &[&quiet, sound.as_slice(), &quiet].concat());
+                r.decode(&s);
+                Some(s.get_result().map(|r| r.text).unwrap_or_default())
+            }
+            _ => None,
+        }
+    }
+
+    /// The next sentence: only sound that was not read yet is kept.
+    fn next(&self, said: &mut Said) {
+        match (&self.rec, said) {
+            (Recognizer::English(r), Said::Stream(s)) => r.reset(s), // keeps the hotwords too
+            (_, Said::Whole(sound, read)) => drop(sound.drain(..std::mem::take(read))),
+            _ => {}
+        }
     }
 
     fn create(name: &Path, words: &Path, speech: &'static str, keywords: &str) -> Option<Models> {
         let file = |name: &str| Some(words.join(name).to_string_lossy().into_owned());
-        let mut c = OnlineRecognizerConfig::default();
-        c.model_config.transducer.encoder = file("encoder.int8.onnx");
-        c.model_config.transducer.decoder = file("decoder.onnx").filter(|d| Path::new(d).is_file()).or_else(|| file("decoder.int8.onnx"));
-        c.model_config.transducer.joiner = file("joiner.int8.onnx");
-        c.model_config.tokens = file("tokens.txt");
-        c.model_config.num_threads = THREADS;
-        if speech == "en" {
+        let rec = if speech == "en" {
+            let mut c = OnlineRecognizerConfig::default();
+            c.model_config.transducer.encoder = file("encoder.int8.onnx");
+            c.model_config.transducer.decoder = file("decoder.onnx");
+            c.model_config.transducer.joiner = file("joiner.int8.onnx");
+            c.model_config.tokens = file("tokens.txt");
+            c.model_config.num_threads = THREADS;
             c.model_config.modeling_unit = Some("bpe".into());
             c.model_config.bpe_vocab = file("bpe.vocab");
             c.decoding_method = Some("modified_beam_search".into()); // hotwords need it
             c.max_active_paths = PATHS;
             c.hotwords_score = SCORE;
-        }
+            Recognizer::English(OnlineRecognizer::create(&c)?)
+        } else {
+            let mut c = OfflineRecognizerConfig::default();
+            c.model_config.transducer.encoder = file("encoder.int8.onnx");
+            c.model_config.transducer.decoder = file("decoder.int8.onnx");
+            c.model_config.transducer.joiner = file("joiner.int8.onnx");
+            c.model_config.tokens = file("tokens.txt");
+            c.model_config.num_threads = THREADS;
+            c.model_config.model_type = Some("nemo_transducer".into());
+            Recognizer::Many(OfflineRecognizer::create(&c)?)
+        };
         let file = |f: &str| Some(name.join(f).to_string_lossy().into_owned());
         let mut k = KeywordSpotterConfig::default();
         k.model_config.transducer.encoder = file("kws-encoder.int8.onnx");
@@ -514,7 +584,7 @@ impl Models {
         k.model_config.tokens = file("kws-tokens.txt");
         k.keywords_buf = Some(keywords.into());
         k.max_active_paths = 12;
-        Some(Models { rec: OnlineRecognizer::create(&c)?, kws: KeywordSpotter::create(&k)?, speech })
+        Some(Models { rec, kws: KeywordSpotter::create(&k)?, speech })
     }
 }
 
@@ -639,7 +709,7 @@ const NOTHING: f32 = 4.0;
 
 enum Mode {
     Doze { stream: OnlineStream, ring: VecDeque<f32> },
-    Listen { stream: OnlineStream, woken: bool },
+    Listen { said: Said, woken: bool },
 }
 
 struct Session {
@@ -709,7 +779,7 @@ fn hush(samples: usize) -> Vec<f32> {
 impl Session {
     fn new(models: &Models, hints: &[String], doze: bool, rate: i32) -> Session {
         let hot = hotwords(hints);
-        let mode = if doze { Session::asleep(models, rate) } else { Mode::Listen { stream: models.stream(&hot, rate), woken: false } };
+        let mode = if doze { Session::asleep(models, rate) } else { Mode::Listen { said: models.sentence(&hot), woken: false } };
         Session { mode, rate, hot, names: names(hints), before: String::new(), raw: String::new(), sent: String::new(), quiet: 0, level: (0.0, 0), voice: Voice::default(), gain: Gain::default(), fresh: false }
     }
 
@@ -738,7 +808,7 @@ impl Session {
         self.raw.clear();
         match &mut self.mode {
             Mode::Doze { .. } => self.mode = Session::asleep(models, rate),
-            Mode::Listen { stream, .. } => *stream = models.stream(&self.hot, self.rate),
+            Mode::Listen { said, .. } => *said = models.sentence(&self.hot),
         }
     }
 
@@ -774,21 +844,21 @@ impl Session {
                     let sound: Vec<f32> = ring.iter().copied().collect();
                     (self.level, self.voice) = ((0.0, 0), Voice::default());
                     self.loudness(&sound, &mut |_| {});
-                    let stream = models.stream(&self.hot, self.rate);
-                    stream.accept_waveform(self.rate, &sound);
-                    self.mode = Mode::Listen { stream, woken: true };
+                    let mut said = models.sentence(&self.hot);
+                    said.take(self.rate, &sound);
+                    self.mode = Mode::Listen { said, woken: true };
                     self.quiet = 0;
                     self.before.clear();
                     self.raw.clear();
                     self.sent.clear();
-                    self.decode(models, tell);
+                    self.decode(models, false, tell);
                 }
             }
-            Mode::Listen { stream, .. } => {
-                stream.accept_waveform(self.rate, pcm);
+            Mode::Listen { said, .. } => {
+                said.take(self.rate, pcm);
                 let silent = self.loudness(pcm, tell);
                 self.quiet += pcm.len();
-                self.decode(models, tell);
+                self.decode(models, false, tell);
                 // the second is for rooms so loud that the voice does not stand out
                 if silent || self.fresh && self.quiet > self.seconds(0.7) {
                     self.push_out(models, tell);
@@ -815,17 +885,19 @@ impl Session {
         silent
     }
 
-    fn decode(&mut self, models: &Models, tell: &mut dyn FnMut(Heard)) {
-        let Mode::Listen { stream, .. } = &self.mode else { return };
-        let mut decoded = false;
-        while models.rec.is_ready(stream) {
-            models.rec.decode(stream);
-            decoded = true;
+    fn decode(&mut self, models: &Models, end: bool, tell: &mut dyn FnMut(Heard)) {
+        let rate = self.rate;
+        let Mode::Listen { said, .. } = &mut self.mode else { return };
+        if let Said::Whole(sound, read) = said {
+            // nobody has spoken yet: a second before the voice is enough
+            if self.voice.soft.is_none() && !end {
+                if *read == 0 {
+                    sound.drain(..sound.len().saturating_sub(rate as usize));
+                }
+                return;
+            }
         }
-        if !decoded {
-            return;
-        }
-        let raw = models.rec.get_result(stream).map(|r| r.text).unwrap_or_default();
+        let Some(raw) = models.read(said, rate, end) else { return };
         if raw == self.raw {
             return;
         }
@@ -841,11 +913,14 @@ impl Session {
     }
 
     fn rest(&mut self, models: &Models) {
-        let Mode::Listen { stream, woken } = &self.mode else { return };
-        if *woken && self.sent.is_empty() && self.quiet > self.seconds(NOTHING) {
+        let Mode::Listen { said, woken } = &mut self.mode else { return };
+        let quiet = self.quiet as f32 / self.rate as f32;
+        // reading a sentence as a whole takes longer the longer it is
+        let long = matches!(said, Said::Whole(sound, read) if sound.len() == *read && *read > 20 * self.rate as usize);
+        if *woken && self.sent.is_empty() && quiet > NOTHING {
             self.mode = Session::asleep(models, self.rate);
-        } else if self.quiet > self.seconds(QUIET) {
-            models.rec.reset(stream);
+        } else if quiet > QUIET || long {
+            models.next(said);
             self.before.clone_from(&self.sent);
             self.raw.clear();
             self.quiet = 0;
@@ -853,8 +928,8 @@ impl Session {
     }
 
     fn next(&mut self, models: &Models) {
-        if let Mode::Listen { stream, woken } = &mut self.mode {
-            models.rec.reset(stream); // keeps the sound not yet decoded and the hotwords
+        if let Mode::Listen { said, woken } = &mut self.mode {
+            models.next(said);
             *woken = false;
             self.before.clear();
             self.raw.clear();
@@ -863,13 +938,10 @@ impl Session {
         }
     }
 
-    /// The model writes a last word only after more than a second of silence ("open notepa"): here it gets that at once.
+    /// The voice fell silent: the last words come now.
     fn push_out(&mut self, models: &Models, tell: &mut dyn FnMut(Heard)) {
-        if let Mode::Listen { stream, .. } = &self.mode {
-            stream.accept_waveform(self.rate, &hush(self.seconds(1.5)));
-            self.decode(models, tell);
-            self.fresh = false;
-        }
+        self.decode(models, true, tell);
+        self.fresh = false;
     }
 }
 
