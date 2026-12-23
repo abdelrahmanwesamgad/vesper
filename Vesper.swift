@@ -1,6 +1,6 @@
-// Vesper: hold Option+Space and talk (or tap it and type); Codex plans, this app operates the Mac.
+// Vesper: hold Option+Space and talk (or tap it and type); an AI plans, this app operates the Mac.
 //   Vesper --do "open Notes and write hello"   one command from the terminal
-//   Vesper --screen                            print what Codex would see
+//   Vesper --screen                            print what the AI would see
 //   Vesper --selftest
 import AVFoundation
 import Carbon.HIToolbox
@@ -80,9 +80,11 @@ struct Action: Decodable {
         kind = try c.decode(String.self, forKey: .kind)
         if let n = try? c.decode(Int.self, forKey: .target) { target = n; color = "" }
         else { color = (try? c.decode(String.self, forKey: .target)) ?? ""; target = Int(color) ?? 0 }
-        text = try c.decode(String.self, forKey: .text)
-        x = try c.decode(Int.self, forKey: .x)
-        y = try c.decode(Int.self, forKey: .y)
+        text = (try? c.decode(String.self, forKey: .text)) ?? ""
+        // a loose model leaves unused fields out, but a place to click must be given
+        let strict = kind == "click_xy"
+        x = strict ? try c.decode(Int.self, forKey: .x) : (try? c.decode(Int.self, forKey: .x)) ?? 0
+        y = strict ? try c.decode(Int.self, forKey: .y) : (try? c.decode(Int.self, forKey: .y)) ?? 0
     }
 }
 struct Plan: Decodable { let actions: [Action]; let done: Bool; let say: String }
@@ -1155,11 +1157,8 @@ func screenshot(_ area: CGRect) -> String? {
 
 /// The codex program: VESPER_CODEX, then PATH, then the usual install places (an app started from Finder has a short PATH).
 func findCodex() -> String? {
-    let home = NSHomeDirectory(), env = ProcessInfo.processInfo.environment
-    if let p = env["VESPER_CODEX"], FileManager.default.isExecutableFile(atPath: p) { return p }
-    let dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        + [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", home + "/.npm-global/bin", home + "/.bun/bin", home + "/.cargo/bin"]
-    return dirs.map { $0 + "/codex" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    if let p = ProcessInfo.processInfo.environment["VESPER_CODEX"], FileManager.default.isExecutableFile(atPath: p) { return p }
+    return findProgram("codex")
 }
 
 /// Settings that take every tool away from Codex: shell, files, web, plugins and the user's own MCP servers.
@@ -1186,10 +1185,11 @@ func noTools(_ codex: String, _ environment: [String: String]) -> [String] {
 }
 
 /// The Codex thread of one command. Its later steps reuse it: a new thread costs about 0.6 s per step.
-final class Talk { var thread: String? }
+final class Talk { var thread: String?; var program: LineProgram? }
 
 /// One long-lived `codex app-server`: no process start per step. JSON lines over stdio.
-final class Codex {
+final class Codex: Planner {
+    let name = "Codex", seesPictures = true
     static let shared = Codex()
     private var process: Process?
     private var input = FileHandle.nullDevice, output = FileHandle.nullDevice
@@ -1285,6 +1285,7 @@ final class Codex {
         do { try start(); if spare == nil { spare = try newThread() } }
         catch { process?.terminate(); process = nil; spare = nil } // the next command starts it again and says what is wrong
     }
+    func cool() { lock.lock(); process?.terminate(); process = nil; spare = nil; lock.unlock() }
     private var spare: String? // a thread made ahead of time saves a round trip
 
     private func newThread() throws -> String {
@@ -1295,7 +1296,7 @@ final class Codex {
     }
 
     /// onAction gets each action as soon as it is written; returning false abandons the plan (nil result).
-    func plan(_ prompt: String, image: String?, talk: Talk = Talk(), abandoned: () -> Bool = { false }, onAction: (Action) -> Bool) throws -> Plan? {
+    func plan(_ prompt: String, image: String?, talk: Talk, abandoned: () -> Bool, onAction: (Action) -> Bool) throws -> Plan? {
         lock.lock(); defer { lock.unlock() }
         do { return try planLocked(prompt, image: image, talk: talk, abandoned: abandoned, onAction: onAction) }
         catch { process?.terminate(); process = nil; spare = nil; talk.thread = nil; throw error } // a dead or confused server must not be written to again
@@ -1539,6 +1540,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if let found { read.append(found) }
         history.append(about.isEmpty ? "read the start of the page or document" : "searched the whole page or document for “\(oneLine(about))”: \(found == nil ? "no text with these words" : "see PAGE TEXT"); read_page finds other words")
     }
+    let ai = AI.chosen.planner // the same one for the whole command
     for _ in 1...15 {
         if systemPromptOpen() { return go() ? promptReply : "" }
         if released, cancel.isSet { return "Stopped." }
@@ -1551,7 +1553,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         let screen = readScreen(), area = activeDisplay(), chosen = selectedText()
         var place = keyboardPid()
         let drawing = wantsPicture.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)) != nil
-        let image = (screen.elements.count < 8 && focus().role != "AXTextArea") || drawing ? screenshot(area) : nil // app exposes nothing, or positions are needed: look. A document with few controls is no such app, and a picture costs up to a second
+        let image = ((screen.elements.count < 8 && focus().role != "AXTextArea") || drawing) && ai.seesPictures ? screenshot(area) : nil // app exposes nothing, or positions are needed: look. A document with few controls is no such app, and a picture costs up to a second
         let prompt = """
         NOW: \(clock.string(from: Date()))\(battery())
         EARLIER: \(memory.suffix(5).joined(separator: " / "))
@@ -1569,7 +1571,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         var announced: String?, cancelled = false, acted = false, opened = false, followed = false, failed: String?
         let plan: Plan?
         func ask() throws -> Plan? {
-            try Codex.shared.plan(prompt, image: image, talk: talk, abandoned: { gate?.dropped == true || cancel.isSet }) { a in
+            try ai.plan(prompt, image: image, talk: talk, abandoned: { gate?.dropped == true || cancel.isSet }) { a in
                 var a = a, elements = screen.elements
                 if !go() { return false }
                 if drafting.wait(cancel) { // the keyboard goes back to where it was
@@ -1640,8 +1642,8 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         }
         do {
             // one retry, but never after something was already done: it could be done twice
-            do { plan = try ask() } catch { if acted || (error as? Codex.Failed)?.final == true { throw error }; announced = nil; status("Codex stalled, trying again…"); plan = try ask() }
-        } catch { return "Codex did not answer: \((error as? Codex.Failed)?.why ?? error.localizedDescription)" }
+            do { plan = try ask() } catch { if acted || (error as? Codex.Failed)?.final == true { throw error }; announced = nil; status("\(ai.name) stalled, trying again…"); plan = try ask() }
+        } catch { return "\(ai.name) did not answer: \((error as? Codex.Failed)?.why ?? error.localizedDescription)" }
         if !go() { return "" }
         if cancel.isSet { return "Stopped." }
         if cancelled { return "Cancelled." }
@@ -1930,7 +1932,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
         CGRequestScreenCaptureAccess()
 
-        DispatchQueue.global().async { Codex.shared.warm() }
+        DispatchQueue.global().async { AI.chosen.planner.warm() }
         highlight = { rect, text, window in DispatchQueue.main.async { self.pointAt(rect, text, window) } }
         showLabel = { p, text in DispatchQueue.main.async { self.canvas.add(Item(text: text, at: p, reply: false)) } }
         showDraw = { arrow, points, color in DispatchQueue.main.async { self.canvas.stroke(points, arrow: arrow, color: color) } }
@@ -1952,6 +1954,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             item.state = s.0 == shortcut.name ? .on : .off
         }
         menu.addItem(withTitle: "Shortcut", action: nil, keyEquivalent: "").submenu = keys
+        let ais = NSMenu()
+        for ai in AI.allCases {
+            let item = ais.addItem(withTitle: ai.title, action: #selector(pickAI(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = ai.rawValue
+        }
+        menu.addItem(withTitle: "AI", action: nil, keyEquivalent: "").submenu = ais
         menu.addItem(withTitle: "Quit Vesper", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let bypass = menu.insertItem(withTitle: "Bypass permissions (never ask)", action: #selector(toggleBypass), keyEquivalent: "", at: 2) // above Quit
         bypass.target = self
@@ -2062,6 +2071,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         UserDefaults.standard.set(sender.tag, forKey: "shortcut")
         sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
         registerHotkey()
+    }
+
+    @objc func pickAI(_ sender: NSMenuItem) {
+        guard let ai = AI(rawValue: sender.representedObject as? String ?? "") else { return }
+        if ai == .web, !WebAI.setUp() { return }
+        let old = AI.chosen
+        UserDefaults.standard.set(ai.rawValue, forKey: "ai")
+        log("AI: \(ai.rawValue)")
+        DispatchQueue.global().async {
+            if old != ai { old.planner.cool() } // waits for a command that still uses it
+            ai.planner.warm()
+        }
     }
 
     func setSymbol(_ b: NSButton, _ name: String) {
@@ -2197,6 +2218,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         switch item.action {
         case #selector(english): item.state = locale == "ar-SA" ? .off : .on
         case #selector(arabic): item.state = locale == "ar-SA" ? .on : .off
+        case #selector(pickAI(_:)):
+            let ai = AI(rawValue: item.representedObject as? String ?? "") ?? .codex
+            item.state = ai == AI.chosen ? .on : .off
+            item.title = ai.title + (ai.installed ? "" : " – not installed")
+            return ai.installed
         case #selector(toggleUpdates): item.state = UserDefaults.standard.bool(forKey: "autoUpdate") ? .on : .off
         case #selector(toggleBat): item.state = pet.isVisible ? .on : .off
         case #selector(toggleSession): item.state = session ? .on : .off
@@ -2553,6 +2579,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 // MARK: - main
 
 func selftest() {
+    aiSelftest()
     precondition(parseKey("cmd+shift+n")! == (45, [.maskCommand, .maskShift]))
     precondition(parseKey("Return")!.0 == 36)
     precondition(Codex.explain(["codexErrorInfo": "usageLimitExceeded", "message": "x"]).final && !Codex.explain(["message": "stream lost"]).final)
@@ -2700,15 +2727,21 @@ func selftest() {
         case "--icon": renderIcon(to: args[1])
         case "--screen": print(readScreen().text)
         case "--plan": // --plan <prompt file>: time the first planned action, do nothing
-            Codex.shared.warm()
+            AI.chosen.planner.warm()
             let prompt = (try? String(contentsOfFile: args[1], encoding: .utf8)) ?? ""
-            let t = Date()
-            _ = try? Codex.shared.plan(prompt, image: nil) { a in
-                print(String(format: "%.1f %@ %d %@", Date().timeIntervalSince(t), a.kind, a.target, a.text))
-                return false
-            }
+            sleep(4) // the app has its AI running long before the first command
+            let talk = Talk(), steps = args.count > 2 ? 2 : 1 // --plan <file> twice: a second step in the same conversation
+            do {
+                for _ in 1...steps {
+                    let t = Date()
+                    _ = try AI.chosen.planner.plan(prompt, image: nil, talk: talk, abandoned: { false }) { a in
+                        print(String(format: "%.1f %@ %d %@", Date().timeIntervalSince(t), a.kind, a.target, a.text))
+                        return steps == 2
+                    }
+                }
+            } catch { print("failed: \((error as? Codex.Failed)?.why ?? "\(error)")") }
         case "--ahead": // --ahead <seconds you keep holding the key> <command>
-            Codex.shared.warm()
+            AI.chosen.planner.warm()
             let gate = Gate(args.dropFirst(2).joined(separator: " "))
             var up = Date()
             DispatchQueue.global().asyncAfter(deadline: .now() + (Double(args[1]) ?? 1)) { up = Date(); gate.decide(true) }

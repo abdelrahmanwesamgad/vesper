@@ -33,7 +33,7 @@ E
 # the version, for the automatic update; none when files were changed by hand
 C=$(git rev-parse HEAD 2>/dev/null || true)
 [ -n "$C" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && /usr/libexec/PlistBuddy -c "Add :VesperCommit string $C" Vesper.app/Contents/Info.plist
-swiftc -O -swift-version 5 Vesper.swift Avatar.swift -parse-as-library -o Vesper.app/Contents/MacOS/Vesper
+swiftc -O -swift-version 5 Vesper.swift AI.swift Avatar.swift -parse-as-library -o Vesper.app/Contents/MacOS/Vesper
 # the icon is drawn by the app itself
 mkdir -p Vesper.app/Contents/Resources
 I=$(mktemp -d)/icon.iconset; mkdir -p "$I"

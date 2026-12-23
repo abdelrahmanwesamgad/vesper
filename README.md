@@ -28,7 +28,21 @@
 ## Requirements
 - macOS 15 or later on Apple silicon (checked on 15, 26 and 27)
 - Apple's command line tools (`xcode-select --install`)
-- The [Codex CLI](https://github.com/openai/codex), signed in with your ChatGPT subscription (`codex login`)
+- One AI, see below
+
+## Choose the AI
+Right-click the bat > **AI**. Without a choice Vesper takes the first one installed.
+
+| AI | You need | First action* | Sees screenshots |
+|---|---|---|---|
+| Codex (ChatGPT) | [Codex CLI](https://github.com/openai/codex), `codex login` | 0.9–1.2 s | yes |
+| Claude | [Claude Code](https://code.claude.com/docs), sign in by running `claude` | 0.9–1.0 s | yes |
+| Antigravity (Gemini) | [Antigravity CLI](https://antigravity.google/docs/cli), sign in by running `agy` | 1.8–2.4 s | no, its command line takes only text: apps that show no controls, and precise drawing, work worse |
+| Another AI | any OpenAI-style address: Ollama or LM Studio on your Mac, OpenRouter, … | depends; a 14B model in Ollama on an M4 took 5 s once loaded | if the model does |
+
+<sub>*Three runs each of one short command on an M4 Mac.</sub>
+
+Vesper runs the official programs and never sees your login. Your plan's own terms apply: Anthropic says apps built on Claude Code should use an [API key](https://code.claude.com/docs/en/legal-and-compliance), and does not say how that applies to an app that only starts your own signed-in `claude`.
 
 ## Install
 ```bash
@@ -55,9 +69,9 @@ If another launcher already uses ⌥Space, pick a different key under **Shortcut
 Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *"explain what's on my screen and draw it"*.
 
 ## Safety and privacy
-- Vesper starts Codex with its shell, file, web, plugin and MCP tools switched off, and kills it if it starts a tool anyway. It returns a list of clicks, keys, text and drawings, and Vesper carries them out.
+- Vesper starts the AI with its shell, file, web, plugin and MCP tools switched off, and stops it if it starts a tool anyway. It returns a list of clicks, keys, text and drawings, and Vesper carries them out.
 - Those clicks and keys can still do anything you could do by hand, in any app that is open.
-- Your command, the list of on-screen controls, the text you have selected, the time and battery level, sometimes a screenshot and, for questions about a web page or document, text from anywhere in it go to OpenAI through your Codex account. Don't use it over anything you wouldn't send there.
+- Your command, the list of on-screen controls, the text you have selected, the time and battery level, sometimes a screenshot and, for questions about a web page or document, text from anywhere in it go to the AI you chose: OpenAI, Anthropic, Google or the address you entered. Only a model on your own Mac keeps them there. Don't use it over anything you wouldn't send there. Antigravity also keeps its conversations in `~/.gemini`.
 - Speech is turned into text by Apple's speech recognition, which may send audio to Apple.
 - Vesper does not click or type while a macOS permission or password pop-up is open. You answer those yourself, also with bypass on.
 - Text on screen is treated as untrusted data, but no defence against planted instructions is perfect.
@@ -72,4 +86,4 @@ Young project. Typed commands, clicking, typing, drawing, stopping and confirmat
 - at most 400 visible controls of a window are read
 - without an Apple Development certificate the build is signed ad hoc, and macOS asks for the permissions again after each rebuild
 
-Vesper is an independent project, not affiliated with or endorsed by OpenAI. MIT licensed.
+Vesper is an independent project, not affiliated with or endorsed by OpenAI, Anthropic or Google. MIT licensed.
