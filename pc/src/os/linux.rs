@@ -112,14 +112,21 @@ fn seen() -> std::sync::MutexGuard<'static, Seen> {
     SEEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// While the computer is still starting the first try can fail: there is another one ten seconds later.
 fn bus() -> Option<&'static Bus> {
-    static BUS: OnceLock<Option<Bus>> = OnceLock::new();
-    BUS.get_or_init(|| {
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().ok()?;
-        let a11y = rt.block_on(async { tokio::time::timeout(ms(3000), connect()).await.ok().flatten() })?;
-        Some(Bus { rt, a11y })
-    })
-    .as_ref()
+    static BUS: OnceLock<Bus> = OnceLock::new();
+    static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
+    if BUS.get().is_none() {
+        let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+        if BUS.get().is_none() && failed.is_none_or(|at| at.elapsed() > ms(10_000)) {
+            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().ok()?;
+            match rt.block_on(async { tokio::time::timeout(ms(3000), connect()).await.ok().flatten() }) {
+                Some(a11y) => drop(BUS.set(Bus { rt, a11y })),
+                None => *failed = Some(Instant::now()),
+            }
+        }
+    }
+    BUS.get()
 }
 
 /// Switches accessibility on and keeps a listener registered: newer systems switch it off again without one.
