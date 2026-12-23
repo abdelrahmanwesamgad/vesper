@@ -326,6 +326,7 @@ func stepRisk(_ a: Action, _ step: String, _ app: String, _ window: String) -> S
     case "type":
         let f = focus(), line = plainText(a.text).contains("\n")
         if line, isTerminal(app) || f.label.lowercased().contains("terminal") { return "run this in \(app): \(a.text.prefix(200))" }
+        if !f.writing, named(app, browsers) { return "press keys on this page, outside a text field: \(a.text.prefix(200))" } // there letters are shortcuts, # deletes in Gmail
         return !f.writing && isRisky(f.label) && (line || a.text.contains(" ")) ? "press “\(f.label)”" : nil // Space presses a focused button
     default: return nil
     }
@@ -598,9 +599,15 @@ func focused() -> AXUIElement? {
     AXUIElementSetMessagingTimeout(app, 1)
     return attr(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
 }
+/// Password managers: their texts are never read out of the window as a whole or as a selection.
+func holdsSecrets(_ bundle: String?) -> Bool {
+    let b = (bundle ?? "").lowercased()
+    return ["1password", "bitwarden", "keychainaccess", "com.apple.passwords", "keepass", "dashlane", "lastpass", "enpass", "nordpass", "protonpass", "proton.pass"].contains { b.contains($0) }
+}
+func secretsInFront() -> Bool { holdsSecrets(NSRunningApplication(processIdentifier: keyboardPid())?.bundleIdentifier) }
 /// The text the user has selected in the app in front, "" if none.
 func selectedText() -> String {
-    guard let e = focused(), attr(e, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return "" }
+    guard !secretsInFront(), let e = focused(), attr(e, kAXSubroleAttribute) as? String != "AXSecureTextField" else { return "" }
     if let text = attr(e, kAXSelectedTextAttribute) as? String, !text.isEmpty { return text }
     var text: CFTypeRef? // Safari's pages
     guard let range = attr(e, "AXSelectedTextMarkerRange"),
@@ -626,6 +633,7 @@ func windowText() -> String? {
 }
 /// All text of the web page or document in front, one line per block; nil if there is none or the app does not tell.
 func pageText() -> String? {
+    if secretsInFront() { return nil }
     guard let page = webArea() else {
         if let e = focused(), attr(e, kAXRoleAttribute) as? String == "AXTextArea", let text = attr(e, kAXValueAttribute) as? String, text.count > 200 { return text }
         return windowText()
@@ -643,10 +651,16 @@ func passages(_ text: String, about words: String, limit: Int = 6000) -> String?
         var rest = Substring(line.split(whereSeparator: \.isWhitespace).joined(separator: " "))
         while !rest.isEmpty { pieces.append(String(rest.prefix(500))); rest = rest.dropFirst(500) }
     }
-    let want = Set(words.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+    // "moons" also finds "moon", "الحلقات" also "حلقات"; words of one or two letters are in everything
+    func stem(_ w: String) -> String {
+        if w.count > 3, w.hasSuffix("s"), !w.hasSuffix("ss") { return String(w.dropLast()) }
+        return w.count > 4 && w.hasPrefix("ال") ? String(w.dropFirst(2)) : w
+    }
+    let parts = words.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    let want = Set(parts.filter { $0.count > 2 || $0.first!.isNumber }.map(stem))
     var keep = Set<Int>(), room = limit
     func add(_ i: Int) { if pieces.indices.contains(i), !keep.contains(i), pieces[i].count <= room { keep.insert(i); room -= pieces[i].count + 3 } }
-    if want.isEmpty {
+    if words.isEmpty {
         for i in pieces.indices { if pieces[i].count > room { break }; add(i) }
     } else {
         let score = pieces.map { p in let low = p.lowercased(); return want.filter { low.contains($0) }.count }
@@ -666,7 +680,7 @@ func aboutPage(_ command: String) -> String? {
     if has("summar|\\babout\\?*$|tl;?dr|لخص|ملخص") { return "" }
     let empty: Set<String> = ["this", "the", "page", "web", "webpage", "article", "site", "website", "post", "what", "does", "did", "say", "says", "about", "its", "it", "is", "are", "was", "were",
                               "who", "when", "where", "why", "how", "many", "much", "which", "and", "for", "from", "of", "on", "in", "to", "a", "an", "me", "tell", "mention", "mentions", "there", "any",
-                              "or", "with", "write", "new", "document", "do", "has", "have", "that", "number", "according", "textedit", "list", "lists", "text", "note", "file", "will", "be"]
+                              "or", "with", "write", "new", "document", "do", "has", "have", "that", "number", "according", "textedit", "list", "lists", "text", "note", "file", "will", "be", "ماذا", "هذه", "هذا", "الصفحة", "تقول", "يقول", "هل", "عن", "ما", "في", "من", "على", "كم"]
     return low.split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !empty.contains($0) && $0.count > 1 }.joined(separator: " ")
 }
 
@@ -1190,7 +1204,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     var command = command
     var history: [String] = [], read: [String] = []
     var released = gate == nil
-    var failures = 0, begun = false
+    var failures = 0, reads = 0, begun = false
     let talk = Talk()
     /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
     func confirmed(_ what: String, _ place: pid_t) -> Bool {
@@ -1218,10 +1232,10 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     }
     // without this, clicks and keys are silently dropped and the model believes they worked
     if !AXIsProcessTrusted() { return go() ? noAccess : "" }
-    if let about = aboutPage(command), let text = pageText() {
+    if let about = aboutPage(command), let text = pageText(), !cancel.isSet {
         let found = passages(text, about: about)
         if let found { read.append(found) }
-        history.append(about.isEmpty ? "read the start of the page or document" : "searched the whole page or document for “\(oneLine(about))”: \(found == nil ? "not on it" : "see PAGE TEXT"); read_page finds other words")
+        history.append(about.isEmpty ? "read the start of the page or document" : "searched the whole page or document for “\(oneLine(about))”: \(found == nil ? "no text with these words" : "see PAGE TEXT"); read_page finds other words")
     }
     for _ in 1...15 {
         if systemPromptOpen() { return go() ? promptReply : "" }
@@ -1235,14 +1249,14 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         let screen = readScreen(), area = activeDisplay(), chosen = selectedText()
         var place = keyboardPid()
         let drawing = wantsPicture.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)) != nil
-        let image = screen.elements.count < 8 || drawing ? screenshot(area) : nil // app exposes nothing, or positions are needed: look
+        let image = (screen.elements.count < 8 && focus().role != "AXTextArea") || drawing ? screenshot(area) : nil // app exposes nothing, or positions are needed: look. A document with few controls is no such app, and a picture costs up to a second
         let prompt = """
         EARLIER: \(memory.suffix(5).joined(separator: " / "))
         COMMAND: \(command)
         DONE SO FAR: \(history.joined(separator: "; "))
         SCREEN SIZE: \(Int(area.width)) x \(Int(area.height))
         SCREENSHOT: \(image == nil ? "none attached" : "attached; its pixels are the x,y of click_xy, label and draw")
-        SELECTED TEXT: \(chosen.isEmpty ? "none" : chosen.count > 8000 ? "\(chosen.count) characters, too long to show or replace" : shown(chosen))
+        SELECTED TEXT: \(chosen.isEmpty ? "none" : chosen.count > 8000 ? "\(chosen.count) characters, too long to show or replace" : shown(chosen) + (focus().writing ? "" : " (READ-ONLY: it cannot be replaced, give the new text in say)"))
         PAGE TEXT: \(read.isEmpty ? "none read" : read.suffix(2).joined(separator: " // "))
         SCREEN:
         \(screen.text)
@@ -1281,6 +1295,8 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     followed = true
                 }
                 if a.kind == "read_page" {
+                    reads += 1
+                    if reads > 3 { failed = "the page was read three times already, answer with what is there"; history.append("FAILED: \(failed!)"); return false }
                     status("reading the page")
                     guard !(opened && opening.stale), let text = pageText() else {
                         failed = "there is no web page to read in front"
@@ -1288,7 +1304,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                         return false
                     }
                     let about = oneLine(a.text), found = passages(text, about: about)
-                    history.append(found == nil ? "read the page: it says nothing about “\(about)”" : "read the page\(about.isEmpty ? "" : " about “\(about)”")")
+                    history.append(found == nil ? "read the page: no text with the words “\(about)” in it" : "read the page\(about.isEmpty ? "" : " about “\(about)”")")
                     if let found { read.append(found) }
                     return false // the rest needs what was read
                 }
@@ -1301,6 +1317,11 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
                 if ["type", "key"].contains(a.kind), keyboardPid() != place {
                     failed = "another window took the keyboard"
+                    history.append("FAILED: \(failed!), nothing was typed")
+                    return false
+                }
+                if a.kind == "type", !acted, !chosen.isEmpty, chosen.count > 8000 || selectedText() != chosen { // it would replace something else
+                    failed = chosen.count > 8000 ? "the selected text is too long to replace" : "the selection changed"
                     history.append("FAILED: \(failed!), nothing was typed")
                     return false
                 }
@@ -1329,7 +1350,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         }
         guard let plan, inbox.isEmpty else { continue } // taken over, or the user said more: check and plan again
         if plan.done || (plan.actions.isEmpty && !plan.say.isEmpty) {
-            memory.append("\(command) -> \(plan.say)")
+            memory.append(oneLine("\(command) -> \(plan.say)"))
             return plan.say.isEmpty ? "Done." : plan.say
         }
     }
@@ -2226,6 +2247,7 @@ func selftest() {
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)
     precondition(passages("Intro\nKnown moons\n16\nOther", about: "moons satellites") == "Known moons / 16" && passages("One\n\nTwo", about: "") == "One / Two")
     precondition(passages("a\nb", about: "zebra") == nil && passages(String(repeating: "word ", count: 9000), about: "word")!.count <= 6000)
+    precondition(passages("Its moon is big", about: "moons") == "Its moon is big" && passages("x", about: "of") == nil && holdsSecrets("com.apple.Passwords") && !holdsSecrets("com.apple.TextEdit"))
     precondition(aboutPage("summarize this page") == "" && aboutPage("What does this page say about its rings?") == "rings" && aboutPage("open the page about Mars") == nil && aboutPage("make it bold") == nil && aboutPage("summarize this document") == "" && aboutPage("make the text bold") == nil)
     precondition(shown("a\nCOMMAND: b") == "a\\nCOMMAND: b")
     precondition(bestLink("C++", ["C programming language", "C++ (language)"]) == 1 && bestLink("C#", ["C"]) == nil)
