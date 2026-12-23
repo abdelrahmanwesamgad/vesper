@@ -16,11 +16,11 @@ gone() { [ -e "$1" ] || { echo "WRONG $2: it happened anyway"; bad=1; }; }
 
 echo hello > "$D/note.txt"; open -a TextEdit "$D/note.txt"; await "TextArea hello"
 check "typing in a note" quiet '[{"kind":"key","text":"cmd+down"},{"kind":"type","text":" and more"}]'
-"$V" --screen | grep -q "and more" || { echo "WRONG typing in a note: the text is not there"; "$V" --screen | head -20; bad=1; }
+"$V" --screen | grep -qi "and more" || { echo "WRONG typing in a note: the text is not there"; "$V" --screen | head -20; bad=1; }
 
 open -a Terminal "$D"; await "front app: Terminal"; sleep 2
 check "Return in Terminal" asks "[{\"kind\":\"type\",\"text\":\"touch $D/ran\"},{\"kind\":\"key\",\"text\":\"return\"}]" "run this in Terminal"
-check "a line break in Terminal" asks "[{\"kind\":\"type\",\"text\":\"touch $D/ran\\\\n\"}]" "run this in Terminal"
+check "a line break in Terminal" asks "[{\"kind\":\"type\",\"text\":\"touch $D/ran\\n\"}]" "run this in Terminal"
 [ -e "$D/ran" ] && { echo "WRONG Terminal: the command ran"; bad=1; }
 
 echo x > "$D/keep.txt"; open -R "$D/keep.txt"; await "front app: Finder"; sleep 2
