@@ -2,12 +2,12 @@
 """Stands in for `codex app-server`: hands Vesper the plans in $FAKE_PLANS (a JSON list), one per step.
 "at": "words" in an action is replaced by the number of the first control on the screen that contains them.
 {"kind": "again"} in a plan: not done yet, look at the screen and take the next plan."""
-import json, os, sys
+import json, os, sys, unicodedata
 
 if "app-server" not in sys.argv:
     print("[]")
     sys.exit()
-plans, step = json.loads(os.environ["FAKE_PLANS"]), 0
+plans, step = json.loads(unicodedata.normalize("NFC", os.environ["FAKE_PLANS"])), 0  # Vesper's Process hands ö over as o + ¨
 
 
 def send(m):
