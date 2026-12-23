@@ -27,8 +27,10 @@ func wait<T>(_ seconds: Double, _ look: () -> T?) -> T? {
 }
 
 func key(_ code: CGKeyCode, _ flags: CGEventFlags = [], _ typed: String = "") {
+    let start = CGEvent(source: nil)!.timestamp
     for down in [true, false] {
         let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+        e.timestamp = start + (down ? 0 : 30_000_000) // a short tap, however slow this Mac is
         e.flags = flags
         if !typed.isEmpty { let u = Array(typed.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u) }
         e.post(tap: .cghidEventTap)
@@ -41,7 +43,7 @@ func mouse(_ type: CGEventType, _ p: CGPoint) {
 }
 func command(_ words: String) {
     key(49, .maskAlternate)
-    let ready = wait(10) { window { $0.width == 460 && (40...80).contains($0.height) } == nil ? nil : true }
+    let ready = wait(20) { window { $0.width == 460 && (40...80).contains($0.height) } == nil ? nil : true }
     expect(ready == true, "the bar opens for \"\(words)\"")
     usleep(300_000)
     for c in words { key(0, [], String(c)) }
@@ -62,15 +64,20 @@ func answer(_ title: String) -> String? {
 func page(_ words: String) -> Bool { inside("Safari").contains { text($0, "AXValue").contains(words) } }
 func cross() -> CGRect? { window { $0.width == 22 && $0.height == 22 } }
 /// Vesper's window of this size: the bar is 460 wide, the ✕ is 22 by 22.
-func window(_ size: (CGRect) -> Bool) -> CGRect? {
+func window(_ size: (CGRect) -> Bool) -> CGRect? { windows("Vesper").first(where: size) }
+func windows(_ owner: String) -> [CGRect] {
     let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-    return windows.lazy.filter { $0[kCGWindowOwnerName as String] as? String == "Vesper" }
-        .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }.first(where: size)
+    return windows.filter { $0[kCGWindowOwnerName as String] as? String == owner }
+        .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }
 }
 
+let began = Date()
+expect(wait(90) { window { $0.width == 64 && $0.height == 64 } } != nil, "the bat appears")
+print(String(format: "      after %.0f s", Date().timeIntervalSince(began)))
 // macOS asks about the microphone and so on: refuse until it is quiet
 var quiet = Date()
-while Date().timeIntervalSince(quiet) < 4 {
+while Date().timeIntervalSince(quiet) < 6, Date().timeIntervalSince(began) < 180 {
+    if !windows("UserNotificationCenter").isEmpty { quiet = Date() }
     for owner in ["UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent"] {
         let buttons = inside(owner).filter { text($0, "AXRole") == "AXButton" }
         guard !buttons.isEmpty else { continue }
@@ -80,6 +87,7 @@ while Date().timeIntervalSince(quiet) < 4 {
     }
     usleep(300_000)
 }
+expect(windows("UserNotificationCenter").isEmpty, "no question of macOS is left")
 extension AXUIElement { func press() { AXUIElementPerformAction(self, "AXPress" as CFString) } }
 NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.Safari" }?.activate()
 sleep(1)

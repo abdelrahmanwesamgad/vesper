@@ -1248,6 +1248,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     var locale: String { UserDefaults.standard.string(forKey: "locale") ?? "en-US" }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        let began = Date()
+        // the shortcut, system wide: press and release events, no permission needed. First, so that a tap during a slow start waits its turn
+        var types = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, ptr in
+            let app = Unmanaged<App>.fromOpaque(ptr!).takeUnretainedValue()
+            app.hotkey(down: GetEventKind(event) == UInt32(kEventHotKeyPressed), at: GetEventTime(event))
+            return noErr
+        }, 2, &types, Unmanaged.passUnretained(self).toOpaque(), nil)
+        registerHotkey()
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
         SFSpeechRecognizer.requestAuthorization { _ in }
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
@@ -1357,16 +1367,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         coverDisplays()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.coverDisplays() }
         layout()
-
-        // the shortcut, system wide: press and release events, no permission needed
-        var types = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
-                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, ptr in
-            let app = Unmanaged<App>.fromOpaque(ptr!).takeUnretainedValue()
-            app.hotkey(down: GetEventKind(event) == UInt32(kEventHotKeyPressed), at: GetEventTime(event))
-            return noErr
-        }, 2, &types, Unmanaged.passUnretained(self).toOpaque(), nil)
-        registerHotkey()
+        log(String(format: "ready after %.1f s", Date().timeIntervalSince(began)))
     }
 
     static let shortcuts = [("⌥Space", optionKey), ("⇧⌥Space", shiftKey | optionKey), ("⌃⇧Space", controlKey | shiftKey)]
