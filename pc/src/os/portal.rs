@@ -516,6 +516,12 @@ impl Door {
         })
     }
 
+    /// Holds a key for as long as the work takes; it is let go also after an error.
+    pub fn held<T>(&self, key: Key, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let done = Self::run(self.key(key, true)).and_then(|()| work());
+        Self::run(self.key(key, false)).and(done)
+    }
+
     async fn put(&self, board: &Board, content: Content) -> Result<(), String> {
         let kinds: Vec<String> = content.keys().cloned().collect();
         *lock(&board.ours) = content;

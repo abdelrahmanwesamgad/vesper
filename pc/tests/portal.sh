@@ -24,7 +24,7 @@ gsettings set org.gnome.desktop.interface toolkit-accessibility true
 /usr/libexec/gsd-xsettings > /dev/null 2>&1 & # tells X11 apps, and so Vesper, how much is enlarged
 python3 person.py "$OUT/talk" > "$OUT/person.txt" 2>&1 &
 portals() { PORTALS=; for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do /usr/libexec/$p --replace -v >> "$OUT/$p.txt" 2>&1 & PORTALS+=" $!"; sleep 1; done; }
-gone() { for p in $PORTALS; do kill -0 "$p" 2> /dev/null || return 0; done; return 1; }
+gone() { for p in $PORTALS; do grep -q "CoreDumping:.0" "/proc/$p/status" 2> /dev/null || return 0; done; return 1; }
 portals
 SEEN=0
 look() { # a picture for the person who reads the results
@@ -115,8 +115,13 @@ step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
 step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 "$V" screen > "$OUT/editor.txt" 2>&1
 check "opens an app that the desktop starts, and writes Arabic and a smiley" 'grep -q "^front app: Text Editor" "$OUT/editor.txt" && grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
+windows() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "global.display.list_all_windows().filter(w => w.window_type == 0).length"; }
+WINDOWS=$(windows)
 step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised.txt" 2>&1
-check "brings an app that is open to the front" 'grep -q "^front app: Calculator" "$OUT/raised.txt"'
+check "brings an app that is open to the front, not a second one" 'grep -q "^front app: Calculator" "$OUT/raised.txt" && [[ $WINDOWS = *true*2* ]] && [ "$(windows)" = "$WINDOWS" ]'
+foot sleep 60 2>> "$OUT/foot.txt" & sleep 3
+step '{"kind":"open_app","text":"Text Editor"}'; "$V" screen > "$OUT/third.txt" 2>&1; pkill foot; sleep 1
+check "finds the right one of three" 'grep -q "^front app: Text Editor" "$OUT/third.txt"'
 # with an Arabic keyboard the desktop presses no English letter for anybody
 now() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "Main.panel.statusArea.keyboard._inputSourceManager.currentSource.id"; }
 gsettings set org.gnome.desktop.input-sources sources "[('xkb','us'),('xkb','ara')]"; sleep 1
@@ -128,7 +133,7 @@ for on in us ara; do
   "$V" screen > "$OUT/editor-$on.txt" 2>&1
   check "of two keyboards $on is on: finds an open app, shortcuts, English letters" 'grep -q "^$on: .*$on\"" "$OUT/layout.txt" && grep -q "^front app: Text Editor" "$OUT/editor-$on.txt" && grep -q "TextArea \"$on and English, 12 + 3?\"" "$OUT/editor-$on.txt"'
   step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised-$on.txt" 2>&1
-  check "of two keyboards $on is on: finds the other app too" 'grep -q "^front app: Calculator" "$OUT/raised-$on.txt"'
+  check "of two keyboards $on is on: finds the other app too" 'grep -q "^front app: Calculator" "$OUT/raised-$on.txt" && [ "$(windows)" = "$WINDOWS" ]'
   foot sh -c "cat > '$OUT/terminal-$on.txt'" 2>> "$OUT/foot.txt" & sleep 3
   step '{"kind":"type","text":"in a terminal: ls -la | wc"}' "$RETURN" "$WAIT" '{"kind":"key","text":"ctrl+d"}'; sleep 1
   check "of two keyboards $on is on: types into a terminal" 'grep -qxF "in a terminal: ls -la | wc" "$OUT/terminal-$on.txt"'
@@ -154,7 +159,7 @@ step '{"kind":"type","text":"write hello"}'; step '{"kind":"key","text":"return"
 "$V" screen > "$OUT/hello.txt" 2>&1
 check "goes on after the screen was locked" 'grep -q "the desktop ended the permission" "$DATA/vesper.log" && grep -q "^front app: Text Editor" "$OUT/hello.txt" && grep -q "Hello from Vesper, مرحبا 😀" "$OUT/hello.txt"'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,editor-us,raised-us,terminal-us,editor-ara,raised-ara,terminal-ara,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,third,editor-us,raised-us,terminal-us,editor-ara,raised-ara,terminal-ara,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

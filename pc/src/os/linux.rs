@@ -1153,6 +1153,7 @@ pub fn scroll(down: bool) -> Result<String, String> {
 
 const RETURN: u32 = 0xff0d;
 const TAB: u32 = 0xff09;
+const ESCAPE: u32 = 0xff1b;
 const SHIFT: u32 = 0xffe1;
 const CONTROL: u32 = 0xffe3;
 const ALT: u32 = 0xffe9;
@@ -1191,7 +1192,7 @@ fn parse_key(combo: &str) -> Option<(Vec<u32>, u32)> {
         "space" => 0x20,
         "delete" | "backspace" => 0xff08,
         "del" | "forwarddelete" => 0xffff,
-        "esc" | "escape" => 0xff1b,
+        "esc" | "escape" => ESCAPE,
         "left" => 0xff51,
         "up" => 0xff52,
         "right" => 0xff53,
@@ -2019,58 +2020,60 @@ fn start_app(e: &'static Entry) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens or closes GNOME's own search; false if that does not work.
-fn overview(open: bool) -> bool {
-    let work = async {
-        let conn = zbus::Connection::session().await.ok()?;
-        let shell = zbus::proxy::Builder::<zbus::Proxy>::new(&conn).destination("org.gnome.Shell").ok()?.path("/org/gnome/Shell").ok()?;
-        let shell = shell.interface("org.gnome.Shell").ok()?.cache_properties(zbus::proxy::CacheProperties::No).build().await.ok()?;
-        shell.set_property("OverviewActive", open).await.ok()?;
-        while shell.get_property::<bool>("OverviewActive").await.ok()? != open {
-            tokio::time::sleep(ms(50)).await;
-        }
-        Some(())
-    };
-    bus().is_some_and(|bus| bus.rt.block_on(async { tokio::time::timeout(ms(2000), work).await.ok().flatten().is_some() }))
-}
-
-/// The field of GNOME's search: level by level through all that can be seen of the shell.
-async fn search_field(conn: &zbus::Connection) -> Option<ObjectRefOwned> {
+/// GNOME's app switcher while it is open: the names of the apps in it, and which one is selected.
+async fn switcher(conn: &zbus::Connection) -> Option<(Vec<String>, usize)> {
     let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
     let apps = registry.get_children().await.ok()?;
     let infos = join_all(apps.iter().map(|app| info(conn, app))).await;
-    let mut level = vec![apps.iter().zip(infos).find(|(_, i)| SHELLS.contains(&i.name.as_str()))?.0.clone()];
+    let shell = apps.iter().zip(infos).find(|(_, i)| SHELLS.contains(&i.name.as_str()))?.0;
+    // the stage, in it one group with all that is on the screen: what opened last comes last
+    let stage = children(conn, shell, false).await;
+    let group = children(conn, stage.first()?, false).await;
+    let mut level: Vec<_> = children(conn, group.first()?, false).await.into_iter().rev().take(3).collect();
     while !level.is_empty() {
-        let parts = join_all(level.iter().map(|n| children(conn, n, false))).await.concat();
-        let states = join_all(parts.iter().map(async |n| proxy::<AccessibleProxy>(conn, n).await?.get_state().await.ok())).await;
-        level.clear();
-        for (part, state) in parts.into_iter().zip(states) {
-            let is = |s: State| state.is_some_and(|all| all.contains(s));
-            if is(State::Showing) && is(State::Editable) {
-                return Some(part);
-            }
-            if is(State::Visible) {
-                level.push(part);
+        let rows = join_all(level.iter().map(|n| children(conn, n, false))).await;
+        for row in &rows {
+            let infos = join_all(row.iter().map(|n| info(conn, n))).await;
+            if let Some(selected) = infos.iter().position(|i| i.is(State::Selected)) {
+                return Some((join_all(row.iter().map(|n| name_in(conn, n))).await, selected));
             }
         }
+        level = rows.concat();
     }
     None
 }
 
-/// Finds an app by name in GNOME's search, and presses Return. false: the search did not take the name.
-fn search_for(door: &portal::Door, name: &str) -> Result<bool, String> {
-    sleep(ms(600)); // it slides in
-    // straight into its field: typed, the name would need a keyboard with its letters
-    let put = async |conn: &zbus::Connection| {
-        let field = search_field(conn).await?;
-        proxy::<EditableTextProxy>(conn, &field).await?.set_text_contents(name).await.ok().filter(|done| *done)?;
-        proxy::<ComponentProxy>(conn, &field).await?.grab_focus().await.ok()
-    };
-    if ask(1000, put) != Some(true) {
-        return Ok(false);
+/// The first name in a part of the screen.
+async fn name_in(conn: &zbus::Connection, node: &ObjectRefOwned) -> String {
+    let mut level = vec![node.clone()];
+    while !level.is_empty() {
+        let infos = join_all(level.iter().map(|n| info(conn, n))).await;
+        if let Some(i) = infos.into_iter().find(|i| !i.name.is_empty()) {
+            return i.name;
+        }
+        level = join_all(level.iter().map(|n| children(conn, n, false))).await.concat();
     }
-    sleep(ms(700));
-    door.stroke(&[], Key::Sym(RETURN)).map(|()| true)
+    String::new()
+}
+
+/// Brings an open app to the front with GNOME's app switcher; false: it is not in there.
+fn switch_to(door: &portal::Door, name: &str) -> Result<bool, String> {
+    door.held(Key::Sym(SUPER), || {
+        door.stroke(&[], Key::Sym(TAB))?;
+        let mut apps = None;
+        wait_until(600, || {
+            apps = ask(600, switcher);
+            apps.is_some()
+        });
+        let there = apps.and_then(|(apps, now)| Some((apps.iter().position(|a| said_name(a) == name)? + apps.len() - now) % apps.len()));
+        for _ in 0..there.unwrap_or(0) {
+            door.stroke(&[], Key::Sym(TAB))?;
+        }
+        if there.is_none() {
+            door.stroke(&[], Key::Sym(ESCAPE))?;
+        }
+        Ok(there.is_some())
+    })
 }
 
 /// Brings its window to the front, or starts it. Returns when it has the keyboard, after 12 s at the latest.
@@ -2086,16 +2089,12 @@ pub fn open_app(app: &App) -> Result<String, String> {
         if before.app == name {
             return opened;
         }
-        // only the desktop itself may raise a window of an app that is open: its search does
-        let raise = gnome() && open_apps().contains(&name);
-        let searched = match raise.then(portal::door) {
-            Some(Ok(door)) if overview(true) => search_for(&door, &e.name),
-            _ => Ok(false),
+        // only the desktop itself may raise a window of an app that is open: its switcher does
+        let open = gnome() && open_apps().contains(&name);
+        let started = match open.then(portal::door) {
+            Some(Ok(door)) => !switch_to(&door, &name)?,
+            _ => true,
         };
-        if raise && searched != Ok(true) {
-            overview(false);
-        }
-        let started = !searched?;
         if started {
             start_app(e)?;
         }
@@ -2111,9 +2110,6 @@ pub fn open_app(app: &App) -> Result<String, String> {
         });
         if came {
             return opened;
-        }
-        if !started {
-            overview(false);
         }
         return match front() {
             now if open_apps().contains(&name) || (now.app != UNKNOWN && !other(&now)) => behind(),
