@@ -13,6 +13,7 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 ## What it does
 - **Works in your apps**: clicks, types, picks menu items, arranges windows, opens folders and settings.
 - **Points and explains**: circles, arrows, labels and sketches on the screen, with lines that look hand-drawn.
+- **Changes its drawings piece by piece**: "make the sun bigger", "move the text to an empty spot", "take away the rain". The rest stays.
 - **Answers questions** about a whole web page, a text document, a PDF in Preview or the text you selected.
 - **Asks first** before sending, deleting, buying or overwriting. [It can miss some cases](#status-and-known-gaps).
 - **Keeps listening**: after one command it is ready for the next, until you say "bye bye".
