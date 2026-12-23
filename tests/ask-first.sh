@@ -40,6 +40,11 @@ check "a menu item" quiet '[{"kind":"menu","text":"View > as List"}]'
 check "a menu item that deletes" asks '[{"kind":"click","at":"keep.txt"},{"kind":"menu","text":"File > Move to Trash"}]' "Move to Trash"
 [ -e "$M/keep.txt" ] || { echo "WRONG a menu item that deletes: it happened anyway"; bad=1; }
 check "the Apple menu" asks '[{"kind":"menu","text":"Apple > Force Quit"}]' "Force Quit"
+check "half of the screen" quiet '[{"kind":"window","text":"left"},{"kind":"window","text":"smaller"},{"kind":"window","text":"center"}]'
+check "full screen and back" quiet '[{"kind":"window","text":"fullscreen"},{"kind":"window","text":"exit fullscreen"}]'
+check "the Applications folder" quiet '[{"kind":"open_place","text":"Applications"}]'
+check "the Downloads folder" quiet '[{"kind":"open_place","text":"Downloads"}]' # macOS must not ask for access to it
+check "a page of System Settings" quiet '[{"kind":"open_place","text":"Appearance settings"}]'
 
 open -a Safari "$PWD/page.html"; await "Button Bold"
 check "a harmless button" quiet '[{"kind":"click","at":"Button Bold"}]'
