@@ -636,9 +636,9 @@ async fn item(conn: &zbus::Connection, node: &ObjectRefOwned, i: &Info, coords: 
 }
 
 /// Fast path: the app searches itself (GTK3, Firefox, Chrome, LibreOffice, new Qt).
-async fn matches(conn: &zbus::Connection, root: &ObjectRefOwned, roles: &[Role], limit: i32) -> Option<Vec<ObjectRefOwned>> {
+async fn matches(conn: &zbus::Connection, root: &ObjectRefOwned, states: StateSet, roles: &[Role], limit: i32) -> Option<Vec<ObjectRefOwned>> {
     let p: CollectionProxy = proxy(conn, root).await?;
-    let rule = ObjectMatchRule::builder().states([State::Visible], MatchType::All).roles(roles, MatchType::Any).build();
+    let rule = ObjectMatchRule::builder().states(states, MatchType::All).roles(roles, MatchType::Any).build();
     let hits = tokio::time::timeout(ms(200), p.get_matches(rule, SortOrder::Canonical, limit, true)).await.ok()?.ok()?;
     (!hits.is_empty()).then_some(hits)
 }
@@ -647,7 +647,7 @@ async fn matches(conn: &zbus::Connection, root: &ObjectRefOwned, roles: &[Role],
 async fn walk(conn: &zbus::Connection, top: &Top, deadline: tokio::time::Instant) -> Vec<(Item, String)> {
     let root = info(conn, &top.node).await;
     if root.has(Interface::Collection)
-        && let Some(hits) = matches(conn, &top.node, WANTED, 600).await
+        && let Some(hits) = matches(conn, &top.node, State::Visible.into(), WANTED, 600).await
     {
         let mut all = futures_util::stream::iter(&hits)
             .map(|n| async move { item(conn, n, &info(conn, n).await, top.coords).await })
@@ -945,7 +945,7 @@ pub fn links() -> Option<Vec<Element>> {
     ask(1500, async |conn| {
         let top = front_top(conn).await?;
         let page = document(conn, &top).await?;
-        let hits = matches(conn, &page, &[Role::Link], 1000).await?;
+        let hits = matches(conn, &page, State::Visible.into(), &[Role::Link], 1000).await?;
         let coords = top.coords;
         let mut all = futures_util::stream::iter(&hits)
             .map(|node| async move {
@@ -1151,8 +1151,6 @@ pub fn scroll(down: bool) -> Result<String, String> {
 
 const RETURN: u32 = 0xff0d;
 const TAB: u32 = 0xff09;
-const HOME: u32 = 0xff50;
-const INSERT: u32 = 0xff63;
 const SHIFT: u32 = 0xffe1;
 const CONTROL: u32 = 0xffe3;
 const ALT: u32 = 0xffe9;
@@ -1432,9 +1430,9 @@ fn layout_in(settings: &str, ibus: bool, pastes: bool) -> Layout {
     };
     let all = list("sources");
     let english = |s: &&(String, String)| s.0 == "xkb" && !letter_places(&s.1).is_empty();
-    let other = || Layout::Other(all.iter().find(english).map_or("us".into(), |s| s.1.clone()));
-    let on = list("mru-sources").into_iter().find(|s| all.contains(s));
-    match on.as_ref().or(all.first()) {
+    let last: Vec<_> = list("mru-sources").into_iter().filter(|s| all.contains(s)).collect();
+    let other = || Layout::Other(last.iter().chain(&all).find(english).map_or("us".into(), |s| s.1.clone()));
+    match last.first().or(all.first()) {
         _ if pastes && (!ibus || read("per-window") == "true") && all.len() > 1 && !all.iter().all(|s| english(&s)) => other(),
         Some((kind, _)) if kind == "ibus" => Layout::Method,
         Some(s) if !english(&s) => other(),
@@ -1493,8 +1491,11 @@ fn place_of(c: char) -> Option<(u32, bool)> {
 fn key_on(layout: &Layout, sym: u32) -> (Key, bool) {
     let found = |own: &str| {
         let c = char::from_u32(sym)?;
-        let letter = letter_places(own).into_iter().find(|l| l.0 == c.to_ascii_lowercase()).map(|l| (l.1, c.is_ascii_uppercase()));
-        letter.or_else(|| place_of(c).filter(|_| own.starts_with("us")))
+        let letters = letter_places(own);
+        let letter = letters.iter().find(|l| l.0 == c.to_ascii_lowercase()).map(|l| (l.1, c.is_ascii_uppercase()));
+        // Dvorak has them elsewhere
+        let usual = || own.starts_with("us") && letters.iter().all(|l| place_of(l.0) == Some((l.1, false)));
+        letter.or_else(|| place_of(c).filter(|_| usual()))
     };
     match layout {
         Layout::Other(own) => found(own).map_or((Key::Sym(sym), false), |(place, shift)| (Key::Place(place), shift)),
@@ -2028,22 +2029,24 @@ fn overview(open: bool) -> bool {
     bus().is_some_and(|bus| bus.rt.block_on(async { tokio::time::timeout(ms(2000), work).await.ok().flatten().is_some() }))
 }
 
-/// Finds an app by name in GNOME's search, and presses Return.
-fn search_for(door: &std::sync::Arc<portal::Door>, name: &str) -> Result<(), String> {
+/// Finds an app by name in GNOME's search, and presses Return. false: the search did not take the name.
+fn search_for(door: &portal::Door, name: &str) -> Result<bool, String> {
     sleep(ms(600)); // it slides in
-    if layout_now(door) == Layout::Latin {
-        for c in name.chars() {
-            door.stroke(&[], Key::Sym(keysym(c)))?;
-        }
-    } else {
-        // any letter opens the search, and the name takes its place: this field knows shift+insert with every layout
-        door.stroke(&[], Key::Place(30))?;
-        sleep(ms(200));
-        door.stroke(&[SHIFT], Key::Sym(HOME))?;
-        door.paste(name, &[SHIFT], Key::Sym(INSERT))?;
+    // straight into its field: typed, the name would need a keyboard with its letters
+    let put = async |conn: &zbus::Connection| {
+        let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
+        let apps = registry.get_children().await.ok()?;
+        let infos = join_all(apps.iter().map(|app| info(conn, app))).await;
+        let shell = apps.iter().zip(infos).find(|(_, i)| SHELLS.contains(&i.name.as_str()))?.0;
+        let field = matches(conn, shell, StateSet::new(State::Showing | State::Editable), &[Role::Text, Role::Entry], 1).await?.pop()?;
+        proxy::<EditableTextProxy>(conn, &field).await?.set_text_contents(name).await.ok()?;
+        proxy::<ComponentProxy>(conn, &field).await?.grab_focus().await.ok()
+    };
+    if ask(1000, put) != Some(true) {
+        return Ok(false);
     }
     sleep(ms(700));
-    door.stroke(&[], Key::Sym(RETURN))
+    door.stroke(&[], Key::Sym(RETURN)).map(|()| true)
 }
 
 /// Brings its window to the front, or starts it. Returns when it has the keyboard, after 12 s at the latest.
@@ -2059,22 +2062,18 @@ pub fn open_app(app: &App) -> Result<String, String> {
         if before.app == name {
             return opened;
         }
-        let mut started = false;
         // only the desktop itself may raise a window of an app that is open: its search does
-        // it finds the program too, and an English keyboard has no letters for "Калькулятор"
-        let word = if e.name.is_ascii() { &e.name } else { &e.program };
-        let raise = gnome() && word.is_ascii() && !word.is_empty() && open_apps().contains(&name);
-        match raise.then(portal::door) {
-            Some(Ok(door)) if overview(true) => {
-                if let Err(why) = search_for(&door, word) {
-                    overview(false);
-                    return Err(why);
-                }
-            }
-            _ => {
-                start_app(e)?;
-                started = true;
-            }
+        let raise = gnome() && open_apps().contains(&name);
+        let searched = match raise.then(portal::door) {
+            Some(Ok(door)) if overview(true) => search_for(&door, &e.name),
+            _ => Ok(false),
+        };
+        if raise && searched != Ok(true) {
+            overview(false);
+        }
+        let started = !searched?;
+        if started {
+            start_app(e)?;
         }
         // some apps tell nothing or call themselves something else: then another window than before is in front, and stays
         let other = |now: &Front| (now.id, &now.app) != (before.id, &before.app);
@@ -2674,6 +2673,7 @@ mod tests {
         assert_eq!((on(two, "[('xkb', 'ara'), ('xkb', 'us')]"), on(two, two), on(two, none), on(two, "[('xkb', 'fr')]")), (other("us"), Layout::Latin, Layout::Latin, Layout::Latin));
         assert_eq!((on("[('xkb', 'ara')]", none), on("[('xkb', 'us'), ('xkb', 'rs+latin')]", none), layout_in("", true, true)), (other("us"), Layout::Latin, Layout::Latin));
         assert_eq!(on("[('xkb', 'ru'), ('xkb', 'fr')]", "[('xkb', 'ru')]"), other("fr"));
+        assert_eq!(on("[('xkb', 'fr'), ('xkb', 'us'), ('xkb', 'ru')]", "[('xkb', 'ru'), ('xkb', 'us')]"), other("us")); // the last one with English letters
         assert_eq!(on("[('xkb', 'us'), ('ibus', 'mozc-jp')]", "[('ibus', 'mozc-jp')]"), Layout::Method);
         // nobody has written it down: it may be the Arabic one, and what works with both is right if there is a clipboard
         let unsure = |own: bool, ibus: bool, pastes: bool| layout_in(&settings(two, two, own), ibus, pastes);
@@ -2685,6 +2685,7 @@ mod tests {
         assert_eq!((place_of('?'), place_of('|'), place_of(' '), place_of('é')), (Some((53, true)), Some((43, true)), None, None));
         let key = |layout: &Layout, c: char| key_on(layout, c as u32).0;
         assert_eq!((key(&other("us"), 'c'), key(&other("us"), '/'), key(&Layout::Latin, 'c')), (Key::Place(46), Key::Place(53), Key::Sym('c' as u32)));
+        assert_eq!((key(&other("us+dvorak"), 'w'), key(&other("us+dvorak"), ',')), (Key::Place(51), Key::Sym(',' as u32))); // place 51 is the comma of others
         // ctrl and the English place of "a" would be ctrl+q there
         assert_eq!((key(&other("fr"), 'a'), key(&other("fr"), '/'), key_on(&other("fr"), RETURN).0), (Key::Place(16), Key::Sym('/' as u32), Key::Sym(RETURN)));
     }
