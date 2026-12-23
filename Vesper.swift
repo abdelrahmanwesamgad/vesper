@@ -817,6 +817,13 @@ var showLabel: (CGPoint, String) -> Void = { _, _ in }
 var showDraw: (Bool, [CGPoint], String) -> Void = { _, _, _ in }
 
 /// Commands that need no model: an action to do now and what to say after. nil = ask Codex.
+/// The app with this name, or the only one whose name ends with it: "chrome" is Google Chrome.
+/// "settings" may mean those of the app in front, so the model decides.
+func pickApp(_ name: String, _ apps: [String]) -> String? {
+    if let exact = apps.first(where: { $0.lowercased() == name }) { return exact }
+    let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
+    return ends.count == 1 && name != "settings" ? ends.first : nil
+}
 func instant(_ command: String) -> (Action, String)? {
     let c = command.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
     let low = c.lowercased()
@@ -837,16 +844,13 @@ func instant(_ command: String) -> (Action, String)? {
         url.queryItems = [URLQueryItem(name: "q", value: q)]
         return act("open_url", url.string!, "Searching.")
     }
-    guard let name = rest(["open ", "launch ", "go to ", "افتح "]) else { return nil }
+    guard let said = rest(["open the ", "open ", "launch ", "go to ", "افتح "]), !said.isEmpty else { return nil }
+    let name = said.lowercased()
     let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-    for folder in folders {
-        for file in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where file.lowercased() == name.lowercased() + ".app" {
-            let app = String(file.dropLast(4))
-            return act("open_app", app, "\(app) is open.")
-        }
-    }
-    if name.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.(com|org|net|io|ai|sa|dev|co)(/\\S*)?$", options: .regularExpression) != nil {
-        return act("open_url", "https://" + name, "Opening \(name).")
+    let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
+    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }) { return act("open_app", app, "\(app) is open.") }
+    if said.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.(com|org|net|io|ai|sa|dev|co)(/\\S*)?$", options: .regularExpression) != nil {
+        return act("open_url", "https://" + said, "Opening \(said).")
     }
     return nil
 }
@@ -1804,6 +1808,10 @@ func selftest() {
     precondition(instant("Open calculator.")!.0.text == "Calculator" && instant("open the pod bay doors") == nil)
     precondition(instant("go to youtube.com")!.0.text == "https://youtube.com" && instant("Scroll down.")!.0.kind == "scroll")
     precondition(instant("google a&b = c")!.0.text == "https://www.google.com/search?q=a%26b%20%3D%20c")
+    let apps = ["Finder", "Google Chrome", "System Settings", "Visual Studio Code", "Adobe Reader", "PDF Reader", "Chrome Remote Desktop"]
+    precondition(pickApp("chrome", apps) == "Google Chrome" && pickApp("finder", apps) == "Finder" && pickApp("code", apps) == "Visual Studio Code")
+    precondition(pickApp("settings", apps) == nil && pickApp("studio", apps) == nil && pickApp("reader", apps) == nil && pickApp("rome", apps) == nil)
+    precondition(instant("open the calculator")!.0.text == "Calculator" && instant("open") == nil && instant("open Finder")!.0.text == "Finder")
     precondition(instant("Volume up.")!.0.text == "volumeup" && instant("Mute!")!.0.text == "mute" && instant("play some jazz") == nil)
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)
     precondition(sameWords("Open Notes.", "open notes") && !sameWords("open notes", "open notes and type"))
