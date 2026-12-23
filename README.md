@@ -16,6 +16,7 @@
 - **Work with selected text**: "translate this to French", "explain the selected text". It also answers questions about a whole text document or a PDF in Preview.
 - **Arrange windows**: "put Safari on the left and TextEdit on the right", "maximize", "full screen", "minimize".
 - **Use the menus**: it picks menu items by name without opening the menu ("turn on wrap to page", "make this upper case").
+- **Open folders and settings**: "open my downloads folder", "open display settings". Finder opens the folder; Vesper itself needs no access to your files for it.
 - **Stop any time**: press Esc twice, or tap ⌥Space.
 - **Change your mind midway**: click the bat while it works and type what you want instead. It waits while you type.
 - English and Arabic speech.
@@ -53,7 +54,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 ## Safety and privacy
 - Vesper starts Codex with its shell, file, web, plugin and MCP tools switched off, and kills it if it starts a tool anyway. It returns a list of clicks, keys, text and drawings, and Vesper carries them out.
 - Those clicks and keys can still do anything you could do by hand, in any app that is open.
-- Your command, the list of on-screen controls, the text you have selected, sometimes a screenshot and, for questions about a web page or document, text from anywhere in it go to OpenAI through your Codex account. Don't use it over anything you wouldn't send there.
+- Your command, the list of on-screen controls, the text you have selected, the time and battery level, sometimes a screenshot and, for questions about a web page or document, text from anywhere in it go to OpenAI through your Codex account. Don't use it over anything you wouldn't send there.
 - Speech is turned into text by Apple's speech recognition, which may send audio to Apple.
 - Vesper does not click or type while a macOS permission or password pop-up is open. You answer those yourself, also with bypass on.
 - Text on screen is treated as untrusted data, but no defence against planted instructions is perfect.
@@ -63,6 +64,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 ## Status
 Young project. Typed commands, clicking, typing, drawing, stopping and confirmations have been tested by hand in Calculator, TextEdit and Safari. Voice and hands-free mode have had much less testing. After every change GitHub builds it on macOS 15 and 26 and tries risky commands in Terminal, Finder and Safari ([tests](tests)). Known gaps:
 - the "asks first" check goes by button names, keys and app names, so it can still miss something with a neutral name like OK or Continue
+- the rules for risky buttons know English and some Arabic; in an app whose menus are in another language every menu item asks, but its buttons do not
 - one command works on one display: the one with the front window
 - at most 400 visible controls of a window are read
 - without an Apple Development certificate the build is signed ad hoc, and macOS asks for the permissions again after each rebuild
