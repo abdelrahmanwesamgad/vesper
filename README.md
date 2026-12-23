@@ -20,7 +20,9 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 - **Ignores talk that is not for it**: the AI is told to do nothing when it picks up other people's conversation.
 - **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up".
 
-Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac it understands every language of Apple's speech recognition.
+Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac you can speak every language of Apple's speech recognition; on Windows and Linux it understands spoken English, and typed commands in any language your AI knows.
+
+<p align="center"><img src="docs/languages.png" width="760" alt="The question before a risky step in nine languages"></p>
 
 | Points and explains | Asks before it deletes |
 |---|---|
