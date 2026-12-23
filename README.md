@@ -40,7 +40,7 @@ Vesper does not speak. Answers appear as text on the screen. It understands Engl
 
 You also need [one AI](#choose-the-ai). If Windows says that it does not know this app, choose **More info**, then **Run anyway**. The first time Vesper listens it downloads its speech recognition, about 175 MB.
 
-On Linux with Wayland, the usual session of Ubuntu and Fedora, the desktop asks once whether Vesper may use the keyboard and the mouse: turn on **Allow Remote Interaction**, then press **Share**. Tested on Ubuntu 24.04 and 26.04. For the shortcut press **Add** when it asks; Ubuntu 24.04 does not ask, so give the command `vesper listen` a shortcut in its keyboard settings. Under Wayland each press of the shortcut starts or ends a conversation, however long you hold it. On Ubuntu 22.04 and Debian 12 choose the **Xorg** session on the login screen instead.
+On Linux with Wayland, the usual session of Ubuntu, Fedora and KDE Plasma, the desktop asks once whether Vesper may use the keyboard and the mouse: turn on **Allow Remote Interaction**, then press **Share** (in Plasma: **Approve**). Tested on Ubuntu 24.04 and 26.04 with GNOME and on 26.04 with Plasma. For the shortcut press **Add** when it asks (in Plasma: **OK**); GNOME on Ubuntu 24.04 does not ask, so give the command `vesper listen` a shortcut in its keyboard settings. Under Wayland each press of the shortcut starts or ends a conversation, however long you hold it. On Ubuntu 22.04 and Debian 12 choose the **Xorg** session on the login screen instead.
 
 ### Mac
 You need macOS 15 or later on Apple silicon, Apple's command line tools (`xcode-select --install`) and [one AI](#choose-the-ai).
@@ -114,13 +114,14 @@ Vesper runs the official programs and never sees your login. Your plan's own ter
 ## Status and known gaps
 Young project, built with Claude, Codex and Antigravity. Tested by hand mainly in Calculator, TextEdit and Safari. Voice has had less testing than typing. After every change GitHub builds it on macOS 15 and 26 and tries risky commands in Terminal, Finder and Safari ([tests](tests)).
 
-The Windows and Linux version is new. After every change GitHub runs it on Windows Server 2025, Ubuntu 22.04 and 24.04: it opens apps, types, reads, clicks, moves windows, draws, asks, hears recorded speech, installs and updates ([tests](pc/tests)). It has seen few real desks and microphones so far: [tell us](https://github.com/abdelrahmanwesamgad/vesper/issues) what does not work on yours.
+The Windows and Linux version is new. After every change GitHub runs it on Windows 11, Windows Server 2022 (the desktop of Windows 10) and 2025, and on Ubuntu 22.04, 24.04 and 26.04 with GNOME, KDE Plasma, Cinnamon, MATE and Xfce: it opens apps, types, reads, clicks, moves windows, draws, asks, hears recorded speech, installs and updates ([tests](pc/tests)). It has seen few real desks and microphones so far: [tell us](https://github.com/abdelrahmanwesamgad/vesper/issues) what does not work on yours.
 
 - **Risky steps can slip through.** The check goes by button names, keys and app names, so it can miss a neutral button such as OK or Continue.
 - That check knows English, German, French, Spanish, Portuguese, Italian and some Arabic. Other languages are not covered, except that every menu item asks in an app whose menus are not in English.
 - On Windows and Linux it understands spoken English only. Typed commands can be in any language your AI knows.
 - The name can be missed, above all "Vesper" without "Hey". Teaching it your voice should help, but this is new and little tested. On the Mac, starting by name does not work with a Bluetooth microphone.
 - Talk that is not for Vesper is ignored by the AI's judgement, so it can get that wrong.
+- On Windows 10, screen recordings and shared screens always show Vesper's drawings, also with "Show drawings in recordings" off.
 - One command works on one display: the one with the front window.
 - At most 400 visible controls of a window are read.
 - Without an Apple Development certificate, macOS asks for the permissions again after each rebuild.

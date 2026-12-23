@@ -33,6 +33,7 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE_DIALOG,
         _MOTIF_WM_HINTS,
         _NET_WM_CM_S0,
+        _NET_WM_PID,
         WM_PROTOCOLS,
         WM_DELETE_WINDOW,
         CLIPBOARD,
@@ -474,18 +475,9 @@ impl Windows {
             xproto::AtomEnum::ATOM,
             &[atoms._NET_WM_WINDOW_TYPE_DIALOG],
         );
-        let _ = conn.change_property32(
-            xproto::PropMode::REPLACE,
-            bar_win,
-            atoms._NET_WM_STATE,
-            xproto::AtomEnum::ATOM,
-            &[
-                atoms._NET_WM_STATE_ABOVE,
-                atoms._NET_WM_STATE_SKIP_TASKBAR,
-                atoms._NET_WM_STATE_SKIP_PAGER,
-                atoms._NET_WM_STATE_STICKY,
-            ],
-        );
+        // Cinnamon 6 crashes when a window without a class goes; os::linux knows this one as Vesper's by its process
+        let _ = conn.change_property8(xproto::PropMode::REPLACE, bar_win, xproto::AtomEnum::WM_CLASS, xproto::AtomEnum::STRING, b"vesper\0vesper\0");
+        let _ = conn.change_property32(xproto::PropMode::REPLACE, bar_win, atoms._NET_WM_PID, xproto::AtomEnum::CARDINAL, &[std::process::id()]);
         let _ = conn.change_property32(
             xproto::PropMode::REPLACE,
             bar_win,
@@ -830,6 +822,19 @@ impl Windows {
             &xproto::ConfigureWindowAux::new().x(x).y(y).width(w).height(h),
         );
 
+        // the window manager forgets this each time the window goes
+        let _ = self.conn.change_property32(
+            xproto::PropMode::REPLACE,
+            self.bar.win,
+            self.atoms._NET_WM_STATE,
+            xproto::AtomEnum::ATOM,
+            &[
+                self.atoms._NET_WM_STATE_ABOVE,
+                self.atoms._NET_WM_STATE_SKIP_TASKBAR,
+                self.atoms._NET_WM_STATE_SKIP_PAGER,
+                self.atoms._NET_WM_STATE_STICKY,
+            ],
+        );
         let covered = self.is_covered();
         self.sync_cover_entry(self.bar.win, true, false);
         if !covered {

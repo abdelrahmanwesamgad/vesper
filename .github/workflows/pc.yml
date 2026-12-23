@@ -196,6 +196,40 @@ jobs:
           name: wayland-${{ matrix.os }}-${{ matrix.screen }}
           path: |
             pictures
+  xorg: # the other desktops with X11, as on Linux Mint, Ubuntu 22.04 and Debian 12
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { wm: cinnamon, os: ubuntu-22.04, desk: X-Cinnamon, get: cinnamon muffin }
+          - { wm: cinnamon, os: ubuntu-24.04, desk: X-Cinnamon, get: cinnamon muffin }
+          - { wm: gnome, os: ubuntu-22.04, desk: "ubuntu:GNOME", get: gnome-shell gnome-settings-daemon }
+          - { wm: gnome, os: ubuntu-24.04, desk: "ubuntu:GNOME", get: gnome-shell gnome-settings-daemon }
+          - { wm: mate, os: ubuntu-24.04, desk: MATE, get: marco mate-panel mate-settings-daemon }
+          - { wm: plasma, os: ubuntu-24.04, desk: KDE, get: kwin-x11 plasma-workspace plasma-desktop }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      WM: bash tests/wm.sh ${{ matrix.wm }}
+      WM_START: 15
+      DESK: ${{ matrix.desk }}
+      BAT_Y: ${{ matrix.wm == 'cinnamon' && '36' || '66' }}
+      LIBGL_ALWAYS_SOFTWARE: 1
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: packages-linux
+          path: packages
+      - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb ${{ matrix.get }} mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick fonts-noto-core fonts-noto-color-emoji libglib2.0-bin xdotool
+      - run: mkdir -p "$VESPER_PICTURES" && WM_LOG="$VESPER_PICTURES/wm.txt" bash tests/desktop.sh bash tests/whole.sh /usr/bin/vesper "$VESPER_PICTURES"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xorg-${{ matrix.wm }}-${{ matrix.os }}
+          path: |
+            pictures
   kde: # the same on KDE Plasma
     needs: linux
     strategy:
@@ -221,7 +255,7 @@ jobs:
             pictures
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, desktops, linux, wayland, kde]
+    needs: [windows, desktops, linux, wayland, xorg, kde]
     runs-on: ubuntu-latest
     permissions:
       contents: write

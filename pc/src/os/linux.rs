@@ -233,13 +233,16 @@ fn win(x: &X, id: u32) -> Option<Win> {
     }
     let class = prop_bytes(x, id, AtomEnum::WM_CLASS.into());
     let mut class = class.split(|b| *b == 0).map(|s| String::from_utf8_lossy(s).into_owned());
+    let pid = prop(x, id, x.atoms._NET_WM_PID).first().copied().unwrap_or(0);
+    // Vesper's own field is no app
+    let class = if pid == std::process::id() { Default::default() } else { (class.next().unwrap_or_default(), class.next().unwrap_or_default()) };
     let (frame, shadow) = (edges(x, id, x.atoms._NET_FRAME_EXTENTS), edges(x, id, x.atoms._GTK_FRAME_EXTENTS));
     let client = Rect::new(at.dst_x as f64, at.dst_y as f64, size.width as f64, size.height as f64);
     Some(Win {
         id,
         title: String::from_utf8_lossy(&title).into_owned(),
-        pid: prop(x, id, x.atoms._NET_WM_PID).first().copied().unwrap_or(0),
-        class: (class.next().unwrap_or_default(), class.next().unwrap_or_default()),
+        pid,
+        class,
         area: visible(client, frame, shadow),
         frame,
         shadow,

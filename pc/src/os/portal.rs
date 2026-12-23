@@ -571,7 +571,7 @@ impl Door {
 
     /// Puts a text in with the paste keys of the app. What was on the clipboard comes back once no more text follows.
     pub fn paste(self: &Arc<Self>, text: &str, mods: &[u32], key: Key) -> Result<(), String> {
-        let board = self.board.as_ref().ok_or("your desktop takes only the letters of the keyboard layout that is on from me")?;
+        let board = self.board.as_ref().ok_or("your desktop takes only the letters of the keyboard layout that is on from me. If others worked before, log out and in again")?;
         let content: Arc<[u8]> = text.as_bytes().into();
         let fetched = || board.fetched.load(Ordering::SeqCst);
         let piece = Self::run(async {
