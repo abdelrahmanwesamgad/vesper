@@ -1885,6 +1885,7 @@ final class Canvas {
     func putAway() { if old { clear() } }
     /// thing: the number the AI gave it.
     func add(_ item: Item, with: Item? = nil, thing: Int = 0) {
+        if item.lines.isEmpty, item.points.isEmpty { return } // a text of nothing but spaces
         if !items.contains(where: { !$0.reply }) { putAway() }
         old = false
         item.group = with?.group ?? (thing > 0 ? thing : (items.map(\.group).max() ?? 0) + 1)
@@ -1936,7 +1937,7 @@ final class Canvas {
             guard let ink = inks[value.lowercased()] else { return "there is no color \(value)" }
             for i in strokes { i.color = ink }
         case "text":
-            guard let i = items.firstIndex(where: { i in !i.lines.isEmpty && parts.contains { $0 === i } }), !value.isEmpty else { return "it has no text" }
+            guard let i = items.firstIndex(where: { i in !i.lines.isEmpty && parts.contains { $0 === i } }), !splitReply(value).isEmpty else { return "it has no text" }
             let new = Item(text: value, at: items[i].origin, reply: items[i].reply)
             new.group = items[i].group
             items[i] = new
@@ -2940,6 +2941,7 @@ func selftest() {
     art.old = true; art.stroke([.zero, CGPoint(x: 9, y: 9)], arrow: false, color: ""); precondition(art.items.count == 4 && art.items[3].group == 3) // the next command adds to it
     art.reply("why", at: .zero); art.reply("because", at: .zero); precondition(art.items.count == 5 && art.items[4].lines == ["because"])
     precondition(art.change(3, "erase", to: nil) == nil && art.items.count == 4 && art.change(nil, "", to: CGPoint(x: 0, y: 0)) == nil && art.items[3].origin == .zero)
+    art.add(Item(text: "  ", at: .zero, reply: false)); precondition(art.items.count == 4 && art.change(1, "text   ", to: nil) != nil)
     art.old = true; art.putAway(); precondition(art.items.isEmpty)
     art.reply("Paris", at: .zero); art.old = true; art.stroke([.zero, CGPoint(x: 9, y: 9)], arrow: false, color: "", thing: 1); precondition(art.items.count == 1) // an answer alone makes room
     let paperArea = CGRect(x: 0, y: 0, width: 1000, height: 800), note = CGSize(width: 300, height: 100), sketch = CGRect(x: 300, y: 100, width: 400, height: 500)
