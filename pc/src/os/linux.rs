@@ -235,6 +235,27 @@ fn active_id(x: &X) -> u32 {
 fn active(x: &X) -> Option<Win> {
     win(x, active_id(x))
 }
+/// Whether this window holds the keyboard. A new one counts as active before its app has taken it, and keys sent then are lost.
+fn has_keyboard(x: &X, window: u32) -> bool {
+    let mut at = x.conn.get_input_focus().ok().and_then(|c| c.reply().ok()).map_or(0, |r| r.focus);
+    // toolkits give it to a small window inside theirs
+    for _ in 0..8 {
+        if at == window {
+            return true;
+        }
+        if at <= 1 || at == x.root {
+            break;
+        }
+        at = x.conn.query_tree(at).ok().and_then(|c| c.reply().ok()).map_or(0, |t| t.parent);
+    }
+    false
+}
+fn wait_for_keyboard(x: &X, limit: u64) {
+    wait_until(limit, || match active_id(x) {
+        0 => true, // no window at all
+        id => has_keyboard(x, id),
+    });
+}
 /// Every window the window manager knows, the top one last.
 fn clients(x: &X) -> Vec<u32> {
     prop(x, x.root, x.atoms._NET_CLIENT_LIST_STACKING)
@@ -1267,6 +1288,7 @@ fn stroke(x: &X, map: &Map, mods: &[u32], sym: u32, shift: bool) -> Result<(), S
 
 /// false if another window got the keyboard before the end.
 fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
+    wait_for_keyboard(x, 1000);
     release_modifiers(x);
     let map = Map::read(x)?;
     let place = active_id(x);
@@ -1367,6 +1389,7 @@ pub fn press(keys: &str) -> Result<String, String> {
     }
     let (mods, sym) = parsed.ok_or_else(|| format!("unknown key {keys}"))?;
     let x = need_x()?;
+    wait_for_keyboard(x, 1000);
     release_modifiers(x);
     let sent = stroke(x, &Map::read(x)?, &mods, sym, false);
     give_back();
@@ -1749,6 +1772,7 @@ pub fn open_app(app: &App) -> Result<String, String> {
     if !wait_until(8000, || in_front() || new()) {
         return behind();
     }
+    wait_for_keyboard(x, 3000);
     sleep(ms(150));
     opened
 }

@@ -867,6 +867,16 @@ fn curl() -> PathBuf {
     own.filter(|p| p.is_file()).unwrap_or_else(|| "curl".into())
 }
 
+/// curl to run by hand, without a console window.
+pub fn quiet_curl() -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(curl());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+    command.arg("-q"); // not the settings of the user
+    command
+}
+
 fn explain_web(text: &str, address: &str) -> Failed {
     let low = text.to_lowercase();
     if has(&low, &["could not connect", "couldn't connect", "could not resolve", "couldn't resolve", "failed to connect"]) {

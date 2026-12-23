@@ -12,7 +12,7 @@ fn with<T>(f: impl FnOnce(&mut Value) -> T) -> T {
     f(now.get_or_insert_with(|| std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))))
 }
 /// Keys: ai, web_address, web_model, web_key, stand_in, by_name, never_ask, look, color, belly, language, hide, shortcut, learned,
-/// in_recordings.
+/// in_recordings, at_login, manual_updates.
 pub fn text(key: &str) -> String {
     with(|v| v[key].as_str().unwrap_or("").to_string())
 }

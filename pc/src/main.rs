@@ -13,6 +13,7 @@ mod rules;
 mod run;
 mod settings;
 mod ui;
+mod update;
 mod win;
 
 use std::process::ExitCode;
@@ -81,7 +82,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     // without a command: the app itself
     if args.is_empty() || args == ["listen"] {
-        return ExitCode::from(ui::open(!args.is_empty()) as u8);
+        let code = ui::open(!args.is_empty());
+        update::start_again();
+        return ExitCode::from(code as u8);
     }
     #[cfg(windows)]
     os::terminal();

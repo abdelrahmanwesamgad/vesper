@@ -95,7 +95,7 @@ fn scrolls_and_takes_a_screenshot() {
     press("ctrl+a").unwrap();
     type_text(&(1..80).map(|n| format!("line {n}\n")).collect::<String>()).unwrap();
     sleep(ms(500));
-    press("ctrl+end").unwrap(); // text put in at once leaves the view where it was
+    press("ctrl+home").unwrap();
     sleep(ms(500));
     let display = display();
     let shot = |name: &str| {
@@ -108,7 +108,7 @@ fn scrolls_and_takes_a_screenshot() {
     let before = shot("scroll-before.jpg");
     assert!(before.len() > 1000 && before.starts_with(&[0xff, 0xd8]));
     read();
-    println!("{:?} at {:?} in {:?}", scroll(false), pointer(), front());
+    println!("{:?} at {:?} in {:?}", scroll(true), pointer(), front());
     sleep(ms(800));
     assert!(shot("scroll-after.jpg") != before, "nothing moved");
 }

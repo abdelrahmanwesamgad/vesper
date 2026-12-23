@@ -731,6 +731,9 @@ enum Msg {
     Point { id: u64, x: f64, y: f64, click: bool, done: Option<Sender<()>> },
     Drawn,
     Done { id: u64, reply: String },
+    /// A newer version is in place.
+    Updated,
+    Note(String),
 }
 
 /// What a running command sees of the app.
@@ -884,6 +887,8 @@ const ABOUT: u32 = 10;
 const QUIT: u32 = 11;
 const HIDE: u32 = 12;
 const PARENT: u32 = 13;
+const UPDATE: u32 = 14;
+const UPDATES_OFF: u32 = 15;
 const AI: u32 = 100;
 const LOOK: u32 = 200;
 const COLOR: u32 = 220;
@@ -919,11 +924,27 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
         item(STAND_IN, "Use another AI if this one fails", settings::on("stand_in")),
         item(RECORDINGS, "Show drawings in recordings", settings::on("in_recordings")),
         item(AT_LOGIN, "Start with the computer", settings::on("at_login")),
+        item(UPDATES_OFF, "Update by itself", !settings::on("manual_updates")),
         line(),
         item(OPEN_SETTINGS, "Open the settings file", false),
+        item(UPDATE, "Check for updates", false),
         item(ABOUT, "About Vesper", false),
         item(QUIT, "Quit", false),
     ]
+}
+
+fn look_for_update(asked: bool, tx: &Sender<Msg>, waker: &win::Waker) {
+    let found = crate::update::run();
+    log(&format!("update: {found:?}"));
+    let say = match found {
+        Ok(Some(_)) => Msg::Updated,
+        Ok(None) => Msg::Note("Vesper is up to date".into()),
+        Err(why) => Msg::Note(why),
+    };
+    if asked || matches!(say, Msg::Updated) {
+        let _ = tx.send(say);
+        waker.wake();
+    }
 }
 
 fn open_settings_file() -> Result<(), String> {
@@ -996,6 +1017,8 @@ struct App {
     escape: bool,
     ais: Vec<(&'static str, &'static str, bool)>,
     tray: Vec<MenuItem>,
+    /// the new version waits for a quiet moment
+    updated: bool,
 }
 
 fn home(d: &Display) -> (Rect, f64) {
@@ -1051,6 +1074,7 @@ impl App {
             escape: false,
             ais: vec![],
             tray: vec![],
+            updated: false,
         }
     }
 
@@ -1111,6 +1135,17 @@ impl App {
         if listen {
             self.brain.start_session(now);
         }
+        let (tx, waker) = (self.tx.clone(), w.waker());
+        std::thread::spawn(move || {
+            std::thread::sleep(secs(90.0));
+            crate::update::tidy();
+            loop {
+                if !settings::on("manual_updates") {
+                    guarded("looking for a new version", || look_for_update(false, &tx, &waker));
+                }
+                std::thread::sleep(secs(6.0 * 3600.0));
+            }
+        });
         w.waker().wake(); // the first frame: the avatar, and listening for the name
     }
 
@@ -1261,6 +1296,13 @@ impl App {
                     }
                 }
                 Msg::Drawn => {}
+                Msg::Updated => self.updated = true,
+                Msg::Note(text) => {
+                    if !self.brain.busy() {
+                        self.brain.show(text);
+                        self.brain.hide_after(5.0, now);
+                    }
+                }
                 Msg::Done { id, reply } => {
                     let current = self.brain.job.as_ref().is_some_and(|j| j.0 == id);
                     if current {
@@ -1389,6 +1431,14 @@ impl App {
                     Err(why) => self.brain.show(why),
                 }
                 self.brain.hide_after(6.0, now);
+            }
+            UPDATES_OFF => drop(flip("manual_updates")),
+            UPDATE => {
+                if !self.brain.busy() {
+                    self.brain.show("Checking for updates…");
+                }
+                let (tx, waker) = (self.tx.clone(), w.waker());
+                std::thread::spawn(move || guarded("looking for a new version", || look_for_update(true, &tx, &waker)));
             }
             OPEN_SETTINGS => {
                 if let Err(why) = open_settings_file() {
@@ -1765,6 +1815,11 @@ impl win::App for App {
         self.receive(now, w);
         self.brain.tick(now);
         self.obey(now, w);
+        let b = &self.brain;
+        if self.updated && !b.busy() && !b.session && !b.bar && b.question.is_none() && lock(&self.canvas).items().is_empty() {
+            self.updated = false;
+            self.quit(now, w); // main starts the new version
+        }
         let moving = self.draw(now, w);
         self.arm(now);
         moving

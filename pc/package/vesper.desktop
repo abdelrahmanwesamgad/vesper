@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Vesper
+Comment=Talk to your computer and watch it work
+Comment[ar]=تحدث إلى حاسوبك وشاهده يعمل
+Exec=vesper
+Icon=vesper
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
