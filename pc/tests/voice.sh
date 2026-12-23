@@ -18,9 +18,10 @@ speak other "Good morning. The weather is very nice today."
 speak long "Write a mail to Sara and tell her that the meeting starts at ten."
 
 "$V" hear "$OUT/name.wav" Calculator > "$OUT/name.txt" 2> "$OUT/fetch.txt"
-check "fetches the speech model and hears a command" 'grep -qi "^heard: .*open the calculator" "$OUT/name.txt"'
+# this voice says "open" so that it is sometimes written as "opened"; Vesper takes both for the same command
+check "fetches the speech model and hears a command" 'grep -qiE "^heard: .*open(ed)? the calculator" "$OUT/name.txt"'
 "$V" hear "$OUT/name.wav" Calculator --doze > "$OUT/doze.txt" 2>&1
-check "wakes up when it is called" 'grep -qi "^heard: .*open the calculator" "$OUT/doze.txt"'
+check "wakes up when it is called" 'grep -qiE "^heard: .*open(ed)? the calculator" "$OUT/doze.txt"'
 "$V" hear "$OUT/other.wav" --doze > "$OUT/other.txt" 2>&1
 check "sleeps on when it is not" 'grep -q "the name was not heard" "$OUT/other.txt"'
 "$V" hear "$OUT/long.wav" Sara > "$OUT/long.txt" 2>&1
