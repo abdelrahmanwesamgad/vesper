@@ -48,6 +48,9 @@ fn apps_open_over_the_panels_of_windows() {
             sleep(Duration::from_millis(700));
         }
     }
+    // Windows 10 has no win+n and types an n: it would ask whether to save that
+    press("ctrl+a").unwrap();
+    press("delete").unwrap();
     press("alt+f4").unwrap();
 }
 
@@ -127,6 +130,13 @@ fn notepad_gets_every_letter() {
     press("ctrl+a").unwrap();
     let kept = selected_text();
     assert!(kept.starts_with("11 Vesper") && kept.trim_end().ends_with("and a third line of 11"), "{kept}");
+    press("ctrl+g").unwrap();
+    type_text("1").unwrap();
+    press("return").unwrap();
+    type_text("Line ").unwrap();
+    press("ctrl+a").unwrap();
+    let kept = selected_text();
+    assert!(kept.starts_with("Line 11 Vesper") && kept.trim_end().ends_with("and a third line of 11"), "{kept}");
     press("delete").unwrap();
     press("ctrl+n").unwrap();
     type_text("on a new page").unwrap();

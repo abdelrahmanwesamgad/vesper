@@ -1033,7 +1033,9 @@ fn focus_window() -> isize {
 /// keys. (To share its input state, AttachThreadInput, would let go of ctrl in the middle of a shortcut.)
 fn keys_taken(h: isize) {
     for _ in 0..8 {
-        unsafe { SendMessageTimeoutW(hwnd(h), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None) };
+        if unsafe { SendMessageTimeoutW(hwnd(h), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None) }.0 == 0 {
+            return; // it hangs
+        }
         sleep(Duration::from_millis(1));
     }
 }
@@ -1048,8 +1050,21 @@ fn notepad_settles(limit: u64) {
     while closing.is_some_and(|at| at.elapsed() < Duration::from_millis(400)) && in_notepads_rest() {
         sleep(Duration::from_millis(10));
     }
-    // until a box is open Windows still names the text, or an empty frame
-    wait(limit, || !in_notepads_rest() || !matches!(focus_now().0.role.as_str(), "" | "Document" | "TextArea"));
+    let class = || {
+        let name = |uia: &IUIAutomation| unsafe { uia.GetFocusedElement().and_then(|e| e.CurrentClassName()) }.map(|s| s.display().to_string());
+        ask(Duration::from_millis(600), name).and_then(Result::ok).unwrap_or_default()
+    };
+    let start = Instant::now();
+    wait(limit, || {
+        !in_notepads_rest()
+            || match class().as_str() {
+                // first the text still has the keyboard, then the bubble around the box: letters are lost in it
+                NOTEPAD_FIELD | "Microsoft.UI.Xaml.Controls.TeachingTip" => false,
+                // of some boxes Windows names only an empty frame, also when they are open
+                "" | "Microsoft.UI.Content.DesktopChildSiteBridge" => start.elapsed() > Duration::from_millis(500),
+                _ => true,
+            }
+    });
 }
 
 /// Puts text where the cursor of a text field is, as one step for undo. When this returns it is there.
@@ -1067,15 +1082,24 @@ pub fn piece() -> usize {
 /// Any Unicode text into what has the keyboard; line breaks are Return only in a field with several lines.
 pub fn type_text(text: &str) -> Result<String, String> {
     allowed()?;
-    // no field has the keyboard while an app opens a window, like the one of ctrl+s
-    wait(2000, || focus_window() != 0);
+    // no field has the keyboard while an app opens a window, like the one of ctrl+s; in some windows none ever has
+    static WITHOUT: Mutex<isize> = Mutex::new(0);
+    let known = *locked(&WITHOUT);
+    if (known == 0 || known != foreground()) && !wait(2000, || focus_window() != 0) {
+        *locked(&WITHOUT) = foreground();
+    }
     // a key pressed just before may still move the keyboard to another field: ctrl+f, ctrl+n
     let field = focus_window();
     if class_of(field) == NOTEPAD_FIELD {
         keys_taken(field);
     }
-    notepad_settles(1000);
+    notepad_settles(3000);
     let (mut focus, mut one) = focus_now();
+    // it has only moved now
+    if focus_window() != field {
+        notepad_settles(3000);
+        (focus, one) = focus_now();
+    }
     // the box for a name takes a moment to open; without one, letters select files and Return opens them
     if front().app == "File Explorer" && !focus.writing {
         wait(1500, || {
@@ -1300,13 +1324,18 @@ pub fn press(keys: &str) -> Result<String, String> {
     if modifiers == [0x12] && matches!(vk, 0x25 | 0x27) && browser_class(&class_of(h)) && !can_turn(h, if vk == 0x25 { "Back" } else { "Forward" }) {
         return Err(format!("there is no page to go {} to", if vk == 0x25 { "back" } else { "forward" }));
     }
-    notepad_settles(400);
+    notepad_settles(1000);
     if matches!(vk, 0x0D | 0x1B) && in_notepads_rest() {
         *locked(&CLOSING) = Some(Instant::now());
     }
+    // ctrl+f, g and h open a box in the new Notepad, the first time after 0.2 s: until then letters would go into the text
+    let opens = modifiers == [0x11] && matches!(vk, 0x46..=0x48) && class_of(focus_window()) == NOTEPAD_FIELD;
     let_go();
     let ok = chord(&modifiers, vk);
     sleep(Duration::from_millis(60));
+    if opens {
+        wait(1000, in_notepads_rest);
+    }
     if ok { pressed() } else { Err(format!("could not press {keys}")) }
 }
 
