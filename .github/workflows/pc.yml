@@ -192,9 +192,32 @@ jobs:
           name: wayland-${{ matrix.os }}-${{ matrix.screen }}
           path: |
             pictures
+  kde: # the same on KDE Plasma
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        monitors: [one, scaled, two]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: packages-linux
+          path: packages
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ../packages/vesper_amd64.deb kwin-wayland plasma-workspace plasma-desktop xdg-desktop-portal-kde xdg-desktop-portal konsole kwrite kcalc pipewire wireplumber at-spi2-core dbus dbus-x11 libglib2.0-bin python3-gi python3-pil gir1.2-atspi-2.0 xwayland wl-clipboard fonts-noto-core fonts-noto-color-emoji file x11-utils libkscreen-bin
+      - run: sudo modprobe vgem && sudo udevadm settle && sudo chmod 666 /dev/dri/* # KWin shares no screen without a graphics card
+      - run: bash tests/kde.sh /usr/bin/vesper "$VESPER_PICTURES" ${{ matrix.monitors }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kde-${{ matrix.monitors }}
+          path: |
+            pictures
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, windows11, linux, wayland]
+    needs: [windows, windows11, linux, wayland, kde]
     runs-on: ubuntu-latest
     permissions:
       contents: write
