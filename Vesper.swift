@@ -2002,7 +2002,8 @@ final class Canvas {
         aside = old
         items.removeAll { $0.reply }
         let size = Item.size(splitReply(text, limit: 50)), all = displays.first { $0.contains(usual) }
-        add(Item(text: text, at: all.map { freeSpot(size, usual, $0, items.map(\.bounds)) } ?? usual, reply: true))
+        let avatar = CGRect(x: usual.x + 188, y: usual.y - 100, width: 64, height: 64) // it stands above the usual place
+        add(Item(text: text, at: all.map { freeSpot(size, usual, $0, items.map(\.bounds) + [avatar]) } ?? usual, reply: true))
         generation += 1
         let g = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 8 + Double(text.count) / 15) {
@@ -3004,6 +3005,9 @@ func selftest() {
     precondition(freeSpot(note, CGPoint(x: 350, y: 130), paperArea, []) == CGPoint(x: 350, y: 130))
     let free = CGRect(origin: freeSpot(note, CGPoint(x: 350, y: 130), paperArea, [sketch]), size: note)
     precondition(!free.intersects(sketch) && paperArea.contains(free))
+    let beside = Canvas(); beside.sheets = [Sheet(beside, CGSize(width: 1000, height: 800), corner: .zero)]
+    beside.stroke([CGPoint(x: 100, y: 190), CGPoint(x: 900, y: 790)], arrow: false, color: "red", thing: 1); beside.reply("It pumps", at: CGPoint(x: 280, y: 200))
+    precondition(!beside.items.last!.bounds.intersects(CGRect(x: 468, y: 100, width: 64, height: 64)) && beside.items.last!.bounds.minY < 190) // above the drawing, not on the avatar
     precondition(splitReply("one two three", limit: 7) == ["one two", "three"] && splitReply(String(repeating: "a", count: 9), limit: 4).count == 3)
     let square = [CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 10), CGPoint(x: 0, y: 10), CGPoint(x: 0, y: 0)]
     precondition(smooth(square).allSatisfy { min(abs($0.x), abs($0.x - 10), abs($0.y), abs($0.y - 10)) < 0.01 }) // corners stay sharp
