@@ -22,6 +22,14 @@ check "opens an app and writes in it" 'grep -q "I wrote it" "$OUT/write.txt"'
 "$V" screen > "$OUT/screen.txt" 2>&1
 check "reads the text back, with Arabic and the smiley" 'grep -q "Hello from Vesper, مرحبا 😀" "$OUT/screen.txt"'
 shot 1-written
+if [ "$(uname -s)" = Linux ]; then
+  # after a crash the editor of newer systems starts with a question: nothing may be typed into that
+  pkill -9 -x mousepad; sleep 2
+  "$V" do "open the editor and write hello" > "$OUT/again.txt" 2>&1
+  grep "nothing typed" "$OUT/again.txt"
+  "$V" screen > "$OUT/screen.txt" 2>&1
+  check "answers the question of an app before it writes" 'grep -q "Hello from Vesper, مرحبا 😀" "$OUT/screen.txt"'
+fi
 "$V" do "put this window on the left" > "$OUT/left.txt" 2>&1
 check "puts the window on the left without an AI" 'grep -qi "left" "$OUT/left.txt" && ! grep -q "left" "$OUT/ai.txt"'
 shot 2-left

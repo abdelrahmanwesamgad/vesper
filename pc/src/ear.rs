@@ -233,9 +233,14 @@ struct Mic {
 
 impl Mic {
     fn open(id: u64, send: &Sender<Msg>) -> Result<Mic, String> {
-        let device = cpal::default_host().default_input_device().ok_or("No microphone was found. Plug one in and try again.")?;
+        let host = cpal::default_host();
+        let device = host.default_input_device().ok_or("No microphone was found. Plug one in and try again.")?;
         let supported = device.default_input_config().map_err(mic_error)?;
-        let config = supported.config();
+        let mut config = supported.config();
+        // left alone it hands over the sound only every 2 seconds
+        if host.id().name() == "PulseAudio" {
+            config.buffer_size = cpal::BufferSize::Fixed(config.sample_rate / 20);
+        }
         use cpal::SampleFormat as F;
         let stream = match supported.sample_format() {
             F::F32 => input::<f32>(&device, config, id, send.clone()),
@@ -407,7 +412,8 @@ const SCORE: f32 = 1.5;
 const PATHS: i32 = 4;
 const THREADS: i32 = 2;
 /// Phones, boost, threshold. The greeting is wanted: "vespa" alone is an ordinary word.
-/// Measured with 6 voices, quiet, noisy and far away: with boost 2, threshold 0.15 and 4 paths it slept through one call in three.
+/// Measured with 6 voices, quiet, noisy and far away: heard in 48 of 48 recordings, and once in 27 minutes of other talk.
+/// With the library's 4 paths it was 34 of 48, with 8 paths 43, and far away in a noisy room 34.
 const KEYWORDS: &str = "HH EY1 V EH1 S P ER0 :3.0 #0.1 @HEY_VESPER
 HH AY1 V EH1 S P ER0 :3.0 #0.1 @HI_VESPER
 OW2 K EY1 V EH1 S P ER0 :3.0 #0.1 @OK_VESPER
@@ -455,7 +461,7 @@ impl Models {
         k.model_config.transducer.joiner = file("kws-joiner.int8.onnx");
         k.model_config.tokens = file("kws-tokens.txt");
         k.keywords_buf = Some(keywords.into());
-        k.max_active_paths = 8;
+        k.max_active_paths = 12;
         Some(Models { rec: OnlineRecognizer::create(&c)?, kws: KeywordSpotter::create(&k)? })
     }
 }
@@ -611,12 +617,15 @@ fn hush(samples: usize) -> Vec<f32> {
 impl Session {
     fn new(models: &Models, hints: &[String], doze: bool, rate: i32) -> Session {
         let hot = hotwords(hints);
-        let mode = if doze { Session::asleep(models) } else { Mode::Listen { stream: models.rec.create_stream_with_hotwords(&hot), woken: false } };
+        let mode = if doze { Session::asleep(models, rate) } else { Mode::Listen { stream: models.rec.create_stream_with_hotwords(&hot), woken: false } };
         Session { mode, rate, hot, names: names(hints), before: String::new(), raw: String::new(), sent: String::new(), quiet: 0, level: (0.0, 0), voice: Voice::default(), fresh: false }
     }
 
-    fn asleep(models: &Models) -> Mode {
-        Mode::Doze { stream: models.kws.create_stream(), ring: VecDeque::new() }
+    fn asleep(models: &Models, rate: i32) -> Mode {
+        let stream = models.kws.create_stream();
+        // it does not hear a name that comes right at its start
+        stream.accept_waveform(rate, &hush(rate as usize));
+        Mode::Doze { stream, ring: VecDeque::new() }
     }
 
     fn dozing(&self) -> bool {
@@ -636,7 +645,7 @@ impl Session {
         self.before.clone_from(&self.sent);
         self.raw.clear();
         match &mut self.mode {
-            Mode::Doze { .. } => self.mode = Session::asleep(models),
+            Mode::Doze { .. } => self.mode = Session::asleep(models, rate),
             Mode::Listen { stream, .. } => *stream = models.rec.create_stream_with_hotwords(&self.hot),
         }
     }
@@ -646,6 +655,13 @@ impl Session {
     }
 
     fn feed(&mut self, models: &Models, pcm: &[f32], tell: &mut dyn FnMut(Heard)) {
+        // in one big piece the name and the words after it would be handled as if they came together
+        for piece in pcm.chunks(self.seconds(0.1).max(1)) {
+            self.hear(models, piece, tell);
+        }
+    }
+
+    fn hear(&mut self, models: &Models, pcm: &[f32], tell: &mut dyn FnMut(Heard)) {
         let kept = self.seconds(KEPT);
         match &mut self.mode {
             Mode::Doze { stream, ring } => {
@@ -733,7 +749,7 @@ impl Session {
     fn rest(&mut self, models: &Models) {
         let Mode::Listen { stream, woken } = &self.mode else { return };
         if *woken && self.sent.is_empty() && self.quiet > self.seconds(NOTHING) {
-            self.mode = Session::asleep(models);
+            self.mode = Session::asleep(models, self.rate);
         } else if self.quiet > self.seconds(QUIET) {
             models.rec.reset(stream);
             self.before.clone_from(&self.sent);

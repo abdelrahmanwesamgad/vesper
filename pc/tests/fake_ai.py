@@ -11,12 +11,18 @@ def a(kind, target=0, text="", x=0, y=0):
     return {"kind": kind, "target": target, "text": text, "x": x, "y": y}
 
 
-def plan(command, before):
+def plan(command, before, screen):
     """(actions, done, say) for what the user said and what has happened so far."""
     if "write hello" in command:
-        if "typed" not in before:
+        no = re.search(r'^(\d+) \w*Button "No"', screen, re.M)
+        if "nothing typed" in before and no and "clicked No" not in before:  # the app asks something before it starts
+            return [a("click", int(no[1])), a("type", text=TEXT)], False, ""
+        if "typed Hello" not in before:
             return [a("open_app", text=EDITOR), a("wait"), a("type", text=TEXT)], False, ""
         return [], True, "I wrote it."
+    if "press seven" in command:
+        button = re.search(r'^(\d+) \w*Button "7"', screen, re.M)
+        return ([a("click", int(button[1]))], True, "Pressed.") if button else ([], True, "There is no such button.")
     if "draw" in command:
         sun = " ".join("%d,%d" % (300 + 60 * c, 260 + 60 * s) for c, s in [(1, 0), (.7, .7), (0, 1), (-.7, .7), (-1, 0), (-.7, -.7), (0, -1), (.7, -.7), (1, 0)])
         rays = [a("draw", "yellow", "%d,%d %d,%d" % (300 + 80 * c, 260 + 80 * s, 300 + 120 * c, 260 + 120 * s), 1) for c, s in [(1, 0), (.7, .7), (0, 1), (-.7, .7), (-1, 0), (0, -1)]]
@@ -36,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = body["messages"][-1]["content"]
         prompt = parts if isinstance(parts, str) else " ".join(p.get("text", "") for p in parts)
         line = lambda name: (re.search(name + r": (.*)", prompt) or ["", ""])[1]
-        actions, done, say = plan(line("COMMAND").lower(), line("DONE SO FAR"))
+        actions, done, say = plan(line("COMMAND").lower(), line("DONE SO FAR"), prompt)
         text = json.dumps({"actions": actions, "done": done, "say": say}, ensure_ascii=False)
         print("asked:", line("COMMAND"), "->", [x["kind"] for x in actions], flush=True)
         self.send_response(200)

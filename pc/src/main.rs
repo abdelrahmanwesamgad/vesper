@@ -49,25 +49,32 @@ impl run::Stage for Terminal {
     }
 }
 
+/// In a Wayland session only a part of it works: that is said, but no reason to stop.
+fn start() -> Result<(), String> {
+    if let Err(why) = os::start() {
+        os::allowed()?;
+        eprintln!("{why}");
+    }
+    os::allowed()
+}
+
 /// Ok and Err are printed alike; they differ in the exit code.
 fn command(args: &[String]) -> Result<String, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         ["version"] => Ok(format!("vesper {}", env!("CARGO_PKG_VERSION"))),
         ["screen"] => {
-            os::start()?;
-            os::allowed()?;
+            start()?;
             Ok(os::read_screen().text)
         }
         ["step", json] => {
             let action = serde_json::from_str(json).ok().and_then(|v| action::Action::from_json(&v));
             let action = action.ok_or("not an action: {\"kind\":\"key\",\"text\":\"ctrl+n\"}")?;
-            os::start()?;
-            os::allowed()?;
+            start()?;
             run::step(&action, &Terminal::new(false))
         }
         ["do", said] | ["do", said, "--yes"] | ["do", "--yes", said] if said != "--yes" => {
-            os::start()?;
+            start()?;
             let stage = Terminal::new(words.contains(&"--yes"));
             let reply = run::try_run(said, &run::Cancel::default(), None, &stage);
             println!("{}", reply.as_ref().unwrap_or_else(|e| e));

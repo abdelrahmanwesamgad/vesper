@@ -471,6 +471,25 @@ fn open_app(name: &str) -> Result<String, String> {
 static OPENED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The window of an app is there before what is in it: what is typed too early is lost. Costs nothing once it is ready.
+/// The space bar presses a button that has the keyboard, and a letter can choose "No" in a dialog: no words go there. Digits
+/// do (calculators). After a click the keyboard may need a moment to move.
+fn not_on_a_button(text: &str, cancel: &Cancel) -> Result<(), String> {
+    const PRESSED: [&str; 6] = ["Button", "MenuButton", "CheckBox", "RadioButton", "MenuItem", "Link"];
+    if !text.contains(|c: char| c.is_alphabetic() || c.is_whitespace()) {
+        return Ok(());
+    }
+    let until = Instant::now() + Duration::from_millis(1500);
+    loop {
+        let f = os::focus();
+        if f.writing || !PRESSED.contains(&f.role.as_str()) {
+            return Ok(());
+        }
+        if cancel.is_set() || Instant::now() >= until {
+            return Err(format!("nothing typed: the keyboard is on the {} “{}”, not in a text field", f.role, one_line(&f.label)));
+        }
+        pause(cancel, 40);
+    }
+}
 fn until_ready(cancel: &Cancel, limit: u64, ready: impl Fn(os::Focus) -> bool) {
     let opened = *lock(&OPENED);
     while !cancel.is_set() && opened.is_some_and(|t| t.elapsed() < Duration::from_millis(limit)) && !ready(os::focus()) {
@@ -522,6 +541,7 @@ fn perform(a: &Action, elements: &[Element], cancel: &Cancel, d: &Display, stage
         }
         "type" => {
             until_ready(cancel, 4000, |f| f.writing);
+            not_on_a_button(&a.text, cancel)?;
             if !type_in_pieces(&a.text, cancel, stage)? {
                 return Err("typing was interrupted, only the start of the text is there".into());
             }
@@ -1231,6 +1251,26 @@ mod tests {
         assert_eq!(go("fill it in for me", &ai, &Test::default()), "Not typed.");
         assert!(did().is_empty());
         assert!(lock(&ai.prompts)[1].contains("FAILED: another window took the keyboard, nothing was typed or chosen"));
+    }
+
+    #[test]
+    fn no_words_go_to_a_button() {
+        let _one = computer(&[]);
+        let on = |role: &str| lock(&SHOWS).as_mut().unwrap().2 = Focus { role: role.into(), label: "No".into(), ..Default::default() };
+        let run = |text: &str| perform(&Action::new("type", text), &[], &Cancel::default(), &os::display(), &Test::default());
+        on("Button");
+        assert_eq!(run("hello").unwrap_err(), "nothing typed: the keyboard is on the Button “No”, not in a text field");
+        assert!(did().is_empty());
+        run("5+5=").unwrap(); // a calculator takes it there
+        // the keyboard gets where the click before it sent it
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                sleep(Duration::from_millis(200));
+                on("TextArea");
+            });
+            run("hello").unwrap();
+        });
+        assert_eq!(did(), ["type 5+5=", "type hello"]);
     }
 
     #[test]

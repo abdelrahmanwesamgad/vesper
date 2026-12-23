@@ -5,6 +5,7 @@ set -u
 export DISPLAY=:99 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE GDK_BACKEND=x11 GTK_MODULES=gail:atk-bridge LANG=C.UTF-8
 unset WAYLAND_DISPLAY
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-$(mktemp -d)}
+export XDG_CONFIG_HOME=$(mktemp -d) # what an app remembers from the last test must not matter
 Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 & SCREEN=$!
 for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 dbus-run-session -- bash -c '

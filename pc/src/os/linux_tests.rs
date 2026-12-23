@@ -53,11 +53,13 @@ fn types_at_once_in_a_new_window() {
     let x = x().unwrap();
     let app = apps().into_iter().find(|a| a.name.eq_ignore_ascii_case("Mousepad")).unwrap();
     let mut wrong = vec![];
+    // newer ones ask after a crash whether to restore the text; older ones do not know this setting
+    let _ = Command::new("gsettings").args(["set", "org.xfce.mousepad.preferences.file", "session-restore", "never"]).status();
     for round in 0..4 {
         for app in ["mousepad", "gnome-calculator"] {
             let _ = Command::new("pkill").args(["-f", app]).status();
         }
-        assert!(wait_until(5000, || clients(x).is_empty()), "{:?}", open_apps());
+        assert!(wait_until(5000, || clients(x).is_empty() && active_id(x) == 0), "{:?}", open_apps());
         let began = Instant::now();
         let state = |what: &str| {
             let at = x.conn.get_input_focus().unwrap().reply().unwrap().focus;

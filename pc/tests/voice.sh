@@ -40,10 +40,12 @@ fi
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
 sleep 7
 if [ "$(uname -s)" = Linux ]; then
+  parecord --device=room.monitor --file-format=wav "$OUT/room.wav" & ROOM=$!
+  pactl list short source-outputs
   paplay --device=room "$OUT/other.wav"; sleep 2
   check "does nothing when people talk" '! grep -qi "calculator\|weather" "$DATA/vesper.log"'
   paplay --device=room "$OUT/name.wav"; sleep 8
-  import -window root "$OUT/calculator.png"
+  import -window root "$OUT/calculator.png"; kill $ROOM
   check "opens the calculator when it hears that through the microphone" '"$V" screen 2>&1 | grep -q "Calculator"'
 else
   check "says that there is no microphone" 'grep -q "speech: No microphone" "$DATA/vesper.log"'
