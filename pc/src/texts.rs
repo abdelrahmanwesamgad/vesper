@@ -45,9 +45,13 @@ pub fn language() -> &'static str {
     }
 }
 
-/// The language the user speaks to Vesper: English until another one is chosen, as each other one needs a big download.
+/// The languages of `LANGUAGES` that Vesper understands when they are spoken.
+pub const SPOKEN: [&str; 7] = ["en", "de", "es", "fr", "it", "pt", "ru"];
+
+/// The language the user speaks to Vesper: English until another one is chosen, as the others need a big download.
 pub fn speech() -> &'static str {
-    known(&std::env::var("VESPER_SPEECH").unwrap_or_else(|_| crate::settings::text("speech")))
+    let chosen = std::env::var("VESPER_SPEECH").unwrap_or_else(|_| crate::settings::text("speech"));
+    SPOKEN.into_iter().find(|l| *l == chosen).unwrap_or("en")
 }
 
 /// What stands where the pattern has {}.

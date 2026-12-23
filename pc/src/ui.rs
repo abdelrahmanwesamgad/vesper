@@ -6,7 +6,7 @@ use crate::os::{self, Display, Rect};
 use crate::paint::{self, Mood};
 use crate::run::{self, Cancel, Gate, log};
 use crate::settings;
-use crate::texts::{LANGUAGES, tr};
+use crate::texts::{LANGUAGES, SPOKEN, tr};
 use crate::win::{self, Event, Layer, MenuItem, Mouse, Windows};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -940,7 +940,7 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
     let mut languages = vec![item(LANGUAGE, "Same as the computer", spoken.is_empty())];
     languages.extend(LANGUAGES.iter().enumerate().map(|(n, l)| item(LANGUAGE + 1 + n as u32, l.1, l.0 == spoken)));
     let speech = crate::texts::speech();
-    let speeches = LANGUAGES.iter().enumerate().map(|(n, l)| item(SPEECH + n as u32, l.1, l.0 == speech)).collect();
+    let speeches = LANGUAGES.iter().enumerate().filter(|(_, l)| SPOKEN.contains(&l.0)).map(|(n, l)| item(SPEECH + n as u32, l.1, l.0 == speech)).collect();
     vec![
         item(LISTEN, "Listen until I stop it", session),
         item(TYPE, "Type a command…", false),
