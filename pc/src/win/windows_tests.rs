@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
     MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MapVirtualKeyW,
-    MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN,
+    MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_ESCAPE, VK_LWIN, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
@@ -473,6 +473,9 @@ fn bar_takes_arabic_typing_and_enter() {
 
     let sample = "مرحبا Vesper";
     run(false, move |w| {
+        // the start menu is open, which holds on to the keyboard
+        send_inputs(&[vk_input(VK_LWIN.0, false, 0), vk_input(VK_LWIN.0, true, 0)]);
+        thread::sleep(Duration::from_secs(2));
         w.open_bar(120, 120, 460, 48, 1.0, "Control computer");
         let waker = w.waker();
         let timed_out = spawn_watchdog(waker.clone(), 8);

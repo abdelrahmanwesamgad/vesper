@@ -1,4 +1,4 @@
-//! On a real desktop only (GitHub's windows-latest). They share one mouse and one front window:
+//! On a real desktop only (GitHub's windows-latest and windows-11-arm). They share one mouse and one front window:
 //! cargo test -- --ignored --test-threads=1 --nocapture
 use super::*;
 
@@ -15,13 +15,35 @@ fn open(name: &str) {
 
 fn read() -> Screen {
     let t = Instant::now();
-    let screen = read_screen();
+    let mut screen = read_screen();
+    // an app that has just started may answer too late the first time
+    while screen.elements.is_empty() && t.elapsed() < Duration::from_secs(12) {
+        println!("nothing after {:?}: {}", t.elapsed(), screen.text);
+        screen = read_screen();
+    }
     println!("read_screen: {} elements in {:?}\n{}", screen.elements.len(), t.elapsed(), screen.text);
     screen
 }
 
 fn element(screen: &Screen, role: &str, label: &str) -> Element {
     screen.elements.iter().find(|e| e.role == role && e.label.starts_with(label)).unwrap_or_else(|| panic!("no {role} {label}")).clone()
+}
+
+#[test]
+#[ignore]
+fn apps_open_over_the_panels_of_windows() {
+    start().unwrap();
+    const WIN: u16 = 0x5B;
+    for (panel, held, key) in [("start menu", &[][..], WIN), ("start menu", &[], WIN), ("quick settings", &[WIN], 0x41), ("notifications", &[WIN], 0x4E), ("all windows", &[WIN], 0x09)] {
+        let before = foreground();
+        chord(held, key);
+        let came = wait(4000, || foreground() != before && foreground() != 0);
+        println!("{panel}: {came}, {:?} in front", class_of(foreground()));
+        assert!(came || panel != "start menu");
+        println!("{:?}", open_app(&app("Notepad")));
+        assert_eq!(front().app, "Notepad");
+    }
+    press("alt+f4").unwrap();
 }
 
 #[test]
@@ -60,6 +82,27 @@ fn notepad_types_tiles_scrolls_and_is_photographed() {
     let picture = screenshot(&display()).expect("no screenshot");
     assert!(picture.len() > 1000 && picture.starts_with(&[0xFF, 0xD8]));
     press("ctrl+a").unwrap();
+    press("delete").unwrap();
+    press("alt+f4").unwrap();
+}
+
+#[test]
+#[ignore]
+fn notepad_gets_every_letter() {
+    open("Notepad");
+    for n in 0..12 {
+        // what is selected has to be replaced, so the keys must arrive before the letters
+        let text = format!("{n} Vesper äß مرحبا 😀 the end\nand a second line of {n}");
+        press("ctrl+a").unwrap();
+        type_text(&text).unwrap();
+        press("ctrl+a").unwrap();
+        let mut got = String::new();
+        wait(3000, || {
+            got = selected_text().replace("\r\n", "\n").replace(['\r', '\u{b}'], "\n");
+            got.trim_end() == text
+        });
+        assert_eq!(got.trim_end(), text);
+    }
     press("delete").unwrap();
     press("alt+f4").unwrap();
 }

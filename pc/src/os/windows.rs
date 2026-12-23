@@ -144,6 +144,9 @@ fn wide(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
 }
+/// The kind of window that Store apps and the panels of Windows itself draw in.
+const CORE: &str = "Windows.UI.Core.CoreWindow";
+
 fn class_of(h: isize) -> String {
     let mut b = [0u16; 256];
     unsafe { GetClassNameW(hwnd(h), &mut b) };
@@ -270,7 +273,7 @@ fn program(h: isize) -> (String, String) {
     let mut pid = pid_of(h);
     // Store apps sit in a frame that another program owns
     let framed = class_of(h) == "ApplicationFrameWindow";
-    if framed && let Some(core) = child_windows(h).into_iter().find(|&c| class_of(c) == "Windows.UI.Core.CoreWindow") {
+    if framed && let Some(core) = child_windows(h).into_iter().find(|&c| class_of(c) == CORE) {
         pid = pid_of(core);
     }
     let path = exe_path(pid);
@@ -617,11 +620,11 @@ fn popups(of: isize) -> Vec<isize> {
 /// Under 0.3 s for an ordinary window; what is not read by then is left out.
 pub fn read_screen() -> Screen {
     let h = foreground();
-    let nothing = || Screen { text: "no app in front".into(), elements: vec![] };
     if h == 0 {
-        return nothing();
+        return Screen { text: "no app in front".into(), elements: vec![] };
     }
     let app = program(h).0;
+    let slow = Screen { text: format!("front app: {app}\n"), elements: vec![] };
     let area = frame_rect(h).map(rect).unwrap_or_default();
     ask(Duration::from_millis(1800), move |uia| {
         let mut top = tree(uia, h);
@@ -648,7 +651,7 @@ pub fn read_screen() -> Screen {
         roots.extend(top);
         screen_of(&app, window, roots, &display_of(h))
     })
-    .unwrap_or_else(nothing)
+    .unwrap_or(slow)
 }
 
 fn pattern<T: Interface>(e: &IUIAutomationElement, id: UIA_PATTERN_ID) -> Option<T> {
@@ -1010,6 +1013,37 @@ fn strokes(c: char, out: &mut Vec<INPUT>) {
     }
 }
 
+/// The text field of the new Notepad. Letters that wait in its queue all become the last one, so it gets each in a message of its own.
+const NOTEPAD_FIELD: &str = "RichEditD2DPT";
+
+/// The window that gets the keys.
+fn focus_window() -> isize {
+    let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetGUIThreadInfo(0, &mut g) };
+    g.hwndFocus.0 as isize
+}
+
+/// Waits until the app has taken all keys sent before from its queue: messages overtake them.
+fn keys_taken(h: isize) {
+    let (me, app) = unsafe { (GetCurrentThreadId(), GetWindowThreadProcessId(hwnd(h), None)) };
+    if !unsafe { AttachThreadInput(me, app, true) }.as_bool() {
+        return;
+    }
+    // a key that means nothing; its on and off changes when the app takes it
+    let state = || unsafe { GetKeyState(0xE8) } & 1;
+    let before = state();
+    send(&[key(0xE8, false), key(0xE8, true)]);
+    wait(500, || state() != before);
+    let _ = unsafe { AttachThreadInput(me, app, false) };
+}
+
+fn letters_to(h: isize, text: &[char]) -> bool {
+    text.iter().all(|&c| {
+        let c = if c == '\n' { '\r' } else { c };
+        c.encode_utf16(&mut [0; 2]).iter().all(|&unit| unsafe { PostMessageW(Some(hwnd(h)), WM_CHAR, WPARAM(unit as usize), LPARAM(1)) }.is_ok())
+    })
+}
+
 /// How many letters `type_text` should get at a time: between two pieces Vesper can be stopped.
 pub fn piece() -> usize {
     16
@@ -1039,13 +1073,17 @@ pub fn type_text(text: &str) -> Result<String, String> {
     }
     let start = foreground();
     let_go();
+    let field = Some(focus_window()).filter(|&h| class_of(h) == NOTEPAD_FIELD);
+    if let Some(h) = field {
+        keys_taken(h);
+    }
     for some in plain.chars().collect::<Vec<_>>().chunks(8) {
         let mut events = vec![];
         for &c in some {
             strokes(c, &mut events);
         }
         // another app took the keyboard
-        if foreground() != start || !send(&events) {
+        if foreground() != start || !field.map_or_else(|| send(&events), |h| letters_to(h, some)) {
             return Err(INTERRUPTED.into());
         }
         sleep(Duration::from_millis(8));
@@ -1331,7 +1369,18 @@ fn is_of(app: &App, h: isize) -> bool {
     belongs(app, &name, &exe, &title_of(h), &window_app_id(h))
 }
 
+/// The start menu, the quick settings and the like let nothing else come to the front while they are open.
+pub fn leave_panel() {
+    let open = || [CORE, "ControlCenterWindow"].contains(&class_of(foreground()).as_str());
+    // a click elsewhere closes them too, a moment later: Esc would then reach the window behind
+    if open() && !wait(250, || !open()) {
+        chord(&[], 0x1B);
+        wait(500, || !open());
+    }
+}
+
 fn to_front(h: isize) -> bool {
+    leave_panel();
     if unsafe { IsIconic(hwnd(h)) }.as_bool() {
         let _ = unsafe { ShowWindowAsync(hwnd(h), SW_RESTORE) };
     }
@@ -1350,6 +1399,7 @@ fn to_front(h: isize) -> bool {
 
 /// An app id, a folder, a file or an address. Never text of the AI with parameters.
 fn shell_open(what: String) -> bool {
+    leave_panel();
     send(&[mouse(0, 0, 0, MOUSE_EVENT_FLAGS(0))]); // so that what opens may come to the front
     // a call that does not return is Windows asking the user something: it was started
     shell(Duration::from_secs(5), move || unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(what), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) }.0 as isize > 32).unwrap_or(true)

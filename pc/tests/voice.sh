@@ -10,7 +10,7 @@ if [ "$(uname -s)" = Linux ]; then
   own() { echo "$1"; }
 else
   DATA="$LOCALAPPDATA/Vesper"
-  speak() { powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; \$f=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); \$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; \$s.SetOutputToWaveFile('$(cygpath -w "$OUT")\\$1.wav',\$f); \$s.Speak('$2'); \$s.Dispose()"; }
+  speak() { pwsh -NoProfile -Command "Add-Type -AssemblyName System.Speech; \$f=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); \$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; \$s.SetOutputToWaveFile('$(cygpath -w "$OUT")\\$1.wav',\$f); \$s.Speak('$2'); \$s.Dispose()"; }
   own() { cygpath -w "$1"; }
 fi
 speak name "Hey Vesper, open the calculator."

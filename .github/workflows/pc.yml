@@ -33,7 +33,7 @@ jobs:
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
       - run: cargo build --release --locked
-      - run: cargo test --release --locked --no-run
+      - run: set -o pipefail; cargo test --release --locked --no-run 2>&1 | tee ../built.txt
       - uses: actions/cache/save@v4 # also when a test fails later
         if: steps.cache.outputs.cache-hit != 'true'
         with:
@@ -41,6 +41,11 @@ jobs:
             ~/.cargo/registry
             pc/target
           key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
+      - run: mkdir ../parts && cp "$(sed -n 's/.*Executable.*(\(.*\))/\1/p' ../built.txt | tr '\\' / | tail -1)" ../parts/parts.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parts
+          path: parts
       - run: cargo test --release --locked
       - name: On the real desktop, each part
         if: success() || failure()
@@ -63,6 +68,46 @@ jobs:
         if: always()
         with:
           name: windows
+          path: |
+            pictures
+  windows11: # what people have: the machine above is the server edition, which kept the old apps
+    needs: windows
+    runs-on: windows-11-arm # it runs the same program as other PCs
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: packages-windows
+          path: packages
+      - uses: actions/download-artifact@v5
+        with:
+          name: parts
+          path: parts
+      - name: Past the questions of a new Windows
+        run: |
+          mkdir -p "$VESPER_PICTURES"
+          # its Linux updater opens a window whenever it likes: something that ends at once runs in its place
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' //v Debugger //d systray.exe //f
+          taskkill //F //IM wsl.exe || true
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE' //v DisablePrivacyExperience //t REG_DWORD //d 1 //f
+          taskkill //F //IM WWAHost.exe || true
+          sleep 25
+      - name: On the real desktop, each part
+        run: ../parts/parts.exe desktop --ignored --test-threads=1 --nocapture --skip replaces
+      - name: The whole of it with a pretend AI
+        if: success() || failure()
+        run: bash tests/whole.sh "$PWD/../packages/Vesper.exe" "$VESPER_PICTURES"
+      - name: Speech
+        if: success() || failure()
+        run: bash tests/voice.sh "$PWD/../packages/Vesper.exe" "$VESPER_PICTURES/voice"
+      - name: What people download
+        if: success() || failure()
+        run: bash package/test.sh ../packages
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows11
           path: |
             pictures
   linux:
@@ -144,7 +189,7 @@ jobs:
             pictures
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux, wayland]
+    needs: [windows, windows11, linux, wayland]
     runs-on: ubuntu-latest
     permissions:
       contents: write

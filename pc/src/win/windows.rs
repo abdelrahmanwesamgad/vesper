@@ -705,6 +705,7 @@ impl Windows {
         let w = w.max(40) as i32;
         let h = h.max(24) as i32;
 
+        crate::os::leave_panel();
         if !self.bar_open {
             let fg = unsafe { GetForegroundWindow() };
             if !fg.is_invalid() && !is_own_window(fg) {
