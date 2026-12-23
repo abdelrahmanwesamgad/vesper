@@ -40,7 +40,15 @@ VESPER_SPEECH=de "$V" hear "$OUT/german.wav" Calculator > "$OUT/german.txt" 2> "
 check "fetches the model for German and hears a command" 'grep -qiE "$SAYS" "$OUT/german.txt"'
 # nor an Arabic one: that model writes English words in Arabic letters
 VESPER_SPEECH=ar "$V" hear "$OUT/name.wav" Calculator --doze > "$OUT/arabic.txt" 2> "$OUT/fetch-arabic.txt"
-check "fetches the model for Arabic, wakes up and writes Arabic" 'grep -qE "^heard: Vesper .*(ا|ل|و|ي)" "$OUT/arabic.txt"'
+check "fetches the model for Arabic and wakes up" 'grep -qE "^heard: Vesper" "$OUT/arabic.txt"'
+# for some English sentences it writes nothing at all, so it gets several, and Arabic ones where there is a voice for it
+if command -v espeak-ng > /dev/null; then
+  espeak-ng -v ar -w "$OUT/ar1.wav" "افتح الآلة الحاسبة"
+  espeak-ng -v ar -w "$OUT/ar2.wav" "اكتب رسالة إلى سارة وقل لها إن الاجتماع يبدأ في الساعة العاشرة"
+  ARABIC="ar1 ar2"
+else ARABIC="name long other"; fi
+for f in $ARABIC; do VESPER_SPEECH=ar "$V" hear "$OUT/$f.wav"; done >> "$OUT/arabic.txt" 2>&1
+check "writes Arabic" 'grep -qE "^heard: .*(ا|ل|و|ي)" "$OUT/arabic.txt"'
 VESPER_SPEECH=de "$V" hear "$OUT/name.wav" Calculator --doze > "$OUT/doze-many.txt" 2>&1
 check "wakes up when another language is chosen, and reads only what comes after the name" 'grep -qiE "^heard: Vesper .{0,12}the calculator" "$OUT/doze-many.txt"'
 grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters,german,arabic,doze-many}.txt
