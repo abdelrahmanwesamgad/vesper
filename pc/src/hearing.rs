@@ -385,17 +385,6 @@ pub fn should_plan_ahead(heard: &str, planned: Option<&str>) -> bool {
         && planned.is_none_or(|p| !same_words(p, heard))
 }
 
-/// Seconds to wait after new words before acting on them.
-pub fn settle_delay(text: &str, session: bool, is_final: bool) -> f64 {
-    if session {
-        pause_after(text)
-    } else if is_final {
-        0.0
-    } else {
-        0.3
-    }
-}
-
 /// What to do with the words heard once the speaker pauses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -698,10 +687,6 @@ mod tests {
         assert!(!should_plan_ahead("could you just", None));
         assert!(!should_plan_ahead("bye bye", None));
         assert!(!should_plan_ahead("   ", None));
-
-        assert_eq!(settle_delay("open Safari", true, false), 0.9);
-        assert_eq!(settle_delay("open Safari", false, true), 0.0);
-        assert_eq!(settle_delay("open Safari", false, false), 0.3);
 
         // settle decisions: session vs one-command, busy vs idle
         assert_eq!(decide("see you later", true, false), Outcome::EndSession("See you later"));

@@ -461,7 +461,9 @@ impl Canvas {
         let mut item = self.text_item(text, usual, true);
         let all = self.display();
         if all.contains(usual.0, usual.1) {
-            item.origin = free_spot(item.size, usual, all, &self.items.iter().map(Item::bounds).collect::<Vec<_>>());
+            let mut taken: Vec<Rect> = self.items.iter().map(Item::bounds).collect();
+            taken.push(Rect::new(usual.0 + 60.0, usual.1 - 34.0, 320.0, 20.0)); // there the avatar says what it does
+            item.origin = free_spot(item.size, usual, all, &taken);
         }
         self.add(item, None, 0);
         self.fade = Some((Duration::from_secs_f64(8.0 + text.chars().count() as f64 / 15.0), None));
@@ -718,6 +720,17 @@ mod tests {
     /// without a display, as the Mac's tests without sheets
     fn loose() -> Canvas {
         Canvas::new((0.0, 0.0), width)
+    }
+
+    #[test]
+    fn an_answer_does_not_cover_what_the_avatar_says() {
+        let mut c = Canvas::new((1024.0, 768.0), width);
+        c.reply("Warm water rises.", (292.0, 98.0));
+        assert_eq!(c.items()[0].origin, (292.0, 98.0));
+        c.stroke(&[(300.0, 140.0), (300.0, 180.0)], false, "yellow", 1);
+        c.reply("Warm water rises.", (292.0, 98.0));
+        let b = c.items().iter().find(|i| i.reply).unwrap().bounds();
+        assert!(b.y > 84.0 || b.x > 672.0 || b.x + b.w < 352.0, "{b:?}");
     }
 
     #[test]

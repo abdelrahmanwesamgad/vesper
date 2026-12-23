@@ -15,9 +15,10 @@ use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 
 const TAP: f64 = 0.35;
-const AHEAD: Duration = Duration::from_millis(400);
 /// After the key came up, later words may not put the command off for longer than this.
 const AFTER_KEY: Duration = Duration::from_millis(1500);
+/// Seconds the ear needs at most to bring out the last word.
+const LAST_WORD: f64 = 0.9;
 const NO_AI: &str = "Install Claude Code, Codex or Antigravity, or set a web address (right-click me)";
 const SHORTCUTS: [&str; 3] = ["ctrl+alt+space", "ctrl+shift+space", "super+alt+space"];
 const LOOKS: [(&str, &str); 3] = [("bat", "Bat"), ("cat", "Cat"), ("ghost", "Ghost")];
@@ -99,6 +100,8 @@ struct Brain {
     jobs: u64,
     pressed: Option<Instant>,
     released: Option<Instant>,
+    /// The ear said that the voice is silent and the last word out.
+    still: bool,
     key_down: bool,
     /// this press of the shortcut stops something
     tap_ends: bool,
@@ -296,7 +299,7 @@ impl Brain {
             } else if self.voice == Voice::Held {
                 self.voice = Voice::Waiting;
                 self.released = Some(now);
-                self.settle(0.45, now);
+                self.settle(if self.still { 0.45 } else { LAST_WORD }, now);
             }
         }
         self.doze(now);
@@ -345,16 +348,27 @@ impl Brain {
         if text == self.heard {
             return;
         }
-        self.heard = text.clone();
+        (self.heard, self.still) = (text.clone(), false);
         self.show(text.clone());
         let waiting = self.voice == Voice::Waiting;
         if (waiting && self.session) || (!waiting && !self.busy()) {
-            self.plan_at = Some(now + AHEAD); // think during the pause that ends a sentence
+            self.plan_at = Some(now + secs(LAST_WORD)); // think during the pause that ends a sentence
         }
         if waiting {
-            let s = if self.session { self.pause(&text) } else { hearing::settle_delay(&text, false, false) };
+            let s = if self.session { self.pause(&text) } else { LAST_WORD };
             self.settle(s, now);
         }
+    }
+
+    /// The voice fell silent and its last word is out: no need to wait for more of it.
+    fn silent(&mut self, now: Instant) {
+        self.still = true;
+        if self.settle_at.is_none() || self.question.is_some() {
+            return;
+        }
+        // in a session it has been silent for 0.4 s already
+        self.settle(if self.session { self.pause(&self.heard) - 0.4 } else { 0.0 }, now);
+        self.plan_at = self.plan_at.map(|at| at.min(now));
     }
 
     /// A short pause: start planning now, act only when the pause is over.
@@ -888,7 +902,7 @@ const QUIT: u32 = 11;
 const HIDE: u32 = 12;
 const PARENT: u32 = 13;
 const UPDATE: u32 = 14;
-const UPDATES_OFF: u32 = 15;
+const AUTO_UPDATE: u32 = 15;
 const AI: u32 = 100;
 const LOOK: u32 = 200;
 const COLOR: u32 = 220;
@@ -924,7 +938,7 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
         item(STAND_IN, "Use another AI if this one fails", settings::on("stand_in")),
         item(RECORDINGS, "Show drawings in recordings", settings::on("in_recordings")),
         item(AT_LOGIN, "Start with the computer", settings::on("at_login")),
-        item(UPDATES_OFF, "Update by itself", !settings::on("manual_updates")),
+        item(AUTO_UPDATE, "Update automatically", settings::on("auto_update")),
         line(),
         item(OPEN_SETTINGS, "Open the settings file", false),
         item(UPDATE, "Check for updates", false),
@@ -1140,7 +1154,7 @@ impl App {
             std::thread::sleep(secs(90.0));
             crate::update::tidy();
             loop {
-                if !settings::on("manual_updates") {
+                if settings::on("auto_update") {
                     guarded("looking for a new version", || look_for_update(false, &tx, &waker));
                 }
                 std::thread::sleep(secs(6.0 * 3600.0));
@@ -1273,6 +1287,7 @@ impl App {
                     }
                     self.brain.words(&text, now);
                 }
+                Msg::Heard(Heard::Still) => self.brain.silent(now),
                 Msg::Heard(Heard::Loudness(l)) => self.loud = l,
                 Msg::Heard(Heard::Loading(part)) => self.brain.loading(part),
                 Msg::Heard(Heard::Failed(why)) => {
@@ -1432,7 +1447,7 @@ impl App {
                 }
                 self.brain.hide_after(6.0, now);
             }
-            UPDATES_OFF => drop(flip("manual_updates")),
+            AUTO_UPDATE => drop(flip("auto_update")),
             UPDATE => {
                 if !self.brain.busy() {
                     self.brain.show("Checking for updates…");
@@ -1928,10 +1943,14 @@ mod tests {
         b.shortcut(true, now, now); // the key repeats
         b.words("open the", now);
         now += ms(900);
-        b.words("open the calculator", now);
+        b.words("open the calculate", now);
         b.shortcut(false, now, now);
         assert!(!b.session);
         until(&mut b, &mut now, 500);
+        assert!(!b.busy(), "the last word may not be whole yet");
+        b.words("open the calculator", now);
+        b.silent(now);
+        until(&mut b, &mut now, 50);
         assert_eq!(did(&mut b), ["listen", "quiet", "run open the calculator"]);
         assert_eq!((b.pill.as_deref(), b.mood), (Some("Working"), Mood::Thinking));
 
@@ -1940,7 +1959,7 @@ mod tests {
         b.shortcut(true, now, now);
         now += ms(600);
         b.shortcut(false, now, now);
-        until(&mut b, &mut now, 500);
+        until(&mut b, &mut now, 900);
         assert_eq!(b.pill.as_deref(), Some("I heard nothing. Click the avatar to type."));
         assert!(!b.busy());
     }
@@ -1953,9 +1972,12 @@ mod tests {
         b.words("write an email about", now);
         until(&mut b, &mut now, 2500);
         assert!(!b.busy() && did(&mut b).is_empty(), "unfinished: neither run nor guessed");
+        b.words("write an email about the meet", now);
+        until(&mut b, &mut now, 400);
         b.words("write an email about the meeting", now);
-        until(&mut b, &mut now, 1000);
-        assert!(b.busy());
+        b.silent(now);
+        until(&mut b, &mut now, 550);
+        assert!(b.busy(), "the pause counts from the silence");
         assert_eq!(did(&mut b), ["guess write an email about the meeting", "quiet"]);
     }
 
@@ -1965,6 +1987,7 @@ mod tests {
         tap(&mut b, &mut now);
         did(&mut b);
         b.words("open the calculator", now);
+        b.silent(now);
         until(&mut b, &mut now, 450);
         assert_eq!(did(&mut b), ["guess open the calculator"]);
         assert!(!b.busy(), "nothing is real yet");
@@ -1977,9 +2000,11 @@ mod tests {
         let mut b = Brain::default();
         tap(&mut b, &mut now);
         b.words("open the calculator", now);
+        b.silent(now);
         until(&mut b, &mut now, 450);
         let first = b.ahead.as_ref().unwrap().0.clone();
         b.words("open the calculator and type five", now);
+        b.silent(now);
         until(&mut b, &mut now, 450);
         assert!(first.dropped());
         assert_eq!(b.ahead.as_ref().unwrap().0.command, "open the calculator and type five");
@@ -1988,6 +2013,7 @@ mod tests {
         let mut b = Brain::default();
         tap(&mut b, &mut now);
         b.words("open the calculator", now);
+        b.silent(now);
         until(&mut b, &mut now, 450);
         let first = b.ahead.as_ref().unwrap().0.clone();
         first.finish(); // it failed before the pause was over
@@ -2060,7 +2086,8 @@ mod tests {
         b.words("make it rhyme", now);
         now += ms(800);
         b.shortcut(false, now, now);
-        until(&mut b, &mut now, 500);
+        b.silent(now);
+        until(&mut b, &mut now, 50);
         assert_eq!(did(&mut b), ["listen", "quiet", "add make it rhyme"]);
 
         // the name, then the words

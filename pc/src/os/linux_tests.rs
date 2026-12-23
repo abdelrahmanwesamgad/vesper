@@ -6,7 +6,8 @@ use super::*;
 fn open(name: &str) {
     start().unwrap();
     let app = apps().into_iter().find(|a| a.name.eq_ignore_ascii_case(name));
-    open_app(&app.unwrap_or_else(|| panic!("{name} is not installed"))).unwrap();
+    let opened = open_app(&app.unwrap_or_else(|| panic!("{name} is not installed")));
+    assert!(opened.is_ok(), "{opened:?}, open: {:?}, in front: {:?}", open_apps(), front());
     let began = Instant::now();
     assert!(wait_until(10_000, || !read_screen().elements.is_empty()), "nothing can be read in {:?}", front());
     println!("{name} can be read {:?} after its window came", began.elapsed());
@@ -53,7 +54,9 @@ fn types_at_once_in_a_new_window() {
     let app = apps().into_iter().find(|a| a.name.eq_ignore_ascii_case("Mousepad")).unwrap();
     let mut wrong = vec![];
     for round in 0..4 {
-        let _ = Command::new("pkill").args(["-x", "mousepad"]).status();
+        for app in ["mousepad", "gnome-calculator"] {
+            let _ = Command::new("pkill").args(["-f", app]).status();
+        }
         assert!(wait_until(5000, || clients(x).is_empty()), "{:?}", open_apps());
         let began = Instant::now();
         let state = |what: &str| {

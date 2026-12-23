@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub enum Heard {
     /// Everything heard since `listen` or the last `next`, again and again while it grows.
     Words(String),
+    /// The voice fell silent and its last word is out.
+    Still,
     /// 0.0 to 1.0, about 20 times a second while listening: the bat moves with it.
     Loudness(f32),
     /// The speech model is being fetched for the first time, 0.0 to 1.0.
@@ -142,7 +144,7 @@ impl Worker {
             }
             Msg::Stop => {
                 if let (Some(s), Some(m)) = (&mut self.session, &self.models) {
-                    s.finish(m, &mut say); // the last words may still come
+                    s.push_out(m, &mut say); // the last words may still come
                 }
                 (self.want, self.session, self.mic) = (None, None, None);
             }
@@ -405,10 +407,11 @@ const SCORE: f32 = 1.5;
 const PATHS: i32 = 4;
 const THREADS: i32 = 2;
 /// Phones, boost, threshold. The greeting is wanted: "vespa" alone is an ordinary word.
-const KEYWORDS: &str = "HH EY1 V EH1 S P ER0 :2.0 #0.15 @HEY_VESPER
-HH AY1 V EH1 S P ER0 :2.0 #0.15 @HI_VESPER
-OW2 K EY1 V EH1 S P ER0 :2.0 #0.15 @OK_VESPER
-V EH1 S P ER0 S T AA1 P :2.0 #0.15 @VESPER_STOP
+/// Measured with 6 voices, quiet, noisy and far away: with boost 2, threshold 0.15 and 4 paths it slept through one call in three.
+const KEYWORDS: &str = "HH EY1 V EH1 S P ER0 :3.0 #0.1 @HEY_VESPER
+HH AY1 V EH1 S P ER0 :3.0 #0.1 @HI_VESPER
+OW2 K EY1 V EH1 S P ER0 :3.0 #0.1 @OK_VESPER
+V EH1 S P ER0 S T AA1 P :3.0 #0.1 @VESPER_STOP
 ";
 
 impl Models {
@@ -452,6 +455,7 @@ impl Models {
         k.model_config.transducer.joiner = file("kws-joiner.int8.onnx");
         k.model_config.tokens = file("kws-tokens.txt");
         k.keywords_buf = Some(keywords.into());
+        k.max_active_paths = 8;
         Some(Models { rec: OnlineRecognizer::create(&c)?, kws: KeywordSpotter::create(&k)? })
     }
 }
@@ -571,13 +575,44 @@ struct Session {
     quiet: usize,
     /// Sum of squares and count for the loudness.
     level: (f32, usize),
+    voice: Voice,
+    /// A word came after the last `push_out`.
+    fresh: bool,
+}
+
+/// Tells when a voice falls silent, in blocks of 50 ms: much softer than it was, whatever the room and the microphone.
+#[derive(Default)]
+struct Voice {
+    peak: f32,
+    /// Soft blocks since the last loud one; None before anything was said.
+    soft: Option<u32>,
+}
+
+impl Voice {
+    fn fell_silent(&mut self, rms: f32) -> bool {
+        self.peak = rms.max(self.peak * 0.995); // half after 7 s
+        self.soft = if rms > self.peak * 0.15 { Some(0) } else { self.soft.map(|n| n + 1) };
+        self.soft.take_if(|n| *n >= 6).is_some()
+    }
+}
+
+/// A quiet room: the model takes it better than nothing at all.
+fn hush(samples: usize) -> Vec<f32> {
+    let mut x = 1u32;
+    let next = |_| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        (x as f32 / u32::MAX as f32 - 0.5) * 0.002
+    };
+    (0..samples).map(next).collect()
 }
 
 impl Session {
     fn new(models: &Models, hints: &[String], doze: bool, rate: i32) -> Session {
         let hot = hotwords(hints);
         let mode = if doze { Session::asleep(models) } else { Mode::Listen { stream: models.rec.create_stream_with_hotwords(&hot), woken: false } };
-        Session { mode, rate, hot, names: names(hints), before: String::new(), raw: String::new(), sent: String::new(), quiet: 0, level: (0.0, 0) }
+        Session { mode, rate, hot, names: names(hints), before: String::new(), raw: String::new(), sent: String::new(), quiet: 0, level: (0.0, 0), voice: Voice::default(), fresh: false }
     }
 
     fn asleep(models: &Models) -> Mode {
@@ -627,10 +662,12 @@ impl Session {
                 }
                 if called {
                     let sound: Vec<f32> = ring.iter().copied().collect();
+                    (self.level, self.voice) = ((0.0, 0), Voice::default());
+                    self.loudness(&sound, &mut |_| {});
                     let stream = models.rec.create_stream_with_hotwords(&self.hot);
                     stream.accept_waveform(self.rate, &sound);
                     self.mode = Mode::Listen { stream, woken: true };
-                    (self.quiet, self.level) = (0, (0.0, 0));
+                    self.quiet = 0;
                     self.before.clear();
                     self.raw.clear();
                     self.sent.clear();
@@ -639,19 +676,33 @@ impl Session {
             }
             Mode::Listen { stream, .. } => {
                 stream.accept_waveform(self.rate, pcm);
-                let step = (self.rate as usize / 20).max(1);
-                for &x in pcm {
-                    self.level = (self.level.0 + x * x, self.level.1 + 1);
-                    if self.level.1 >= step {
-                        tell(Heard::Loudness(loudness((self.level.0 / step as f32).sqrt())));
-                        self.level = (0.0, 0);
-                    }
-                }
+                let silent = self.loudness(pcm, tell);
                 self.quiet += pcm.len();
                 self.decode(models, tell);
+                // the second is for rooms so loud that the voice does not stand out
+                if silent || self.fresh && self.quiet > self.seconds(0.7) {
+                    self.push_out(models, tell);
+                    tell(Heard::Still);
+                }
                 self.rest(models);
             }
         }
+    }
+
+    /// True: the voice fell silent.
+    fn loudness(&mut self, pcm: &[f32], tell: &mut dyn FnMut(Heard)) -> bool {
+        let step = (self.rate as usize / 20).max(1);
+        let mut silent = false;
+        for &x in pcm {
+            self.level = (self.level.0 + x * x, self.level.1 + 1);
+            if self.level.1 >= step {
+                let rms = (self.level.0 / step as f32).sqrt();
+                tell(Heard::Loudness(loudness(rms)));
+                silent |= self.voice.fell_silent(rms);
+                self.level = (0.0, 0);
+            }
+        }
+        silent
     }
 
     fn decode(&mut self, models: &Models, tell: &mut dyn FnMut(Heard)) {
@@ -674,6 +725,7 @@ impl Session {
         if all != self.sent {
             self.sent = all.clone();
             self.quiet = 0;
+            self.fresh = true;
             tell(Heard::Words(all));
         }
     }
@@ -701,12 +753,12 @@ impl Session {
         }
     }
 
-    /// No more sound comes: silence pushes the last word out.
-    fn finish(&mut self, models: &Models, tell: &mut dyn FnMut(Heard)) {
+    /// The model writes a last word only after more than a second of silence ("open notepa"): here it gets that at once.
+    fn push_out(&mut self, models: &Models, tell: &mut dyn FnMut(Heard)) {
         if let Mode::Listen { stream, .. } = &self.mode {
-            stream.accept_waveform(self.rate, &vec![0.0; self.seconds(0.6)]);
-            stream.input_finished();
+            stream.accept_waveform(self.rate, &hush(self.seconds(1.5)));
             self.decode(models, tell);
+            self.fresh = false;
         }
     }
 }
@@ -752,7 +804,7 @@ pub fn hear_file(path: &str, hints: &[String], doze: bool, real: bool) -> Result
         }
     }
     let began = Instant::now();
-    session.finish(&models, &mut |h| {
+    session.push_out(&models, &mut |h| {
         if let Heard::Words(w) = h {
             println!("   end    (computed {:6.3} s)  {w}", (computing + began.elapsed()).as_secs_f32());
             last = w;
@@ -792,6 +844,16 @@ mod tests {
     #[test]
     fn loudness_moves_the_bat() {
         assert!(loudness(0.0) == 0.0 && loudness(1.0) == 1.0 && (0.3..0.7).contains(&loudness(0.03)));
+    }
+
+    #[test]
+    fn a_voice_falls_silent_once() {
+        let mut v = Voice::default();
+        let mut hear = |rms: f32, blocks: usize| (0..blocks).filter(|_| v.fell_silent(rms)).count();
+        assert_eq!(hear(0.0, 40) + hear(0.001, 40), 0, "nothing was said");
+        assert_eq!(hear(0.1, 10) + hear(0.004, 5) + hear(0.05, 3), 0, "a short gap in a sentence");
+        assert_eq!((hear(0.004, 6), hear(0.004, 100)), (1, 0));
+        assert_eq!((hear(0.02, 5), hear(0.0005, 20)), (0, 1), "the same person, softer");
     }
 
     #[test]

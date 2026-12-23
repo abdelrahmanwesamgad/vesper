@@ -81,7 +81,7 @@ jobs:
             ~/.cargo/registry
             pc/target
           key: pc-${{ matrix.os }}-${{ hashFiles('pc/Cargo.lock') }}
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin flite pulseaudio pulseaudio-utils
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin libttspico-utils pulseaudio pulseaudio-utils
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
       - run: cargo build --release --locked

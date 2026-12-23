@@ -11,7 +11,9 @@ dbus-run-session -- bash -c '
   gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
   for bus in /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher; do [ -x $bus ] && { $bus --launch-immediately & break; }; done
   xfwm4 --compositor=on >/dev/null 2>&1 &
-  sleep 2
+  # a window that comes before the window manager never gets the keyboard
+  for _ in $(seq 150); do xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id" && break; sleep 0.1; done
+  sleep 1
   "$@"' _ "$@"
 CODE=$?
 kill $SCREEN

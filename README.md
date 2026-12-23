@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/icon.png" width="128" alt="Vesper app icon: a violet bat"></p>
 
 <h1 align="center">Vesper</h1>
-<p align="center">Talk to your Mac and watch it work. It clicks, types, writes and draws on your screen.</p>
-<p align="center"><a href="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/build.yml"><img src="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/build.yml/badge.svg?branch=main" alt="build status"></a></p>
+<p align="center">Talk to your computer and watch it work. It clicks, types, writes and draws on your screen. For Mac, Windows and Linux.</p>
+<p align="center"><a href="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/build.yml"><img src="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/build.yml/badge.svg?branch=main" alt="Mac build"></a> <a href="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/pc.yml"><img src="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/pc.yml/badge.svg?branch=main" alt="Windows and Linux tests"></a></p>
 
 ![A sun, a sailing boat and a hot-air balloon that Vesper drew and labelled on a Mac desktop](docs/draw.png)
 
@@ -20,13 +20,25 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 - **Ignores talk that is not for it**: the AI is told to do nothing when it picks up other people's conversation.
 - **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up".
 
-Vesper does not speak. Answers appear as text on the screen. It understands English and Arabic speech.
+Vesper does not speak. Answers appear as text on the screen. It understands English and, on the Mac, Arabic speech.
 
 | Points and explains | Asks before it deletes |
 |---|---|
 | ![Vesper circling the percent and divide keys in Calculator, with a label for each and a short explanation](docs/point.png) | ![Vesper asking "Delete all text in the document" with Cancel and Allow buttons, in front of TextEdit](docs/confirm.png) |
 
 ## Install
+### Windows and Linux
+| Your computer | Download |
+|---|---|
+| Windows 10 or 11 | **[Vesper-Setup.exe](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/Vesper-Setup.exe)** |
+| Ubuntu 22.04, Debian 12, Mint 21 or later | **[vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb)**, then `sudo apt install ./vesper_amd64.deb` |
+| Other Linux on a 64-bit PC | **[vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz)**, unpack it and run `./install.sh` |
+
+You also need [one AI](#choose-the-ai). If Windows says that it does not know this app, choose **More info**, then **Run anyway**. The first time Vesper listens it downloads its speech recognition, about 175 MB.
+
+Linux needs an X11 session: on the login screen choose "Xorg". Under Wayland, the only choice on Ubuntu 26.04 and Fedora, Vesper opens apps, reads windows and presses buttons, but it cannot press keys, move windows or click at a place.
+
+### Mac
 You need macOS 15 or later on Apple silicon, Apple's command line tools (`xcode-select --install`) and [one AI](#choose-the-ai).
 
 ```bash
@@ -38,10 +50,12 @@ open /Applications/Vesper.app
 Allow **Accessibility** (to click and type), **Screen Recording** (to see the screen), **Microphone** and **Speech Recognition** when macOS asks, then restart Vesper.
 
 ## Use
+On Windows and Linux the shortcut is **Ctrl+Alt+Space** instead of ⌥Space, and the settings are in the menu that a right-click on the avatar opens.
+
 | Do | How |
 |---|---|
 | Talk | tap ⌥Space and speak |
-| Call it by name | say "Hey Vesper", after turning on **Start when I say “Hey Vesper”** in Settings |
+| Call it by name | say "Hey Vesper", after turning on **Start when I say “Hey Vesper”** in the settings |
 | Give one command only | hold ⌥Space, speak, let go |
 | Type | click the avatar |
 | End the talk | say "bye bye" or "see you later", or tap ⌥Space |
@@ -51,7 +65,7 @@ Allow **Accessibility** (to click and type), **Screen Recording** (to see the sc
 Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *"put Safari on the left and TextEdit on the right"*, *"translate the selected text to French"*.
 
 ## Settings
-**Right-click the avatar > Settings…**
+**Right-click the avatar > Settings…** (on Windows and Linux: right-click the avatar)
 
 ![Five Vesper avatars: a violet bat, an orange cat, a blue ghost, a red bat and a gray cat](docs/avatars.png)
 
@@ -62,7 +76,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 
 <p align="center"><img src="docs/settings.png" width="420" alt="Vesper settings: avatar and colors, start by name, language, shortcut, AI, risky steps, automatic updates and version"></p>
 
-**Automatic updates**: Vesper checks this repository a minute after it starts and every 6 hours, builds a newer version, checks it and swaps itself while you are not using it. This runs new code from here without asking you each time. It needs an Apple Development certificate, because without one macOS would ask for all permissions again. A build with your own commits is never replaced. To update once by hand, right-click the avatar > **Check for updates**.
+**Automatic updates**: Vesper checks this repository a minute after it starts and every 6 hours, builds a newer version, checks it and swaps itself while you are not using it. This runs new code from here without asking you each time. It needs an Apple Development certificate, because without one macOS would ask for all permissions again. A build with your own commits is never replaced. To update once by hand, right-click the avatar > **Check for updates**. On Windows and Linux Vesper downloads the [newest release](https://github.com/abdelrahmanwesamgad/vesper/releases/latest) instead, compares its SHA-256 with the one GitHub gives and tries it before it swaps. If you installed the `.deb`, install the newer one yourself.
 
 ## Choose the AI
 **Right-click the avatar > Settings… > AI.** Without a choice, Vesper takes the first one installed, in this order: Codex, Claude, Antigravity.
@@ -72,36 +86,43 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 | Claude | [Claude Code](https://code.claude.com/docs), sign in by running `claude` | 2.5 s (Sonnet 5.6) | yes |
 | Antigravity (Gemini) | [Antigravity CLI](https://antigravity.google/docs/cli), sign in by running `agy` | 3.6 s | no, so precise drawing and apps that show no controls work worse |
 | Codex (ChatGPT) | [Codex CLI](https://github.com/openai/codex), `codex login` | 4.1 s | yes |
-| Another AI | an OpenAI-style web address, for example Ollama or LM Studio on your own Mac | not measured | if the model does |
+| Another AI | an OpenAI-style web address, for example Ollama or LM Studio on your own computer | not measured | if the model does |
 
 <sub>*The same short question, average of 3 runs on an M4 Mac on 23 December 2026, including starting the AI program. Longer tasks take longer.</sub>
 
 Vesper runs the official programs and never sees your login. Your plan's own terms apply: Anthropic says apps built on Claude Code should use an [API key](https://code.claude.com/docs/en/legal-and-compliance), and does not say how that applies to an app that only starts your own signed-in `claude`.
 
 ## Safety and privacy
-**What leaves your Mac**
-- **To the AI you chose** (OpenAI, Anthropic, Google or the address you entered): your command (and any other talk it hears while it listens for commands, until you end the talk), the list of on-screen controls, selected text, the time and battery level, sometimes a screenshot, and text from anywhere in a page or document you ask about. Only a model on your own Mac keeps this there. If you turn on "If it does not answer, ask another one", the same data can also go to another installed AI (Claude, Codex or Antigravity). Don't use Vesper over anything you wouldn't send. Antigravity also keeps its conversations in `~/.gemini`.
-- **To Apple, from the moment you start a talk until you end it**: Apple's speech recognition may send the audio, the names of your apps and names seen on your screen. Vesper passes those names along as hints so that they are recognized correctly.
-- **While it waits for its name**: nothing. The microphone stays on, but the sound is turned into text on the Mac itself.
+**What leaves your computer**
+- **To the AI you chose** (OpenAI, Anthropic, Google or the address you entered): your command (and any other talk it hears while it listens for commands, until you end the talk), the list of on-screen controls, selected text, the time and battery level, sometimes a screenshot, and text from anywhere in a page or document you ask about. Only a model on your own computer keeps this there. If you turn on "If it does not answer, ask another one", the same data can also go to another installed AI (Claude, Codex or Antigravity). Don't use Vesper over anything you wouldn't send. Antigravity also keeps its conversations in `~/.gemini`.
+- **To Apple, on a Mac, from the moment you start a talk until you end it**: Apple's speech recognition may send the audio, the names of your apps and names seen on your screen. Vesper passes those names along as hints so that they are recognized correctly.
+- **Speech on Windows and Linux**: nothing. The recognition runs on your computer.
+- **While it waits for its name**: nothing. The microphone stays on, but the sound is turned into text on the computer itself.
 
 **What it can do**
 - The AI's own tools (shell, files, web, plugins) are switched off, and Vesper stops the AI if it starts one anyway. The AI only returns a list of steps, and Vesper carries them out.
 - Those clicks and keys can still do anything you could do by hand, in any open app.
-- Vesper does not click or type while a macOS permission or password pop-up is open. You always answer those yourself.
+- Vesper does not click or type while a permission or password pop-up of the system is open. You always answer those yourself.
 - Text on the screen is treated as untrusted, but no defence against planted instructions is perfect.
 - **Never ask before risky steps** removes every confirmation by Vesper.
-- A log of your commands is kept at `~/Library/Logs/Vesper.log`, readable only by you.
+- A log of your commands is kept on your computer, readable only by you: `~/Library/Logs/Vesper.log`, `%LOCALAPPDATA%\Vesper\vesper.log` on Windows, `~/.local/share/vesper/vesper.log` on Linux.
 
 ## Status and known gaps
 Young project, built with Claude, Codex and Antigravity. Tested by hand mainly in Calculator, TextEdit and Safari. Voice has had less testing than typing. After every change GitHub builds it on macOS 15 and 26 and tries risky commands in Terminal, Finder and Safari ([tests](tests)).
 
+The Windows and Linux version is new. After every change GitHub runs it on Windows Server 2025, Ubuntu 22.04 and 24.04: it opens apps, types, reads, clicks, moves windows, draws, asks, hears recorded speech, installs and updates ([tests](pc/tests)). It has seen few real desks and microphones so far: [tell us](https://github.com/abdelrahmanwesamgad/vesper/issues) what does not work on yours.
+
 - **Risky steps can slip through.** The check goes by button names, keys and app names, so it can miss a neutral button such as OK or Continue.
 - That check knows English, German, French, Spanish, Portuguese, Italian and some Arabic. Other languages are not covered, except that every menu item asks in an app whose menus are not in English.
-- The name can be missed, above all "Vesper" without "Hey". Teaching it your voice should help, but this is new and little tested. Starting by name does not work with a Bluetooth microphone.
+- On Windows and Linux it understands spoken English only. Typed commands can be in any language your AI knows.
+- The name can be missed, above all "Vesper" without "Hey". Teaching it your voice should help, but this is new and little tested. On the Mac, starting by name does not work with a Bluetooth microphone.
 - Talk that is not for Vesper is ignored by the AI's judgement, so it can get that wrong.
 - One command works on one display: the one with the front window.
 - At most 400 visible controls of a window are read.
 - Without an Apple Development certificate, macOS asks for the permissions again after each rebuild.
+
+## Build it yourself
+The Mac version is the Swift files here and `./build.sh`. The Windows and Linux version is one Rust program in [`pc`](pc): `cd pc && cargo build --release` (on Ubuntu first `sudo apt install libasound2-dev pkg-config`), and `cargo test`.
 
 ## License
 Vesper is source-available: you may use, change and share it for free, but not sell it. The exact terms are the MIT License plus the Commons Clause, in [LICENSE](LICENSE). The first published versions, up to commit a7156f5, were under the plain MIT License and stay that way.

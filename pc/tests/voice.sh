@@ -5,8 +5,8 @@ cd "$(dirname "$0")" || exit 1
 V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 if [ "$(uname -s)" = Linux ]; then
-  export XDG_DATA_HOME=${XDG_DATA_HOME:-$OUT/data}; DATA=$XDG_DATA_HOME/vesper
-  speak() { flite -voice slt -t "$2" -o "$OUT/$1.wav"; }
+  DATA=${XDG_DATA_HOME:-$HOME/.local/share}/vesper
+  speak() { pico2wave -l en-US -w "$OUT/$1.wav" "$2"; }
   own() { echo "$1"; }
 else
   DATA="$LOCALAPPDATA/Vesper"
@@ -25,10 +25,10 @@ check "wakes up when it is called" 'grep -qi "^heard: .*open the calculator" "$O
 check "sleeps on when it is not" 'grep -q "the name was not heard" "$OUT/other.txt"'
 "$V" hear "$OUT/long.wav" Sara > "$OUT/long.txt" 2>&1
 check "hears a longer sentence" 'grep -qi "^heard: .*tell her that the meeting starts at ten" "$OUT/long.txt"'
-mkdir -p "$OUT/نماذج é" && cp "$DATA"/models/en-1/* "$OUT/نماذج é/"
-VESPER_MODELS=$(own "$OUT/نماذج é") "$V" hear "$OUT/name.wav" > "$OUT/letters.txt" 2>&1
+mkdir -p "$DATA/نماذج é" && cp "$DATA"/models/en-1/* "$DATA/نماذج é/"
+VESPER_MODELS=$(own "$DATA/نماذج é") "$V" hear "$OUT/name.wav" > "$OUT/letters.txt" 2>&1
 check "reads the model from a folder with special letters" 'grep -qi "^heard: .*open the calculator" "$OUT/letters.txt"'
-rm -r "$OUT/نماذج é"
+rm -r "$DATA/نماذج é"
 grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters}.txt
 
 # the running app
