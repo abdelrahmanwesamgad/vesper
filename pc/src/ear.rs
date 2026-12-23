@@ -414,10 +414,11 @@ const THREADS: i32 = 2;
 /// Phones, boost, threshold. The greeting is wanted: "vespa" alone is an ordinary word.
 /// Measured with 6 voices, quiet, noisy and far away: heard in 48 of 48 recordings, and once in 27 minutes of other talk.
 /// With the library's 4 paths it was 34 of 48, with 8 paths 43, and far away in a noisy room 34.
-const KEYWORDS: &str = "HH EY1 V EH1 S P ER0 :3.0 #0.1 @HEY_VESPER
-HH AY1 V EH1 S P ER0 :3.0 #0.1 @HI_VESPER
-OW2 K EY1 V EH1 S P ER0 :3.0 #0.1 @OK_VESPER
-V EH1 S P ER0 S T AA1 P :3.0 #0.1 @VESPER_STOP
+/// Right after other talk: 45 of 48 with a threshold of 0.1, 48 with 0.05, and as often woken by other talk. Lower brings nothing more.
+const KEYWORDS: &str = "HH EY1 V EH1 S P ER0 :3.0 #0.05 @HEY_VESPER
+HH AY1 V EH1 S P ER0 :3.0 #0.05 @HI_VESPER
+OW2 K EY1 V EH1 S P ER0 :3.0 #0.05 @OK_VESPER
+V EH1 S P ER0 S T AA1 P :3.0 #0.05 @VESPER_STOP
 ";
 
 impl Models {
