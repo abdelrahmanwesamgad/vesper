@@ -144,7 +144,7 @@ Actions run in order, then you see the new screen; ids from an earlier SCREEN ar
 - click: target = element id from SCREEN. click_xy: x,y on the attached screenshot (only when no element fits).
 - type: text is typed into the focused field. key: text like "return", "cmd+n", "tab", "esc",
   "volumeup", "volumedown", "mute", "unmute", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack".
-- wait: give a page or app time to load.
+- wait: give an app time to react. open_url needs none: the next step waits for the page by itself.
 - scroll: text = "down" or "up", one screenful of the window in front.
 - highlight: circle an element (target) or point (x,y, else 0,0) WITHOUT clicking, with an arrow and a label (text = 1 to 5
   words). It lands exactly on elements in SCREEN, so prefer it over draw and label for those. Use it when the user asks
@@ -466,6 +466,64 @@ func parseKey(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     return (code, flags)
 }
 
+/// The web page in the front window of an app; nil without one. loaded is nil when the browser does not tell.
+func webPage(_ pid: pid_t = keyboardPid()) -> (url: String, loaded: Bool?)? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) // Chrome shows no page without it
+    guard let window = attr(app, kAXFocusedWindowAttribute) else { return nil }
+    var queue = [window as! AXUIElement], next = 0
+    let limit = Date().addingTimeInterval(0.2)
+    while next < queue.count, next < 400, Date() < limit {
+        let e = queue[next]
+        next += 1
+        if attr(e, kAXRoleAttribute) as? String == "AXWebArea" { return ((attr(e, "AXURL") as? URL)?.absoluteString ?? "", attr(e, "AXLoaded") as? Bool) }
+        queue += attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+    return nil
+}
+/// A page that was just opened. Only the next step waits for it, so a command that ends with opening a page answers at once.
+final class Opening {
+    private var from: (url: String, to: String, browser: String, at: Date)?
+    private let lock = NSLock()
+    /// Call before opening. The browser is watched, not the app in front: it may still show an old page behind that app.
+    func begin(_ url: URL) {
+        let browser = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier } ?? ""
+        let old = Opening.pid(browser).flatMap { webPage($0)?.url } ?? ""
+        lock.lock()
+        from = (old, url.absoluteString, browser, Date())
+        lock.unlock()
+    }
+    private static func pid(_ browser: String) -> pid_t? { NSRunningApplication.runningApplications(withBundleIdentifier: browser).first?.processIdentifier }
+    /// true if there was a page to wait for.
+    func wait(until stop: () -> Bool) -> Bool {
+        lock.lock()
+        let page = from
+        from = nil
+        lock.unlock()
+        guard let page, Date().timeIntervalSince(page.at) < 6 else { return false }
+        while !stop() {
+            let pid = Opening.pid(page.browser), t = Date().timeIntervalSince(page.at)
+            if pid == keyboardPid() || t > 3.5, Opening.ready(pid.flatMap { webPage($0) }, from: page.url, to: page.to, after: t) { break }
+            usleep(60_000)
+        }
+        return true
+    }
+    /// Another address that has loaded. A slow site leaves the old page or an empty tab there for a while; opening the same address again gets a moment.
+    static func ready(_ now: (url: String, loaded: Bool?)?, from old: String, to: String, after t: TimeInterval) -> Bool {
+        if t > 6 { return true }
+        guard let now, !now.url.isEmpty, !now.url.hasPrefix("about:") else { return t > 3.5 }
+        if now.loaded == false { return false }
+        if now.url == old { return t > (plain(old) == plain(to) ? 0.8 : 3.5) }
+        return t > 0.8 || (now.loaded == true && t > 0.2)
+    }
+    /// The address without what often differs for the same page.
+    private static func plain(_ url: String) -> String {
+        let page = url.split(separator: "#").first.map(String.init) ?? ""
+        return page.replacingOccurrences(of: "^https?://(www\\.)?|/$", with: "", options: .regularExpression).lowercased()
+    }
+}
+let opening = Opening()
+
 /// ok = false means it did not work; note goes to the history and the status line.
 func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ corner: CGPoint = .zero) -> (ok: Bool, note: String) {
     let spot = CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
@@ -489,8 +547,8 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         return inFront() ? (true, "opened \(a.text)") : (false, "\(a.text) did not come to the front")
     case "open_url":
         guard let url = URL(string: a.text), ["http", "https"].contains(url.scheme ?? "") else { return (false, "bad url") }
+        opening.begin(url)
         NSWorkspace.shared.open(url)
-        usleep(800_000)
         return (true, "opened \(a.text)")
     case "click":
         guard elements.indices.contains(a.target) else { return (false, "no element \(a.target)") }
@@ -522,7 +580,11 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         }
         usleep(60_000)
         return (true, "pressed \(a.text)")
-    case "wait": usleep(800_000); return (true, "waited")
+    case "wait":
+        usleep(800_000)
+        let until = Date().addingTimeInterval(5)
+        while webPage()?.loaded == false, !cancel.isSet, Date() < until { usleep(100_000) }
+        return (true, "waited")
     case "scroll":
         let down = a.text.lowercased() != "up"
         // the wheel goes to whatever is under the pointer, so aim at the front window
@@ -930,6 +992,8 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if released, cancel.isSet { return "Stopped." }
         if gate?.dropped == true { return "" }
         for more in inbox.take() { command += " Then the user said: \(more)" }
+        func interrupted() -> Bool { cancel.isSet || !inbox.isEmpty || gate?.dropped == true }
+        _ = opening.wait(until: interrupted)
         RunLoop.current.run(until: Date().addingTimeInterval(0.02)) // refreshes frontmostApplication
         let screen = readScreen(), area = activeDisplay()
         var place = keyboardPid()
@@ -945,12 +1009,18 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         \(screen.text)
         """
         if released, history.isEmpty { status("thinking…") } // later lines were already shown
-        var announced: String?, cancelled = false, acted = false, failed: String?
+        var announced: String?, cancelled = false, acted = false, opened = false, failed: String?
         let plan: Plan?
         func ask() throws -> Plan? {
             try Codex.shared.plan(prompt, image: image, talk: talk, abandoned: { gate?.dropped == true || cancel.isSet }) { a in
                 if !go() { return false }
+                if a.kind != "open_url", opening.wait(until: interrupted) { place = keyboardPid() }
                 if cancel.isSet || !inbox.isEmpty { return false }
+                if opened, ["click", "click_xy", "highlight"].contains(a.kind) { // that place is from the page before
+                    failed = "the page changed, look at the new one"
+                    history.append("NOT done: \(a.kind) after open_url, \(failed!)")
+                    return false
+                }
                 // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
                 if a.kind == "confirm" { announced = a.text; return true }
                 let at = frontPlace(), step = nextStep(a, screen.elements, area.origin)
@@ -964,6 +1034,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     return false
                 }
                 acted = true
+                opened = opened || a.kind == "open_url"
                 let r = perform(a, screen.elements, cancel, area.origin)
                 place = keyboardPid()
                 history.append(oneLine(r.ok ? r.note : "FAILED: " + r.note))
@@ -1857,6 +1928,12 @@ func selftest() {
     precondition(pickApp("settings", apps) == nil && pickApp("studio", apps) == nil && pickApp("reader", apps) == nil && pickApp("rome", apps) == nil)
     precondition(instant("افتح الحاسبة")!.0.text == "Calculator" && instant("افتح الحاسبة")!.1 == "تم." && instant("افتح الآلة الحاسبة.")!.0.text == "Calculator")
     precondition(instant("\u{200F}افتح الحاسبة")!.0.text == "Calculator" && instant("go to store") == nil && muteWord("Mute ") == true && muteWord("m") == nil)
+    func ready(_ url: String?, _ loaded: Bool?, _ t: Double, from: String = "http://a.co/x", to: String = "b.co") -> Bool {
+        Opening.ready(url.map { ($0, loaded) }, from: from, to: to, after: t)
+    }
+    precondition(ready("http://b.co", true, 0.3) && !ready("http://b.co", false, 2) && ready("http://b.co", false, 7) && ready("http://b.co", nil, 1))
+    precondition(!ready("http://a.co/x", true, 2.5) && ready("http://a.co/x", true, 4) && ready("http://a.co/x", true, 1, to: "https://www.a.co/x/#top"))
+    precondition(!ready(nil, nil, 2.5) && !ready("", true, 2.5) && !ready("about:blank", true, 2.5) && ready(nil, nil, 4))
     precondition(instant("open the calculator")!.0.text == "Calculator" && instant("open") == nil && instant("open Finder")!.0.text == "Finder")
     precondition(instant("Volume up.")!.0.text == "volumeup" && instant("Mute!")!.0.text == "mute" && instant("play some jazz") == nil)
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)

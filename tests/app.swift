@@ -10,7 +10,8 @@ func at(_ e: AXUIElement, _ n: String) -> CFTypeRef? { var v: CFTypeRef?; AXUIEl
 func text(_ e: AXUIElement, _ n: String) -> String { at(e, n) as? String ?? "" }
 func all(_ e: AXUIElement) -> [AXUIElement] { [e] + (at(e, "AXChildren") as? [AXUIElement] ?? []).flatMap(all) }
 func inside(_ app: String) -> [AXUIElement] {
-    NSWorkspace.shared.runningApplications.filter { $0.localizedName == app || $0.bundleURL?.lastPathComponent == app + ".app" }.flatMap { a in
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02)) // or the list of running apps never changes
+    return NSWorkspace.shared.runningApplications.filter { $0.localizedName == app || $0.bundleURL?.lastPathComponent == app + ".app" }.flatMap { a in
         (at(AXUIElementCreateApplication(a.processIdentifier), "AXWindows") as? [AXUIElement] ?? []).flatMap(all)
     }
 }
@@ -128,5 +129,15 @@ if let bold = inside("Safari").first(where: { text($0, "AXRole") == "AXButton" &
         expect(cross() == nil, "the drawing is gone")
     }
 } else { expect(false, "found the Bold button") }
+
+// the step after opening a page waits for it, also when it takes 2 s to answer, and presses the button on it
+for p in ["fast", "slow"] {
+    if p == "slow" { _ = try? Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-a", "Finder"]) } // Safari keeps the page before behind it
+    sleep(2)
+    command(p)
+    expect(answer("Allow")?.contains(p) == true, "asks before a local address: \(p)")
+    let since = Date(), done = wait(12) { page("pressed \(p)") ? true : nil } == true
+    expect(done, String(format: "the \(p) page is used, %.1f s after Allow", Date().timeIntervalSince(since)))
+}
 print(bad ? "" : "all as expected")
 exit(bad ? 1 : 0)
