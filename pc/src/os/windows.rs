@@ -146,6 +146,8 @@ fn wide(buffer: &[u16]) -> String {
 }
 /// The kind of window that Store apps and the panels of Windows itself draw in.
 const CORE: &str = "Windows.UI.Core.CoreWindow";
+/// The frame around an app from the store.
+const FRAME: &str = "ApplicationFrameWindow";
 
 fn class_of(h: isize) -> String {
     let mut b = [0u16; 256];
@@ -272,7 +274,7 @@ fn program(h: isize) -> (String, String) {
     static NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
     let mut pid = pid_of(h);
     // Store apps sit in a frame that another program owns
-    let framed = class_of(h) == "ApplicationFrameWindow";
+    let framed = class_of(h) == FRAME;
     if framed && let Some(core) = child_windows(h).into_iter().find(|&c| class_of(c) == CORE) {
         pid = pid_of(core);
     }
@@ -1013,7 +1015,7 @@ fn strokes(c: char, out: &mut Vec<INPUT>) {
     }
 }
 
-/// The text field of the new Notepad. Letters that wait in its queue all become the last one, so it gets each in a message of its own.
+/// The text field of the new Notepad. It mixes up letters that wait in its queue, as keys and as messages: it gets the text as a whole.
 const NOTEPAD_FIELD: &str = "RichEditD2DPT";
 
 /// The window that gets the keys.
@@ -1037,11 +1039,11 @@ fn keys_taken(h: isize) {
     let _ = unsafe { AttachThreadInput(me, app, false) };
 }
 
-fn letters_to(h: isize, text: &[char]) -> bool {
-    text.iter().all(|&c| {
-        let c = if c == '\n' { '\r' } else { c };
-        c.encode_utf16(&mut [0; 2]).iter().all(|&unit| unsafe { PostMessageW(Some(hwnd(h)), WM_CHAR, WPARAM(unit as usize), LPARAM(1)) }.is_ok())
-    })
+/// Puts text where the cursor of a text field is, as one step for undo. When this returns it is there.
+fn put_into(h: isize, text: &str) -> bool {
+    const EM_REPLACESEL: u32 = 0xC2;
+    let text = HSTRING::from(text.replace('\n', "\r"));
+    unsafe { SendMessageTimeoutW(hwnd(h), EM_REPLACESEL, WPARAM(1), LPARAM(text.as_ptr() as isize), SMTO_ABORTIFHUNG, 2000, None) }.0 != 0
 }
 
 /// How many letters `type_text` should get at a time: between two pieces Vesper can be stopped.
@@ -1073,9 +1075,11 @@ pub fn type_text(text: &str) -> Result<String, String> {
     }
     let start = foreground();
     let_go();
-    let field = Some(focus_window()).filter(|&h| class_of(h) == NOTEPAD_FIELD);
-    if let Some(h) = field {
-        keys_taken(h);
+    let done = || Ok(format!("typed {}", text.chars().take(60).collect::<String>()));
+    let field = focus_window();
+    if class_of(field) == NOTEPAD_FIELD {
+        keys_taken(field);
+        return if foreground() == start && put_into(field, &plain) { done() } else { Err(INTERRUPTED.into()) };
     }
     for some in plain.chars().collect::<Vec<_>>().chunks(8) {
         let mut events = vec![];
@@ -1083,13 +1087,13 @@ pub fn type_text(text: &str) -> Result<String, String> {
             strokes(c, &mut events);
         }
         // another app took the keyboard
-        if foreground() != start || !field.map_or_else(|| send(&events), |h| letters_to(h, some)) {
+        if foreground() != start || !send(&events) {
             return Err(INTERRUPTED.into());
         }
         sleep(Duration::from_millis(8));
     }
     sleep(Duration::from_millis(40));
-    Ok(format!("typed {}", text.chars().take(60).collect::<String>()))
+    done()
 }
 
 /// Modifiers and key code of "ctrl+shift+t". None: not a key.
@@ -1369,13 +1373,20 @@ fn is_of(app: &App, h: isize) -> bool {
     belongs(app, &name, &exe, &title_of(h), &window_app_id(h))
 }
 
-/// The start menu, the quick settings and the like let nothing else come to the front while they are open.
+/// The start menu, the quick settings, the view of all windows and the like let nothing else come to the front while they are open.
 pub fn leave_panel() {
-    let open = || [CORE, "ControlCenterWindow"].contains(&class_of(foreground()).as_str());
+    let front = || class_of(foreground());
+    wait(500, || front() != "ForegroundStaging"); // between two windows
+    let open = || [CORE, "ControlCenterWindow", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame"].contains(&front().as_str());
     // a click elsewhere closes them too, a moment later: Esc would then reach the window behind
     if open() && !wait(250, || !open()) {
-        chord(&[], 0x1B);
-        wait(500, || !open());
+        // one that is still sliding in does not hear it
+        for _ in 0..3 {
+            chord(&[], 0x1B);
+            if wait(1000, || !open()) {
+                return;
+            }
+        }
     }
 }
 
@@ -1405,7 +1416,7 @@ fn shell_open(what: String) -> bool {
     shell(Duration::from_secs(5), move || unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(what), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) }.0 as isize > 32).unwrap_or(true)
 }
 
-/// Brings its window to the front, or starts it. Returns when it has the keyboard, after 8 s at the latest.
+/// Brings its window to the front, or starts it. Returns when it has the keyboard, after 11 s at the latest.
 pub fn open_app(app: &App) -> Result<String, String> {
     let opened = format!("opened {}", app.name);
     let missed = format!("{} did not come to the front", app.name);
@@ -1428,7 +1439,8 @@ pub fn open_app(app: &App) -> Result<String, String> {
             let h = foreground();
             // a window that was not there before is the new app, whatever it calls itself
             let new = h != 0 && !before.contains(&h) && start.elapsed() > Duration::from_secs(1) && app_windows().contains(&h);
-            if h != 0 && (new || is_of(&wanted, h)) {
+            // one that Windows still hides loses the front again
+            if h != 0 && !cloaked(h) && (new || is_of(&wanted, h)) {
                 return true;
             }
             if let Some(w) = app_windows().into_iter().find(|&w| !before.contains(&w) && is_of(&wanted, w)) {
@@ -1437,6 +1449,9 @@ pub fn open_app(app: &App) -> Result<String, String> {
             false
         })
     });
+    // an app from the store gets its content later than its frame
+    let h = foreground();
+    wait(3000, || class_of(h) != FRAME || child_windows(h).iter().any(|&c| class_of(c) == CORE));
     sleep(Duration::from_millis(150));
     if there == Some(true) { Ok(opened) } else { Err(missed) }
 }

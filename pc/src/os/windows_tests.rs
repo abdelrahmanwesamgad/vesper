@@ -38,10 +38,15 @@ fn apps_open_over_the_panels_of_windows() {
         let before = foreground();
         chord(held, key);
         let came = wait(4000, || foreground() != before && foreground() != 0);
+        sleep(Duration::from_millis(1000)); // it slides in
         println!("{panel}: {came}, {:?} in front", class_of(foreground()));
         assert!(came || panel != "start menu");
         println!("{:?}", open_app(&app("Notepad")));
-        assert_eq!(front().app, "Notepad");
+        // it stays there, too
+        for _ in 0..2 {
+            assert_eq!(front().app, "Notepad", "{panel}");
+            sleep(Duration::from_millis(700));
+        }
     }
     press("alt+f4").unwrap();
 }
@@ -111,9 +116,17 @@ fn notepad_gets_every_letter() {
 #[ignore]
 fn calculator_is_pressed_by_its_buttons() {
     open("Calculator");
-    let screen = read();
+    let mut screen = read();
     // the calculator of Windows 11, and the old one of the server edition
     let old = screen.text.contains("Button \"7\"");
+    // its content comes some time after its window
+    wait(8000, || {
+        let ready = old || screen.text.contains("Button \"Seven\"");
+        if !ready {
+            screen = read();
+        }
+        ready
+    });
     for label in if old { ["7", "Add", "5", "Equals"] } else { ["Seven", "Plus", "Five", "Equals"] } {
         println!("{:?}", click(&element(&screen, "Button", label)).unwrap());
     }
