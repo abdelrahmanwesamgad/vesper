@@ -985,6 +985,21 @@ final class Item {
     let origin: CGPoint, lines: [String], reply: Bool  // text box
     let duration: Double
     var began: Date?
+    var group = 0 // a circle, its arrow and its label go away together
+    var bounds: CGRect {
+        if !lines.isEmpty { return CGRect(origin: origin, size: Item.size(lines)) }
+        let xs = points.map(\.x), ys = points.map(\.y)
+        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+    }
+    /// On the text box, or close to the line itself: the inside of a circle belongs to the app below.
+    func under(_ p: CGPoint) -> Bool {
+        if !lines.isEmpty { return bounds.contains(p) }
+        return zip(points, points.dropFirst()).contains { a, b in
+            let dx = b.x - a.x, dy = b.y - a.y, long = dx * dx + dy * dy
+            let along = long == 0 ? 0 : min(1, max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / long))
+            return hypot(p.x - a.x - along * dx, p.y - a.y - along * dy) < 8
+        }
+    }
     init(stroke raw: [CGPoint], color: NSColor, arrow: Bool) {
         let points = smooth(raw)
         self.points = points; self.color = color; self.arrow = arrow
@@ -1027,16 +1042,32 @@ final class Canvas {
     private var timer: Timer?
     private var generation = 0
     private var strokes = 0
+    private var groups = 0
+    private var watch: Timer?
+    /// The item the mouse is on, if it changed.
+    var hovering: (Item?) -> Void = { _ in }
 
-    func add(_ item: Item) {
+    func add(_ item: Item, with: Item? = nil) {
+        groups += 1
+        item.group = with?.group ?? groups
         items.append(item)
+        if watch == nil { watch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.look() } }
         if timer == nil { timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() } }
     }
-    func stroke(_ points: [CGPoint], arrow: Bool, color: String) {
-        add(Item(stroke: points, color: drawColor(color, strokes), arrow: arrow))
+    @discardableResult func stroke(_ points: [CGPoint], arrow: Bool, color: String, with: Item? = nil) -> Item {
+        let item = Item(stroke: points, color: drawColor(color, strokes), arrow: arrow)
+        add(item, with: with)
         strokes += 1
+        return item
     }
-    func clear() { items = []; generation += 1; strokes = 0; refresh() }
+    func clear() { items = []; generation += 1; strokes = 0; refresh(); look() }
+    func dismiss(_ item: Item) { items.removeAll { $0.group == item.group }; refresh(); look() }
+
+    private func look() {
+        if items.isEmpty { watch?.invalidate(); watch = nil }
+        let p = pointer()
+        hovering(items.last { $0.began != nil && $0.under(p) })
+    }
 
     /// A reply: a plain answer fades away; next to drawings it stays until the next command.
     func reply(_ text: String, at origin: CGPoint) {
@@ -1149,6 +1180,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     let micButton = NSButton(), actionButton = NSButton()
     var overlays: [NSWindow] = [] // one per display, click-through
     let canvas = Canvas()
+    let closer = Panel(contentRect: NSRect(x: 0, y: 0, width: 22, height: 22), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    var closing: Item?
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let engine = AVAudioEngine()
     let voice = AVSpeechSynthesizer()
@@ -1178,7 +1211,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         showLabel = { p, text in DispatchQueue.main.async { self.canvas.add(Item(text: text, at: p, reply: false)) } }
         showDraw = { arrow, points, color in DispatchQueue.main.async { self.canvas.stroke(points, arrow: arrow, color: color) } }
         hideOverlays = { hidden in
-            let work = { for w in self.overlays + [self.pet, self.pill, self.panel] { w.alphaValue = hidden ? 0 : 1 } }
+            let work = { for w in self.overlays + [self.pet, self.pill, self.panel, self.closer] { w.alphaValue = hidden ? 0 : 1 } }
             if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work); if hidden { usleep(80_000) } }
         }
 
@@ -1256,6 +1289,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         panel.contentView = blur
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in self?.closeBar() }
 
+        let x = NSButton(title: "✕", target: self, action: #selector(closeDrawing))
+        x.isBordered = false
+        x.setAccessibilityLabel("Remove this drawing")
+        x.contentTintColor = .white
+        x.font = .systemFont(ofSize: 11, weight: .bold)
+        x.frame = NSRect(x: 0, y: 0, width: 22, height: 22)
+        x.wantsLayer = true
+        x.layer?.backgroundColor = NSColor(white: 0.35, alpha: 1).cgColor
+        x.layer?.cornerRadius = 11
+        closer.contentView = x
+        closer.backgroundColor = .clear
+        closer.isOpaque = false
+        closer.hasShadow = false
+        closer.level = .screenSaver + 1
+        closer.isFloatingPanel = false
+        closer.hidesOnDeactivate = false
+        closer.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        canvas.hovering = { [weak self] in self?.offerClose($0) }
         coverDisplays()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.coverDisplays() }
         layout()
@@ -1640,6 +1691,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         }
     }
 
+    /// A small round ✕ at the top left of the drawing under the mouse. It stays on the way there.
+    func offerClose(_ item: Item?) {
+        if item == nil, let old = closing, canvas.items.contains(where: { $0 === old }), old.bounds.insetBy(dx: -16, dy: -16).contains(pointer()) { return }
+        if item === closing { return }
+        closing = item
+        guard let item else { closer.orderOut(nil); return }
+        let top = NSScreen.screens.first?.frame.maxY ?? 0, b = item.bounds
+        closer.setFrameOrigin(NSPoint(x: b.minX - 11, y: top - b.minY - 11))
+        closer.orderFrontRegardless()
+    }
+    @objc func closeDrawing() { if let item = closing { canvas.dismiss(item) } }
+
     /// The bat, the bar and the answer go to the display the user is working on.
     func comeHere() {
         let area = activeDisplay()
@@ -1661,12 +1724,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         }
         let n = canvas.items.filter { !$0.lines.isEmpty }.count
         let color = ["orange", "blue", "green", "red", "yellow"][n % 5]
-        canvas.stroke(Array(oval.dropLast()) + [oval[0]], arrow: false, color: color)
+        let circle = canvas.stroke(Array(oval.dropLast()) + [oval[0]], arrow: false, color: color)
         if text.isEmpty { return }
         let size = Item.size([text])
         let (label, start, end) = placeLabel(r, size, window ?? r, all, canvas.items.filter { !$0.lines.isEmpty }.map { CGRect(origin: $0.origin, size: Item.size($0.lines)) })
-        canvas.stroke([start, end], arrow: true, color: color)
-        canvas.add(Item(text: text, at: label, reply: false))
+        canvas.stroke([start, end], arrow: true, color: color, with: circle)
+        canvas.add(Item(text: text, at: label, reply: false), with: circle)
     }
 
     /// Called off the main thread; waits for the button.
@@ -1751,6 +1814,16 @@ func selftest() {
     let drawPlan = try! JSONDecoder().decode(Plan.self, from: Data(#"{"actions":[{"kind":"draw","target":"red","text":"arrow 1,1 9,9","x":0,"y":0},{"kind":"click","target":3,"text":"","x":0,"y":0}],"done":true,"say":"x"}"#.utf8))
     precondition(drawPlan.actions[0].color == "red" && drawPlan.actions[1].target == 3 && drawPlan.actions[1].color == "")
     precondition(drawColor("Red", 0) == .systemRed && drawColor("", 1) == .systemOrange && drawColor("nope", 6) == .systemYellow)
+    // the mouse is on a line, not inside the shape; one ✕ takes the shape, arrow and label together
+    let paper = Canvas()
+    let frame = [CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 50), CGPoint(x: 150, y: 150), CGPoint(x: 50, y: 150), CGPoint(x: 50, y: 50)]
+    let ring = paper.stroke(frame, arrow: false, color: "")
+    paper.add(Item(text: "here", at: CGPoint(x: 300, y: 80), reply: false), with: ring)
+    let other = paper.stroke([CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)], arrow: false, color: "")
+    precondition(ring.under(CGPoint(x: 150, y: 103)) && !ring.under(CGPoint(x: 100, y: 100)) && paper.items[1].under(CGPoint(x: 310, y: 90)))
+    precondition(other.under(CGPoint(x: 50, y: 5)) && !other.under(CGPoint(x: 120, y: 0)) && abs(ring.bounds.minX - 50) < 1)
+    paper.dismiss(ring)
+    precondition(paper.items.count == 1 && paper.items[0] === other)
     precondition(splitReply("one two three", limit: 7) == ["one two", "three"] && splitReply(String(repeating: "a", count: 9), limit: 4).count == 3)
     let square = [CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 10), CGPoint(x: 0, y: 10), CGPoint(x: 0, y: 0)]
     precondition(smooth(square).allSatisfy { min(abs($0.x), abs($0.x - 10), abs($0.y), abs($0.y - 10)) < 0.01 }) // corners stay sharp
