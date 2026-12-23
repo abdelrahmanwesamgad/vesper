@@ -538,7 +538,7 @@ impl Canvas {
             None => !i.reply,
             Some(n) => i.group == n,
         };
-        let Some(b) = self.items.iter().filter(|i| belongs(i)).fold(None, |all, i| Some(union(all, i.bounds()))) else { return None };
+        let b = self.items.iter().filter(|i| belongs(i)).fold(None, |all, i| Some(union(all, i.bounds())))?;
         let mut to = to.unwrap_or((b.x, b.y));
         // whole on the screen
         if self.size.0 > 0.0 && intersects(display, Rect::new(to.0, to.1, b.w, b.h)) {

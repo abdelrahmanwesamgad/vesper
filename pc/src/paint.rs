@@ -188,7 +188,7 @@ impl Ribbon {
     /// false: the line turns too sharply here (or starts elsewhere) for one outline.
     fn takes(&self, a: (f32, f32), b: (f32, f32)) -> bool {
         let n = self.points.len();
-        if n < 2 || n > RUN || self.points[n - 1] != a {
+        if !(2..=RUN).contains(&n) || self.points[n - 1] != a {
             return false;
         }
         let (u, v) = (towards(self.points[n - 2], a), towards(a, b));
@@ -373,7 +373,7 @@ pub fn changed(c: &Canvas, scale: f32, before: Instant, now: Instant) -> Option<
     let (x, y) = ((r.x * s - 1.0).floor().max(0.0), (r.y * s - 1.0).floor().max(0.0));
     let x1 = ((r.x + r.w) * s + 1.0).ceil().min((size.0 * s).round());
     let y1 = ((r.y + r.h) * s + 1.0).ceil().min((size.1 * s).round());
-    (x1 > x && y1 > y).then(|| (x as u32, y as u32, (x1 - x) as u32, (y1 - y) as u32))
+    (x1 > x && y1 > y).then_some((x as u32, y as u32, (x1 - x) as u32, (y1 - y) as u32))
 }
 
 const MAIN: (u8, u8, u8) = (0x8B, 0x6F, 0xE8);
@@ -606,11 +606,11 @@ fn pointer_on(picture: &mut Pixmap, tip: f32, click: f32, scale: f32) {
     let (x, y, h) = (tip + 20.0, tip + 27.0, 19.0);
     sheet.fill(rounded(x, y, name.width + 14.0, h, h / 2.0), main);
     sheet.text(f, &name, (x + 7.0, y - 0.5), cosmic_text::Color::rgb(255, 255, 255));
-    if click > 0.0 && click < 1.0 {
-        if let Some(ring) = circle(tip, tip, 20.0 * (0.2 + click)) {
-            let line = Stroke { width: 3.0 * (0.2 + click), ..Default::default() };
-            sheet.to.stroke_path(&ring, &solid(faded(main, 1.0 - click)), &line, t, None);
-        }
+    if click > 0.0 && click < 1.0
+        && let Some(ring) = circle(tip, tip, 20.0 * (0.2 + click))
+    {
+        let line = Stroke { width: 3.0 * (0.2 + click), ..Default::default() };
+        sheet.to.stroke_path(&ring, &solid(faded(main, 1.0 - click)), &line, t, None);
     }
 }
 
@@ -632,14 +632,15 @@ pub fn pointer_with_ring(click: f32, scale: f32) -> (Pixmap, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
     use std::time::Duration;
 
     fn drawing() -> Canvas {
         let mut c = Canvas::new((1440.0, 900.0), text_width);
-        let ring = |x: f64, y: f64, r: f64| (0..=12).map(|k| format!("{:.0},{:.0}", x + r * (k as f64 * 0.5236).cos(), y + r * (k as f64 * 0.5236).sin())).collect::<Vec<_>>().join(" ");
+        let ring = |x: f64, y: f64, r: f64| (0..=12).map(|k| format!("{:.0},{:.0}", x + r * (k as f64 * PI / 6.0).cos(), y + r * (k as f64 * PI / 6.0).sin())).collect::<Vec<_>>().join(" ");
         c.draw(&ring(230.0, 190.0, 70.0), "yellow", 1);
         for k in 0..8 {
-            let (s, k) = (k as f64 * 0.7854).sin_cos();
+            let (s, k) = (k as f64 * PI / 4.0).sin_cos();
             c.draw(&format!("{:.0},{:.0} {:.0},{:.0}", 230.0 + 90.0 * k, 190.0 + 90.0 * s, 230.0 + 130.0 * k, 190.0 + 130.0 * s), "yellow", 1);
         }
         c.draw("arrow 420,85 312,150", "yellow", 1);
@@ -710,7 +711,7 @@ mod tests {
         for (y, line) in back.data_mut().chunks_exact_mut(row).enumerate() {
             let f = y as f32 / rows as f32;
             let c = mix((0x2E, 0x2D, 0x6E), (0xD0, 0x99, 0x9C), f).to_color_u8();
-            line.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[c.red(), c.green(), c.blue(), 255]));
+            line.as_chunks_mut::<4>().0.iter_mut().for_each(|p| *p = [c.red(), c.green(), c.blue(), 255]);
         }
         back.draw_pixmap(0, 0, layer.as_ref(), &Default::default(), Transform::identity(), None);
         back.save_png(dir.join(name)).unwrap();
