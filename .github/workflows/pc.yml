@@ -48,6 +48,9 @@ jobs:
       - name: The whole of it with a pretend AI
         if: success() || failure()
         run: bash tests/whole.sh "$PWD/target/release/vesper.exe" "$VESPER_PICTURES"
+      - name: Speech
+        if: success() || failure()
+        run: bash tests/voice.sh "$PWD/target/release/vesper.exe" "$VESPER_PICTURES/voice"
       - name: What people download
         if: success() || failure()
         run: bash package/make.sh ../packages && bash package/test.sh ../packages
@@ -78,7 +81,7 @@ jobs:
             ~/.cargo/registry
             pc/target
           key: pc-${{ matrix.os }}-${{ hashFiles('pc/Cargo.lock') }}
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin flite pulseaudio pulseaudio-utils
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
       - run: cargo build --release --locked
@@ -97,6 +100,9 @@ jobs:
       - name: The whole of it with a pretend AI
         if: success() || failure()
         run: bash tests/desktop.sh bash tests/whole.sh "$PWD/target/release/vesper" "$VESPER_PICTURES"
+      - name: Speech
+        if: success() || failure()
+        run: bash tests/desktop.sh bash tests/voice.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/voice"
       - name: What people download
         if: success() || failure()
         run: bash package/make.sh ../packages && bash package/test.sh ../packages

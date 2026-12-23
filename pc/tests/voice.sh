@@ -1,0 +1,54 @@
+#!/bin/bash
+# Speech on the test machines, a computer voice says the commands: bash tests/voice.sh <vesper> <folder for recordings and answers>
+# The speech model comes from the release, as for everyone. On Linux the recordings also reach the running app through a pretend microphone.
+cd "$(dirname "$0")" || exit 1
+V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
+if [ "$(uname -s)" = Linux ]; then
+  export XDG_DATA_HOME=${XDG_DATA_HOME:-$OUT/data}; DATA=$XDG_DATA_HOME/vesper
+  speak() { flite -voice slt -t "$2" -o "$OUT/$1.wav"; }
+  own() { echo "$1"; }
+else
+  DATA="$LOCALAPPDATA/Vesper"
+  speak() { powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; \$f=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); \$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; \$s.SetOutputToWaveFile('$(cygpath -w "$OUT")\\$1.wav',\$f); \$s.Speak('$2'); \$s.Dispose()"; }
+  own() { cygpath -w "$1"; }
+fi
+speak name "Hey Vesper, open the calculator."
+speak other "Good morning. The weather is very nice today."
+speak long "Write a mail to Sara and tell her that the meeting starts at ten."
+
+"$V" hear "$OUT/name.wav" Calculator > "$OUT/name.txt" 2> "$OUT/fetch.txt"
+check "fetches the speech model and hears a command" 'grep -qi "^heard: .*open the calculator" "$OUT/name.txt"'
+"$V" hear "$OUT/name.wav" Calculator --doze > "$OUT/doze.txt" 2>&1
+check "wakes up when it is called" 'grep -qi "^heard: .*open the calculator" "$OUT/doze.txt"'
+"$V" hear "$OUT/other.wav" --doze > "$OUT/other.txt" 2>&1
+check "sleeps on when it is not" 'grep -q "the name was not heard" "$OUT/other.txt"'
+"$V" hear "$OUT/long.wav" Sara > "$OUT/long.txt" 2>&1
+check "hears a longer sentence" 'grep -qi "^heard: .*tell her that the meeting starts at ten" "$OUT/long.txt"'
+mkdir -p "$OUT/نماذج é" && cp "$DATA"/models/en-1/* "$OUT/نماذج é/"
+VESPER_MODELS=$(own "$OUT/نماذج é") "$V" hear "$OUT/name.wav" > "$OUT/letters.txt" 2>&1
+check "reads the model from a folder with special letters" 'grep -qi "^heard: .*open the calculator" "$OUT/letters.txt"'
+rm -r "$OUT/نماذج é"
+grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters}.txt
+
+# the running app
+echo '{"ai":"web","web_address":"http://127.0.0.1:9/v1","web_model":"none","by_name":true}' > "$DATA/settings.json"
+if [ "$(uname -s)" = Linux ]; then
+  pulseaudio --start --exit-idle-time=-1 2>/dev/null
+  pactl load-module module-null-sink sink_name=room > /dev/null && pactl set-default-source room.monitor
+fi
+"$V" > "$OUT/app.txt" 2>&1 & APP=$!
+sleep 7
+if [ "$(uname -s)" = Linux ]; then
+  paplay --device=room "$OUT/other.wav"; sleep 2
+  check "does nothing when people talk" '! grep -qi "calculator\|weather" "$DATA/vesper.log"'
+  paplay --device=room "$OUT/name.wav"; sleep 8
+  import -window root "$OUT/calculator.png"
+  check "opens the calculator when it hears that through the microphone" '"$V" screen 2>&1 | grep -q "Calculator"'
+else
+  check "says that there is no microphone" 'grep -q "speech: No microphone" "$DATA/vesper.log"'
+fi
+check "is still open" 'kill -0 $APP'
+kill $APP 2>/dev/null
+cp "$DATA/vesper.log" "$OUT/" 2>/dev/null
+exit $BAD

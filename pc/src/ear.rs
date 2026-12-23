@@ -1,5 +1,14 @@
 //! Microphone and speech recognition, on this computer only.
-use std::sync::mpsc::Sender;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{ErrorKind, FromSample, SizedSample};
+use sha2::{Digest, Sha256};
+use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
+use std::collections::{HashMap, VecDeque};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
@@ -13,19 +22,805 @@ pub enum Heard {
     Failed(String),
 }
 
-pub struct Ear;
+pub struct Ear {
+    send: Sender<Msg>,
+}
+
+enum Msg {
+    Listen(Vec<String>),
+    Doze(Vec<String>),
+    Next,
+    Stop,
+    Quit,
+    /// From the microphone with this number; an older one is not listened to.
+    Sound(u64, Vec<f32>),
+    Broken(u64, ErrorKind),
+}
 
 impl Ear {
     /// Opens the microphone at the first `listen`, not here.
-    pub fn new(_tell: Sender<Heard>) -> Ear {
-        Ear
+    pub fn new(tell: Sender<Heard>) -> Ear {
+        let (send, inbox) = channel();
+        let own = send.clone();
+        let failed = tell.clone();
+        if let Err(e) = std::thread::Builder::new().name("ear".into()).spawn(move || Worker::new(own, inbox, tell).run()) {
+            let _ = failed.send(Heard::Failed(format!("Vesper cannot listen: {e}")));
+        }
+        Ear { send }
     }
     /// Turns sound into words until `stop`. `hints`: names that are more likely (apps, buttons on the screen, Vesper).
-    pub fn listen(&self, _hints: Vec<String>) {}
+    pub fn listen(&self, hints: Vec<String>) {
+        let _ = self.send.send(Msg::Listen(hints));
+    }
     /// Costs almost nothing: waits until something like "Hey Vesper" is said, then goes on by itself as after `listen`, from the
     /// name on, so no word of "Hey Vesper, open Notepad" is lost.
-    pub fn doze(&self, _hints: Vec<String>) {}
+    pub fn doze(&self, hints: Vec<String>) {
+        let _ = self.send.send(Msg::Doze(hints));
+    }
     /// The words so far are used up: what comes next is a new sentence. Loses no sound.
-    pub fn next(&self) {}
-    pub fn stop(&self) {}
+    pub fn next(&self) {
+        let _ = self.send.send(Msg::Next);
+    }
+    pub fn stop(&self) {
+        let _ = self.send.send(Msg::Stop);
+    }
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        let _ = self.send.send(Msg::Quit);
+    }
+}
+
+// The thread: what is wanted, the microphone and the model.
+
+struct Worker {
+    own: Sender<Msg>,
+    inbox: Receiver<Msg>,
+    tell: Sender<Heard>,
+    /// None: stopped. Else (doze, hints).
+    want: Option<(bool, Vec<String>)>,
+    models: Option<Models>,
+    session: Option<Session>,
+    mic: Option<Mic>,
+    mics: u64,
+    heard_at: Instant,
+    retry_at: Instant,
+    told: bool,
+    quit: bool,
+}
+
+impl Worker {
+    fn new(own: Sender<Msg>, inbox: Receiver<Msg>, tell: Sender<Heard>) -> Worker {
+        let now = Instant::now();
+        Worker { own, inbox, tell, want: None, models: None, session: None, mic: None, mics: 0, heard_at: now, retry_at: now, told: false, quit: false }
+    }
+
+    fn run(mut self) {
+        while !self.quit {
+            let msg = match self.want {
+                None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(_) => self.inbox.recv_timeout(Duration::from_millis(500)),
+            };
+            match msg {
+                Ok(msg) => self.handle(msg),
+                // some devices just fall silent when they are taken away
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.mic.is_some() && self.heard_at.elapsed() > Duration::from_secs(3) {
+                        self.mic = None;
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            self.ensure();
+        }
+    }
+
+    fn handle(&mut self, msg: Msg) {
+        let tell = &self.tell;
+        let mut say = |h| {
+            let _ = tell.send(h);
+        };
+        match msg {
+            Msg::Listen(hints) => {
+                self.want = Some((false, hints));
+                self.session = None;
+                self.told = false;
+                self.retry_at = Instant::now();
+            }
+            Msg::Doze(hints) => {
+                match (&mut self.session, &self.models) {
+                    (Some(s), Some(_)) if s.dozing() => s.set_hints(&hints),
+                    _ => self.session = None,
+                }
+                self.want = Some((true, hints));
+            }
+            Msg::Next => {
+                if let (Some(s), Some(m)) = (&mut self.session, &self.models) {
+                    s.next(m);
+                }
+            }
+            Msg::Stop => {
+                if let (Some(s), Some(m)) = (&mut self.session, &self.models) {
+                    s.finish(m, &mut say); // the last words may still come
+                }
+                (self.want, self.session, self.mic) = (None, None, None);
+            }
+            Msg::Quit => self.quit = true,
+            Msg::Sound(id, pcm) => {
+                if self.mic.as_ref().is_some_and(|mic| mic.id == id) {
+                    self.heard_at = Instant::now();
+                    if let (Some(s), Some(m)) = (&mut self.session, &self.models) {
+                        s.feed(m, &pcm, &mut say);
+                    }
+                }
+            }
+            Msg::Broken(id, kind) => {
+                // the other kinds leave the stream running
+                if !matches!(kind, ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged) && self.mic.as_ref().is_some_and(|mic| mic.id == id) {
+                    self.mic = None;
+                }
+            }
+        }
+    }
+
+    /// Brings microphone, model and session to what is wanted.
+    fn ensure(&mut self) {
+        if self.want.is_none() || self.quit {
+            return;
+        }
+        // with the model on the disk the microphone opens first: what is said while it loads is not lost
+        if self.models.is_some() || folder().missing().is_empty() {
+            self.open();
+        }
+        if self.models.is_none() {
+            let mut tick = |part: f32| {
+                let _ = self.tell.send(Heard::Loading(part));
+                while let Ok(msg) = self.inbox.try_recv() {
+                    self.handle(msg);
+                }
+                !self.quit
+            };
+            match Models::load(&folder(), &mut tick) {
+                Ok(models) => self.models = Some(models),
+                Err(why) => {
+                    let _ = self.tell.send(Heard::Failed(why));
+                    (self.want, self.mic) = (None, None);
+                    return;
+                }
+            }
+            self.heard_at = Instant::now();
+            if self.want.is_none() {
+                return;
+            }
+            self.open();
+        }
+        let (Some((doze, hints)), Some(models), Some(mic)) = (&self.want, &self.models, &self.mic) else { return };
+        match &mut self.session {
+            Some(s) => s.set_rate(models, mic.rate),
+            None => self.session = Some(Session::new(models, hints, *doze, mic.rate)),
+        }
+    }
+
+    fn open(&mut self) {
+        if self.mic.is_some() || Instant::now() < self.retry_at {
+            return;
+        }
+        self.mics += 1;
+        match Mic::open(self.mics, &self.own) {
+            Ok(mic) => {
+                self.mic = Some(mic);
+                self.heard_at = Instant::now();
+                self.told = false;
+            }
+            Err(why) => {
+                self.retry_at = Instant::now() + Duration::from_secs(2);
+                if !std::mem::replace(&mut self.told, true) {
+                    let _ = self.tell.send(Heard::Failed(why));
+                }
+            }
+        }
+    }
+}
+
+struct Mic {
+    _stream: cpal::Stream,
+    rate: i32,
+    id: u64,
+}
+
+impl Mic {
+    fn open(id: u64, send: &Sender<Msg>) -> Result<Mic, String> {
+        let device = cpal::default_host().default_input_device().ok_or("No microphone was found. Plug one in and try again.")?;
+        let supported = device.default_input_config().map_err(mic_error)?;
+        let config = supported.config();
+        use cpal::SampleFormat as F;
+        let stream = match supported.sample_format() {
+            F::F32 => input::<f32>(&device, config, id, send.clone()),
+            F::F64 => input::<f64>(&device, config, id, send.clone()),
+            F::I16 => input::<i16>(&device, config, id, send.clone()),
+            F::I24 => input::<cpal::I24>(&device, config, id, send.clone()),
+            F::I32 => input::<i32>(&device, config, id, send.clone()),
+            F::U8 => input::<u8>(&device, config, id, send.clone()),
+            F::U16 => input::<u16>(&device, config, id, send.clone()),
+            other => return Err(format!("The microphone uses a sound format Vesper cannot read ({other:?}).")),
+        }
+        .map_err(mic_error)?;
+        stream.play().map_err(mic_error)?;
+        Ok(Mic { _stream: stream, rate: config.sample_rate as i32, id })
+    }
+}
+
+fn input<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, id: u64, send: Sender<Msg>) -> Result<cpal::Stream, cpal::Error>
+where
+    f32: FromSample<T>,
+{
+    let channels = (config.channels as usize).max(1);
+    let broken = send.clone();
+    device.build_input_stream(
+        config,
+        move |data: &[T], _: &cpal::InputCallbackInfo| {
+            let mono = data.chunks_exact(channels).map(|f| f.iter().map(|&s| <f32 as cpal::Sample>::from_sample(s)).sum::<f32>() / channels as f32);
+            let _ = send.send(Msg::Sound(id, mono.collect()));
+        },
+        move |e| {
+            let _ = broken.send(Msg::Broken(id, e.kind()));
+        },
+        None,
+    )
+}
+
+fn mic_error(e: cpal::Error) -> String {
+    match e.kind() {
+        ErrorKind::PermissionDenied if cfg!(windows) => "The microphone is not allowed. Turn it on in Settings, Privacy, Microphone, also for desktop apps.".into(),
+        ErrorKind::PermissionDenied => "The microphone is not allowed. Check the privacy and sound settings of your system.".into(),
+        ErrorKind::DeviceBusy => "The microphone is busy. Close the program that is using it and try again.".into(),
+        ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable => "No microphone was found. Plug one in and try again.".into(),
+        _ => format!("The microphone does not work: {e}"),
+    }
+}
+
+// The model files.
+
+const BASE: &str = "https://github.com/abdelrahmanwesamgad/vesper/releases/download/models-1/";
+
+/// Name, size, SHA-256.
+const FILES: [(&str, u64, &str); 9] = [
+    ("encoder.int8.onnx", 155_278_641, "aad87c04ae3a6332f14560f602b830bafa669e6d8f0db9879debc7c5071765c8"),
+    ("decoder.onnx", 11_309_084, "fd2ac10c5936a1411f7a68e669e8cfec882b17791dd2ca44ab9baf69bb8ab855"),
+    ("joiner.int8.onnx", 2_581_422, "82e88dad29301e29144565cd3b7347fa163f07ddb30ea60346b7c4c536adf4ba"),
+    ("tokens.txt", 59_240, "ad0df596d9cc60c90795409549ccf7d1c4f901bdc060dd6b2b067d9ef2fddfaf"),
+    ("bpe.vocab", 52_207, "577ff5270e755b74f0177ab0e8db6d65204f5cb6b2d55ca86610aad81ce91be1"),
+    ("kws-encoder.int8.onnx", 4_600_657, "2ca84d6bfe73e1ea3c9c49f600f7cad1c9ddd423c53c906b8bfe802444dd78d5"),
+    ("kws-decoder.onnx", 759_829, "63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21"),
+    ("kws-joiner.int8.onnx", 86_629, "190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1"),
+    ("kws-tokens.txt", 1_928, "2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0"),
+];
+
+struct Folder {
+    dir: PathBuf,
+    /// Ours to fill; else it is the user's and used as it is.
+    fetch: bool,
+}
+
+fn folder() -> Folder {
+    match std::env::var_os("VESPER_MODELS").filter(|d| !d.is_empty()) {
+        Some(dir) => Folder { dir: dir.into(), fetch: false },
+        None => Folder { dir: crate::os::data_dir().join("models").join("en-1"), fetch: true },
+    }
+}
+
+impl Folder {
+    fn missing(&self) -> Vec<(&'static str, u64, &'static str)> {
+        FILES
+            .into_iter()
+            // a folder of the user's own may hold another model under these names
+            .filter(|&(name, size, _)| !std::fs::metadata(self.dir.join(name)).is_ok_and(|m| m.is_file() && (!self.fetch || m.len() == size)))
+            .collect()
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn intact(path: &Path, size: u64, sha: &str) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let (mut hash, mut buf, mut total) = (Sha256::new(), vec![0; 1 << 16], 0);
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return total == size && hex(&hash.finalize()) == sha,
+            Ok(n) => {
+                hash.update(&buf[..n]);
+                total += n as u64;
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+/// `tick` gets the part that is there, 0 to 1, about 5 times a second; false stops.
+fn fetch(dir: &Path, base: &str, files: &[(&str, u64, &str)], total: u64, tick: &mut dyn FnMut(f32) -> bool) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("The folder for the speech model cannot be made: {e}"))?;
+    let mut done = total - files.iter().map(|f| f.1).sum::<u64>();
+    for &(name, size, sha) in files {
+        let part = dir.join(format!("{name}.part"));
+        let length = || std::fs::metadata(&part).map_or(0, |m| m.len());
+        let mut tries = 0;
+        loop {
+            if length() > size {
+                let _ = std::fs::remove_file(&part);
+            }
+            let mut failed = None;
+            if length() < size {
+                let mut curl = crate::ai::quiet_curl();
+                // relative names: curl on Windows loses letters like é in arguments, not in the folder it starts in
+                curl.current_dir(dir).args(["-fsSL", "--retry", "5", "--retry-delay", "2", "--connect-timeout", "20"]);
+                curl.args(["--speed-limit", "1000", "--speed-time", "60", "-C", "-", "-o"]).arg(format!("{name}.part")).arg(format!("{base}{name}"));
+                let mut child = curl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("The speech model cannot be downloaded: curl does not start ({e})."))?;
+                while matches!(child.try_wait(), Ok(None)) {
+                    if !tick((done + length().min(size)) as f32 / total as f32) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("The download was stopped.".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                let out = child.wait_with_output().map_err(|e| format!("The speech model cannot be downloaded: {e}"))?;
+                if !out.status.success() {
+                    eprintln!("speech model: {}", String::from_utf8_lossy(&out.stderr).trim());
+                    failed = Some(out.status.code());
+                }
+            }
+            tries += 1;
+            match failed {
+                None if intact(&part, size, sha) => break,
+                None => {
+                    let _ = std::fs::remove_file(&part);
+                    if tries == 2 {
+                        return Err("The downloaded speech model is damaged. Please try again later.".into());
+                    }
+                }
+                // the server cannot go on where the part ends: from the start
+                Some(Some(33 | 36)) if tries == 1 => {
+                    let _ = std::fs::remove_file(&part);
+                }
+                Some(Some(23)) => return Err("The speech model cannot be saved. Is the disk full?".into()),
+                Some(_) => return Err("The speech model could not be downloaded (about 175 MB, only once). Check the internet connection and try again.".into()),
+            }
+        }
+        std::fs::rename(&part, dir.join(name)).map_err(|e| format!("The speech model cannot be saved: {e}"))?;
+        done += size;
+        tick(done as f32 / total as f32);
+    }
+    Ok(())
+}
+
+struct Models {
+    rec: OnlineRecognizer,
+    kws: KeywordSpotter,
+}
+
+const SCORE: f32 = 1.5;
+const PATHS: i32 = 4;
+const THREADS: i32 = 2;
+/// Phones, boost, threshold. The greeting is wanted: "vespa" alone is an ordinary word.
+const KEYWORDS: &str = "HH EY1 V EH1 S P ER0 :2.0 #0.15 @HEY_VESPER
+HH AY1 V EH1 S P ER0 :2.0 #0.15 @HI_VESPER
+OW2 K EY1 V EH1 S P ER0 :2.0 #0.15 @OK_VESPER
+V EH1 S P ER0 S T AA1 P :2.0 #0.15 @VESPER_STOP
+";
+
+impl Models {
+    fn load(folder: &Folder, tick: &mut dyn FnMut(f32) -> bool) -> Result<Models, String> {
+        let missing = folder.missing();
+        if !missing.is_empty() {
+            if !folder.fetch {
+                return Err(format!("The speech model in {} is not complete: {} is missing.", folder.dir.display(), missing[0].0));
+            }
+            fetch(&folder.dir, BASE, &missing, FILES.iter().map(|f| f.1).sum(), tick)?;
+        }
+        Models::create(&folder.dir, KEYWORDS).ok_or_else(|| {
+            if folder.fetch {
+                // the sizes were right: look inside, so that the next try fetches what is broken
+                for (name, size, sha) in FILES {
+                    if !intact(&folder.dir.join(name), size, sha) {
+                        let _ = std::fs::remove_file(folder.dir.join(name));
+                    }
+                }
+            }
+            format!("The speech model in {} cannot be loaded.", folder.dir.display())
+        })
+    }
+
+    fn create(dir: &Path, keywords: &str) -> Option<Models> {
+        let file = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
+        let mut c = OnlineRecognizerConfig::default();
+        c.model_config.transducer.encoder = file("encoder.int8.onnx");
+        c.model_config.transducer.decoder = file("decoder.onnx");
+        c.model_config.transducer.joiner = file("joiner.int8.onnx");
+        c.model_config.tokens = file("tokens.txt");
+        c.model_config.modeling_unit = Some("bpe".into());
+        c.model_config.bpe_vocab = file("bpe.vocab");
+        c.model_config.num_threads = THREADS;
+        c.decoding_method = Some("modified_beam_search".into()); // hotwords need it
+        c.max_active_paths = PATHS;
+        c.hotwords_score = SCORE;
+        let mut k = KeywordSpotterConfig::default();
+        k.model_config.transducer.encoder = file("kws-encoder.int8.onnx");
+        k.model_config.transducer.decoder = file("kws-decoder.onnx");
+        k.model_config.transducer.joiner = file("kws-joiner.int8.onnx");
+        k.model_config.tokens = file("kws-tokens.txt");
+        k.keywords_buf = Some(keywords.into());
+        Some(Models { rec: OnlineRecognizer::create(&c)?, kws: KeywordSpotter::create(&k)? })
+    }
+}
+
+// Hints.
+
+const DIGITS: [&str; 10] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+/// What the model can spell of a name, or None. ':' and '#' can abort the process and one bad phrase drops the whole list.
+fn phrase(name: &str) -> Option<String> {
+    if name.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
+        return None;
+    }
+    let mut s = String::new();
+    for c in name.chars() {
+        match c {
+            'a'..='z' | 'A'..='Z' => s.push(c.to_ascii_uppercase()),
+            '0'..='9' => s.extend([" ", &DIGITS[c as usize - '0' as usize].to_ascii_uppercase(), " "]),
+            '\'' | '’' => s.push('\''),
+            _ => s.push(' '),
+        }
+    }
+    let words: Vec<&str> = s.split(' ').map(|w| w.trim_matches('\'')).filter(|w| !w.is_empty()).collect();
+    let s = words.join(" ");
+    (s.len() > 2 && s.len() <= 40 && words.len() <= 6).then_some(s)
+}
+
+/// "PowerPoint" -> "Power Point".
+fn apart(name: &str) -> String {
+    let mut out = String::new();
+    let mut small = false;
+    for c in name.chars() {
+        if small && c.is_uppercase() {
+            out.push(' ');
+        }
+        small = c.is_lowercase();
+        out.push(c);
+    }
+    out
+}
+
+/// One phrase a line, as the recognizer wants them.
+fn hotwords(hints: &[String]) -> String {
+    let mut list = vec!["VESPER".to_string(), "HEY VESPER".to_string()];
+    for name in hints {
+        for form in [phrase(name), phrase(&apart(name))].into_iter().flatten() {
+            if list.len() < 200 && !list.contains(&form) {
+                list.push(form);
+            }
+        }
+    }
+    list.join("\n")
+}
+
+/// From the letters of a name, run together, to the way it is written.
+fn names(hints: &[String]) -> HashMap<String, String> {
+    let mut out = HashMap::from([("vesper".to_string(), "Vesper".to_string())]);
+    for name in hints {
+        // "Notepad++" or "C#" must not take the place of "notepad" or "c"
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || " -_.'".contains(c)) {
+            continue;
+        }
+        let key: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '\'').map(|c| c.to_ascii_lowercase()).collect();
+        let said: String = key.chars().map(|c| c.to_digit(10).map_or(c.to_string(), |d| DIGITS[d as usize].into())).collect();
+        for key in [key, said] {
+            if key.len() > 2 {
+                out.entry(key).or_insert_with(|| name.trim().to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The recognizer's capitals as ordinary words.
+fn written(raw: &str, names: &HashMap<String, String>) -> String {
+    let plain: String = raw.replace("<unk>", " ").chars().map(|c| if c.is_ascii_alphanumeric() || c == '\'' { c.to_ascii_lowercase() } else { ' ' }).collect();
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        // the longest run of words that is a name
+        let found = (1..=5.min(words.len() - i)).rev().find_map(|n| names.get(&words[i..i + n].concat()).map(|name| (n, name.clone())));
+        let (n, word) = found.unwrap_or_else(|| {
+            let w = words[i];
+            (1, if w == "i" || w.starts_with("i'") { format!("I{}", &w[1..]) } else { w.to_string() })
+        });
+        out.push(word);
+        i += n;
+    }
+    out.join(" ")
+}
+
+// From sound to words. The microphone and `vesper hear` both come through here.
+
+/// Seconds of sound kept while dozing.
+const KEPT: f32 = 2.0;
+/// Seconds without a new word after which the stream starts again.
+const QUIET: f32 = 20.0;
+/// The name woke it but no word follows: it was something else.
+const NOTHING: f32 = 4.0;
+
+enum Mode {
+    Doze { stream: OnlineStream, ring: VecDeque<f32> },
+    Listen { stream: OnlineStream, woken: bool },
+}
+
+struct Session {
+    mode: Mode,
+    rate: i32,
+    hot: String,
+    names: HashMap<String, String>,
+    /// Words of this sentence that an earlier stream had.
+    before: String,
+    raw: String,
+    sent: String,
+    /// Samples since the last new word.
+    quiet: usize,
+    /// Sum of squares and count for the loudness.
+    level: (f32, usize),
+}
+
+impl Session {
+    fn new(models: &Models, hints: &[String], doze: bool, rate: i32) -> Session {
+        let hot = hotwords(hints);
+        let mode = if doze { Session::asleep(models) } else { Mode::Listen { stream: models.rec.create_stream_with_hotwords(&hot), woken: false } };
+        Session { mode, rate, hot, names: names(hints), before: String::new(), raw: String::new(), sent: String::new(), quiet: 0, level: (0.0, 0) }
+    }
+
+    fn asleep(models: &Models) -> Mode {
+        Mode::Doze { stream: models.kws.create_stream(), ring: VecDeque::new() }
+    }
+
+    fn dozing(&self) -> bool {
+        matches!(self.mode, Mode::Doze { .. })
+    }
+
+    fn set_hints(&mut self, hints: &[String]) {
+        (self.hot, self.names) = (hotwords(hints), names(hints));
+    }
+
+    /// Another microphone with another rate: the library ends the process if a stream sees two.
+    fn set_rate(&mut self, models: &Models, rate: i32) {
+        if rate == self.rate {
+            return;
+        }
+        self.rate = rate;
+        self.before.clone_from(&self.sent);
+        self.raw.clear();
+        match &mut self.mode {
+            Mode::Doze { .. } => self.mode = Session::asleep(models),
+            Mode::Listen { stream, .. } => *stream = models.rec.create_stream_with_hotwords(&self.hot),
+        }
+    }
+
+    fn seconds(&self, s: f32) -> usize {
+        (s * self.rate as f32) as usize
+    }
+
+    fn feed(&mut self, models: &Models, pcm: &[f32], tell: &mut dyn FnMut(Heard)) {
+        let kept = self.seconds(KEPT);
+        match &mut self.mode {
+            Mode::Doze { stream, ring } => {
+                ring.extend(pcm);
+                ring.drain(..ring.len().saturating_sub(kept));
+                stream.accept_waveform(self.rate, pcm);
+                let mut called = false;
+                while models.kws.is_ready(stream) {
+                    models.kws.decode(stream);
+                    if models.kws.get_result(stream).is_some_and(|r| !r.keyword.is_empty()) {
+                        called = true;
+                        break;
+                    }
+                }
+                if called {
+                    let sound: Vec<f32> = ring.iter().copied().collect();
+                    let stream = models.rec.create_stream_with_hotwords(&self.hot);
+                    stream.accept_waveform(self.rate, &sound);
+                    self.mode = Mode::Listen { stream, woken: true };
+                    (self.quiet, self.level) = (0, (0.0, 0));
+                    self.before.clear();
+                    self.raw.clear();
+                    self.sent.clear();
+                    self.decode(models, tell);
+                }
+            }
+            Mode::Listen { stream, .. } => {
+                stream.accept_waveform(self.rate, pcm);
+                let step = (self.rate as usize / 20).max(1);
+                for &x in pcm {
+                    self.level = (self.level.0 + x * x, self.level.1 + 1);
+                    if self.level.1 >= step {
+                        tell(Heard::Loudness(loudness((self.level.0 / step as f32).sqrt())));
+                        self.level = (0.0, 0);
+                    }
+                }
+                self.quiet += pcm.len();
+                self.decode(models, tell);
+                self.rest(models);
+            }
+        }
+    }
+
+    fn decode(&mut self, models: &Models, tell: &mut dyn FnMut(Heard)) {
+        let Mode::Listen { stream, .. } = &self.mode else { return };
+        let mut decoded = false;
+        while models.rec.is_ready(stream) {
+            models.rec.decode(stream);
+            decoded = true;
+        }
+        if !decoded {
+            return;
+        }
+        let raw = models.rec.get_result(stream).map(|r| r.text).unwrap_or_default();
+        if raw == self.raw {
+            return;
+        }
+        self.raw = raw;
+        let now = written(&self.raw, &self.names);
+        let all = [self.before.as_str(), &now].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+        if all != self.sent {
+            self.sent = all.clone();
+            self.quiet = 0;
+            tell(Heard::Words(all));
+        }
+    }
+
+    fn rest(&mut self, models: &Models) {
+        let Mode::Listen { stream, woken } = &self.mode else { return };
+        if *woken && self.sent.is_empty() && self.quiet > self.seconds(NOTHING) {
+            self.mode = Session::asleep(models);
+        } else if self.quiet > self.seconds(QUIET) {
+            models.rec.reset(stream);
+            self.before.clone_from(&self.sent);
+            self.raw.clear();
+            self.quiet = 0;
+        }
+    }
+
+    fn next(&mut self, models: &Models) {
+        if let Mode::Listen { stream, woken } = &mut self.mode {
+            models.rec.reset(stream); // keeps the sound not yet decoded and the hotwords
+            *woken = false;
+            self.before.clear();
+            self.raw.clear();
+            self.sent.clear();
+            self.quiet = 0;
+        }
+    }
+
+    /// No more sound comes: silence pushes the last word out.
+    fn finish(&mut self, models: &Models, tell: &mut dyn FnMut(Heard)) {
+        if let Mode::Listen { stream, .. } = &self.mode {
+            stream.accept_waveform(self.rate, &vec![0.0; self.seconds(0.6)]);
+            stream.input_finished();
+            self.decode(models, tell);
+        }
+    }
+}
+
+/// -50 dB is nothing, -10 dB is all; speech at a normal distance is near the middle.
+fn loudness(rms: f32) -> f32 {
+    ((20.0 * rms.max(1e-6).log10() + 50.0) / 40.0).clamp(0.0, 1.0)
+}
+
+/// `vesper hear`: a WAV file through the same code as the microphone, in pieces of 20 ms.
+pub fn hear_file(path: &str, hints: &[String], doze: bool, real: bool) -> Result<String, String> {
+    if !Path::new(path).is_file() {
+        return Err(format!("no such file: {path}"));
+    }
+    let wave = sherpa_onnx::Wave::read(path).ok_or("not a WAV file that can be read (16-bit mono)")?;
+    let mut shown = |part: f32| {
+        eprint!("\rfetching the speech model: {:.0} %", part * 100.0);
+        true
+    };
+    let loading = Instant::now();
+    let models = Models::load(&folder(), &mut shown)?;
+    println!("model loaded in {:.2} s", loading.elapsed().as_secs_f32());
+    let (rate, sound) = (wave.sample_rate(), wave.samples());
+    let mut session = Session::new(&models, hints, doze, rate);
+    let (start, mut computing, mut at) = (Instant::now(), Duration::ZERO, 0.0);
+    let mut last = String::new();
+    for piece in sound.chunks((rate as usize / 50).max(1)) {
+        at += piece.len() as f32 / rate as f32;
+        if real {
+            std::thread::sleep(Duration::from_secs_f32(at).saturating_sub(start.elapsed()));
+        }
+        let began = Instant::now();
+        let mut words = None;
+        session.feed(&models, piece, &mut |h| {
+            if let Heard::Words(w) = h {
+                words = Some(w);
+            }
+        });
+        computing += began.elapsed();
+        if let Some(w) = words {
+            println!("{at:6.2} s  (computed {:6.3} s)  {w}", computing.as_secs_f32());
+            last = w;
+        }
+    }
+    let began = Instant::now();
+    session.finish(&models, &mut |h| {
+        if let Heard::Words(w) = h {
+            println!("   end    (computed {:6.3} s)  {w}", (computing + began.elapsed()).as_secs_f32());
+            last = w;
+        }
+    });
+    computing += began.elapsed();
+    let slept = if session.dozing() { " (the name was not heard)" } else { "" };
+    Ok(format!("heard: {last}{slept}\n{at:.2} s of sound, computed in {:.3} s", computing.as_secs_f32()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn hints_are_what_the_model_can_spell() {
+        assert_eq!(phrase("Notepad++").as_deref(), Some("NOTEPAD"));
+        assert_eq!(phrase("7-Zip: a#b").as_deref(), Some("SEVEN ZIP A B"));
+        assert_eq!((phrase("الإعدادات"), phrase("José"), phrase("ab"), phrase("")), (None, None, None, None));
+        assert_eq!(hotwords(&list(&["PowerPoint", "Vesper"])), "VESPER\nHEY VESPER\nPOWERPOINT\nPOWER POINT");
+        let many: Vec<String> = (0..500).map(|i| format!("app{}", "x".repeat(i % 30) + &char::from(b'a' + (i % 26) as u8).to_string())).collect();
+        assert!(hotwords(&many).lines().count() <= 200);
+    }
+
+    #[test]
+    fn words_are_written_as_names_are() {
+        let names = names(&list(&["PowerPoint", "VS Code", "Notepad++", "1Password"]));
+        assert_eq!(written("HEY VESPER OPEN POWER POINT AND V S CODE", &names), "hey Vesper open PowerPoint and VS Code");
+        assert_eq!(written("OPEN NOTEPAD THEN ONE PASSWORD I'M DONE", &names), "open notepad then 1Password I'm done");
+        assert_eq!(written("", &names), "");
+    }
+
+    #[test]
+    fn loudness_moves_the_bat() {
+        assert!(loudness(0.0) == 0.0 && loudness(1.0) == 1.0 && (0.3..0.7).contains(&loudness(0.03)));
+    }
+
+    #[test]
+    fn fetches_only_whole_files() {
+        let dir = std::env::temp_dir().join(format!("vesper-ear-{}", std::process::id()));
+        let from = dir.join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        std::fs::write(from.join("a.bin"), &bytes).unwrap();
+        let sha = hex(&Sha256::digest(&bytes));
+        let base = format!("file:///{}/", from.display().to_string().replace('\\', "/").trim_start_matches('/'));
+        let to = dir.join("مجلد é");
+        let mut parts = vec![];
+        let good = [("a.bin", bytes.len() as u64, sha.as_str())];
+        fetch(&to, &base, &good, bytes.len() as u64, &mut |p| {
+            parts.push(p);
+            true
+        })
+        .unwrap();
+        assert!(std::fs::read(to.join("a.bin")).unwrap() == bytes && parts.last() == Some(&1.0));
+        // a part of it is there already
+        std::fs::rename(to.join("a.bin"), to.join("whole")).unwrap();
+        std::fs::write(to.join("a.bin.part"), &bytes[..70_000]).unwrap();
+        fetch(&to, &base, &good, bytes.len() as u64, &mut |_| true).unwrap();
+        assert!(std::fs::read(to.join("a.bin")).unwrap() == bytes);
+        std::fs::remove_file(to.join("a.bin")).unwrap();
+        let wrong = [("a.bin", bytes.len() as u64, "00")];
+        assert!(fetch(&to, &base, &wrong, bytes.len() as u64, &mut |_| true).unwrap_err().contains("damaged"));
+        assert!(!to.join("a.bin").exists() && !to.join("a.bin.part").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

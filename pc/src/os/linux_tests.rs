@@ -44,6 +44,50 @@ fn types_and_reads_back() {
     }
 }
 
+/// As `vesper do` works: the app is not running, no other window is open, the text comes in pieces as soon as it can.
+#[test]
+#[ignore]
+fn types_at_once_in_a_new_window() {
+    start().unwrap();
+    let x = x().unwrap();
+    let app = apps().into_iter().find(|a| a.name.eq_ignore_ascii_case("Mousepad")).unwrap();
+    let mut wrong = vec![];
+    for round in 0..4 {
+        let _ = Command::new("pkill").args(["-x", "mousepad"]).status();
+        assert!(wait_until(5000, || clients(x).is_empty()), "{:?}", open_apps());
+        let began = Instant::now();
+        let state = |what: &str| {
+            let at = x.conn.get_input_focus().unwrap().reply().unwrap().focus;
+            println!("{round} {:?} {what}: active {:x}, X focus {at:x}, {:?}", began.elapsed(), active_id(x), focus());
+        };
+        open_app(&app).unwrap();
+        state("open");
+        wait_until(4000, || focus().writing);
+        state("writing");
+        let mut seen = String::new();
+        let mut look = |what: &str| {
+            let now = read_screen().elements.into_iter().find(|e| e.role == "TextArea").map(|e| e.label).unwrap_or_default();
+            if now != seen {
+                println!("{round} {:?} {what}: the window has {now:?}", began.elapsed());
+                seen = now;
+            }
+        };
+        for piece in ["Hello from Vespe", "r, مرحبا 🙂"] {
+            type_text(piece).unwrap();
+            look("typed");
+        }
+        for _ in 0..20 {
+            sleep(ms(50));
+            look("later");
+        }
+        let text = typed();
+        if text != "Hello from Vesper, مرحبا 🙂" {
+            wrong.push(text);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 #[ignore]
 fn clicks_a_button_in_gtk3() {

@@ -251,10 +251,7 @@ fn has_keyboard(x: &X, window: u32) -> bool {
     false
 }
 fn wait_for_keyboard(x: &X, limit: u64) {
-    wait_until(limit, || match active_id(x) {
-        0 => true, // no window at all
-        id => has_keyboard(x, id),
-    });
+    wait_until(limit, || has_keyboard(x, active_id(x)));
 }
 /// Every window the window manager knows, the top one last.
 fn clients(x: &X) -> Vec<u32> {
@@ -1744,7 +1741,7 @@ fn wait_until(limit: u64, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// Brings its window to the front, or starts it. Returns when it has the keyboard, after 8 s at the latest.
+/// Brings its window to the front, or starts it. Returns when it has the keyboard, after 12 s at the latest.
 pub fn open_app(app: &App) -> Result<String, String> {
     let all = entries();
     let found = all.iter().find(|e| e.path == app.id).or_else(|| find_entry(all, &app.name));
@@ -1763,13 +1760,26 @@ pub fn open_app(app: &App) -> Result<String, String> {
         return opened;
     }
     let before = clients(x);
-    match before.iter().rev().find(|id| win(x, **id).is_some_and(|w| owns(e, &w.class))) {
-        Some(&id) => root_message(x, id, x.atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0])?,
+    let own = || clients(x).into_iter().rev().find(|id| win(x, *id).is_some_and(|w| owns(e, &w.class)));
+    let raise = |id| root_message(x, id, x.atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]);
+    match own() {
+        Some(id) => raise(id)?,
         None => start()?,
     }
     // a class that fits no name: a window that is new and has the keyboard is it
     let new = || !before.contains(&active_id(x)) && active(x).is_some_and(|w| w.pid != std::process::id());
-    if !wait_until(8000, || in_front() || new()) {
+    let mut there = None;
+    let came = wait_until(12_000, || {
+        // some window managers leave a new window behind the others
+        if let Some(id) = own()
+            && there.get_or_insert_with(Instant::now).elapsed() > ms(600)
+        {
+            there = Some(Instant::now());
+            let _ = raise(id);
+        }
+        in_front() || new()
+    });
+    if !came {
         return behind();
     }
     wait_for_keyboard(x, 3000);

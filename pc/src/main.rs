@@ -74,7 +74,12 @@ fn command(args: &[String]) -> Result<String, String> {
             println!("drawn: {}", stage.canvas.lock().unwrap_or_else(|e| e.into_inner()).in_words());
             reply.map(|_| String::new()).map_err(|_| String::new())
         }
-        _ => Err("usage: vesper [listen] | version | screen | step '<action as JSON>' | do \"<command>\" [--yes]".into()),
+        // a recording instead of the microphone
+        ["hear", file, ref rest @ ..] => {
+            let hints: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).flat_map(|a| a.split(',')).map(|h| h.trim().to_string()).collect();
+            ear::hear_file(file, &hints, rest.contains(&"--doze"), rest.contains(&"--real"))
+        }
+        _ => Err("usage: vesper [listen] | version | screen | step '<action as JSON>' | do \"<command>\" [--yes] | hear <file.wav> [names,...] [--doze] [--real]".into()),
     }
 }
 
