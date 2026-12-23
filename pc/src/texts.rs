@@ -46,7 +46,7 @@ pub fn language() -> &'static str {
 }
 
 /// The languages of `LANGUAGES` that Vesper understands when they are spoken.
-pub const SPOKEN: [&str; 7] = ["en", "de", "es", "fr", "it", "pt", "ru"];
+pub const SPOKEN: [&str; 8] = ["en", "ar", "de", "es", "fr", "it", "pt", "ru"];
 
 /// The language the user speaks to Vesper: English until another one is chosen, as the others need a big download.
 pub fn speech() -> &'static str {

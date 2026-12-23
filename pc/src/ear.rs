@@ -173,7 +173,7 @@ impl Worker {
         let now = crate::texts::speech();
         if self.models.as_ref().is_some_and(|m| m.speech != now) {
             self.session = None;
-            self.models.take_if(|m| (m.speech == "en") != (now == "en"));
+            self.models.take_if(|m| folders(m.speech)[1].dir != folders(now)[1].dir);
             self.models.iter_mut().for_each(|m| m.speech = now);
         }
     }
@@ -305,6 +305,7 @@ type File = (&'static str, u64, &'static str);
 
 const BASE: &str = "https://github.com/abdelrahmanwesamgad/vesper/releases/download/models-1/";
 const MANY_BASE: &str = "https://github.com/abdelrahmanwesamgad/vesper/releases/download/models-2/";
+const ARABIC_BASE: &str = "https://github.com/abdelrahmanwesamgad/vesper/releases/download/models-3/";
 
 /// Name, size, SHA-256: for spoken English.
 const ENGLISH: [File; 5] = [
@@ -322,12 +323,19 @@ const NAME: [File; 4] = [
     ("kws-tokens.txt", 1_928, "2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0"),
 ];
 
-/// For all other languages.
+/// For German, Spanish, French, Italian, Portuguese and Russian.
 const MANY: [File; 4] = [
     ("encoder.int8.onnx", 653312901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"),
     ("decoder.int8.onnx", 11845274, "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
     ("joiner.int8.onnx", 6355277, "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
     ("tokens.txt", 93939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+];
+
+const ARABIC: [File; 4] = [
+    ("encoder.int8.onnx", 131_091_387, "09f2c14a3f0fa3f99182d6129fe8eca74ca89826335047bebfcaa60ae9f3b13a"),
+    ("decoder.int8.onnx", 3_955_863, "396ec592952edb3cd129cda92c9e71ec5c47b51cb1e6cd9f631accc9a608789f"),
+    ("joiner.int8.onnx", 1_408_183, "0dd981f261e96cd111626a64e558f8978714c3244109674ba4604d4162b7deea"),
+    ("tokens.txt", 12_924, "b5d39b52143723e71d997ed5dd8a68aa5facbd0a7c84a47669f83b0033d33164"),
 ];
 
 struct Folder {
@@ -344,7 +352,11 @@ fn folders(speech: &str) -> [Folder; 2] {
         Some(dir) => Folder { dir: dir.into(), fetch: false, base, files },
         None => Folder { dir: crate::os::data_dir().join("models").join(name), fetch: true, base, files },
     };
-    let words = if speech == "en" { one("VESPER_MODELS", "en-1", BASE, &ENGLISH) } else { one("VESPER_MODELS_MANY", "many-1", MANY_BASE, &MANY) };
+    let words = match speech {
+        "en" => one("VESPER_MODELS", "en-1", BASE, &ENGLISH),
+        "ar" => one("VESPER_MODELS_ARABIC", "ar-1", ARABIC_BASE, &ARABIC),
+        _ => one("VESPER_MODELS_MANY", "many-1", MANY_BASE, &MANY),
+    };
     [one("VESPER_MODELS", "en-1", BASE, &NAME), words]
 }
 
