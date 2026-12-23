@@ -1851,6 +1851,8 @@ pub fn open(listen: bool) -> i32 {
     }));
     log(&format!("launched {}", env!("CARGO_PKG_VERSION")));
     let trouble = os::start().err();
+    #[cfg(target_os = "linux")]
+    os::ask_early();
     if let Some(why) = &trouble {
         log(why);
     }

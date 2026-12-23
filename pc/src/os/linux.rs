@@ -156,13 +156,15 @@ pub fn start() -> Result<(), String> {
         return Err("I can't reach the screen: DISPLAY is not set or the X server does not answer.".into());
     }
     bus().ok_or(NO_A11Y)?;
-    if wayland() {
-        if !portal::offered() {
-            return Err(WAYLAND.into());
-        }
+    if wayland() && !portal::offered() { Err(WAYLAND.into()) } else { Ok(()) }
+}
+
+/// Only for the app itself: on Wayland the desktop asks for the keyboard and the mouse now, not in the middle of the first
+/// command. A program that ends while this is going on would lose the permission.
+pub fn ask_early() {
+    if wayland() && portal::offered() {
         portal::begin();
     }
-    Ok(())
 }
 
 /// false when clicks and keys cannot reach other apps; the text says what the user must allow, and where.
@@ -1355,12 +1357,14 @@ fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
     done
 }
 
-/// The same on Wayland: only the letters of the keyboard as it is.
-fn type_through(door: &portal::Door, text: &str) -> Result<bool, String> {
-    if let Some(c) = text.chars().find(|c| !c.is_ascii()) {
-        return Err(format!("this app takes only the letters of an English keyboard from me, and “{c}” is not one of them"));
+/// The same on Wayland. What an English keyboard does not have goes in as a whole, through the clipboard.
+fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool, String> {
+    let now = front();
+    if !text.is_ascii() {
+        let terminal = crate::risk::is_terminal(&now.app);
+        return door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }).map(|()| true);
     }
-    let place = front().id;
+    let place = now.id;
     for (n, c) in text.chars().enumerate() {
         if n % 8 == 7 && front().id != place {
             return Ok(false);
@@ -2224,8 +2228,8 @@ fn shrink(pixels: &[u8], from: (usize, usize), to: (usize, usize)) -> Vec<u8> {
 
 /// JPEG of one display without Vesper's own windows, scaled so that one pixel is one point.
 pub fn screenshot(of: &Display) -> Option<Vec<u8>> {
-    let x = x()?;
     let a = of.area;
+    let Some(x) = x() else { return picture_through(of) };
     let (w, h) = (a.w as usize, a.h as usize);
     crate::win::cover(true);
     let image = x.conn.get_image(ImageFormat::Z_PIXMAP, x.root, a.x as i16, a.y as i16, w as u16, h as u16, !0).ok().and_then(|c| c.reply().ok());
@@ -2234,12 +2238,33 @@ pub fn screenshot(of: &Display) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || image.data.len() != w * h * 4 {
         return None;
     }
-    let size = ((a.w / of.scale.max(1.0)).round() as usize, (a.h / of.scale.max(1.0)).round() as usize);
-    let pixels = if size == (w, h) { image.data } else { shrink(&image.data, (w, h), size) };
-    let mut jpeg = vec![];
-    let encoder = jpeg_encoder::Encoder::new(&mut jpeg, 70);
-    encoder.encode(&pixels, size.0 as u16, size.1 as u16, jpeg_encoder::ColorType::Bgra).ok()?;
-    Some(jpeg)
+    jpeg(image.data, (w, h), of, jpeg_encoder::ColorType::Bgra)
+}
+
+fn jpeg(pixels: Vec<u8>, from: (usize, usize), of: &Display, colors: jpeg_encoder::ColorType) -> Option<Vec<u8>> {
+    let scale = of.scale.max(1.0);
+    let size = ((of.area.w / scale).round() as usize, (of.area.h / scale).round() as usize);
+    let pixels = if size == from { pixels } else { shrink(&pixels, from, size) };
+    let mut out = vec![];
+    jpeg_encoder::Encoder::new(&mut out, 70).encode(&pixels, size.0 as u16, size.1 as u16, colors).ok()?;
+    Some(out)
+}
+
+/// The same on Wayland: the desktop's picture shows all monitors, cut here to one of them.
+fn picture_through(of: &Display) -> Option<Vec<u8>> {
+    crate::win::cover(true);
+    let png = portal::picture();
+    crate::win::cover(false);
+    let all = tiny_skia::Pixmap::decode_png(&png?).ok()?;
+    let areas: Vec<Rect> = displays().iter().map(|d| d.area).collect();
+    let (left, top) = areas.iter().fold((f64::MAX, f64::MAX), |m, a| (m.0.min(a.x), m.1.min(a.y)));
+    let right = areas.iter().fold(f64::MIN, |m, a| m.max(a.x + a.w));
+    let zoom = all.width() as f64 / (right - left);
+    let a = of.area;
+    let (x, y) = (((a.x - left) * zoom).round() as usize, ((a.y - top) * zoom).round() as usize);
+    let (w, h) = (((a.w * zoom).round() as usize).min((all.width() as usize).checked_sub(x)?), ((a.h * zoom).round() as usize).min((all.height() as usize).checked_sub(y)?));
+    let pixels: Vec<u8> = all.data().chunks_exact(all.width() as usize * 4).skip(y).take(h).flat_map(|row| &row[x * 4..(x + w) * 4]).copied().collect();
+    (w > 0 && h > 0).then(|| jpeg(pixels, (w, h), of, jpeg_encoder::ColorType::Rgba))?
 }
 
 // ---------------------------------------------------------------- safety, start at login, folders

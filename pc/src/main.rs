@@ -67,11 +67,18 @@ fn command(args: &[String]) -> Result<String, String> {
             start()?;
             Ok(os::read_screen().text)
         }
-        ["step", json] => {
-            let action = serde_json::from_str(json).ok().and_then(|v| action::Action::from_json(&v));
-            let action = action.ok_or("not an action: {\"kind\":\"key\",\"text\":\"ctrl+n\"}")?;
+        // the screen as the AI gets it
+        ["picture", file] => {
             start()?;
-            run::step(&action, &Terminal::new(false))
+            let picture = os::screenshot(&os::display()).ok_or("there is no picture of this screen")?;
+            std::fs::write(file, picture).map(|_| String::new()).map_err(|e| e.to_string())
+        }
+        ["step", ref all @ ..] if !all.is_empty() => {
+            let read = |json: &&str| serde_json::from_str(json).ok().and_then(|v| action::Action::from_json(&v));
+            let actions = all.iter().map(read).collect::<Option<Vec<_>>>().ok_or("not an action: {\"kind\":\"key\",\"text\":\"ctrl+n\"}")?;
+            start()?;
+            let done: Result<Vec<_>, _> = actions.iter().map(|a| run::step(a, &Terminal::new(false))).collect();
+            done.map(|notes| notes.join("\n"))
         }
         ["do", said] | ["do", said, "--yes"] | ["do", "--yes", said] if said != "--yes" => {
             start()?;

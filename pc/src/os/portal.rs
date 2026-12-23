@@ -11,6 +11,9 @@ const NAME: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const REMOTE: &str = "org.freedesktop.portal.RemoteDesktop";
 const CAST: &str = "org.freedesktop.portal.ScreenCast";
+const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
+/// The kinds under which apps ask for a text.
+const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
 
 const ASKING: &str = "Your desktop is asking whether Vesper may use the keyboard and the mouse. Answer it, then ask me again.";
 const REFUSED: &str = "I may not use the keyboard and the mouse: your desktop asked, and the answer was no. Ask me again and it will ask once more.";
@@ -25,6 +28,57 @@ pub struct Door {
     session: OwnedObjectPath,
     /// the monitor the user shared: its number, and its size in the units the mouse is moved in
     monitor: Option<(u32, (i32, i32))>,
+    /// None if the desktop does not share it
+    board: Option<Arc<Board>>,
+}
+
+/// What lies on a clipboard: the same thing in several kinds.
+type Content = HashMap<String, Arc<[u8]>>;
+
+/// The clipboard, for letters that the keyboard does not have.
+#[derive(Default)]
+struct Board {
+    /// what Vesper has put there
+    ours: Mutex<Content>,
+    /// what was there before Vesper started to type, and the number of the last piece that went in
+    before: Mutex<(Option<Content>, u32)>,
+    /// the kinds that another app has put there
+    theirs: Mutex<Vec<String>>,
+    /// how often an app has fetched ours
+    fetched: AtomicU32,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Answers the apps that paste, as long as the permission lasts.
+async fn serve(conn: zbus::Connection, session: OwnedObjectPath, board: Arc<Board>, mut signals: zbus::proxy::SignalStream<'static>) {
+    while let Some(message) = signals.next().await {
+        match message.header().member().map(|m| m.as_str()) {
+            Some("SelectionOwnerChanged") => {
+                let Ok((_, mut about)) = message.body().deserialize::<(OwnedObjectPath, Answer)>() else { continue };
+                if about.remove("session_is_owner").and_then(|o| bool::try_from(o).ok()) != Some(true) {
+                    let kinds = about.remove("mime_types").map(|k| k.try_clone().ok().and_then(|k| k.try_into().ok()).or_else(|| <(Vec<String>,)>::try_from(k).ok().map(|k| k.0)));
+                    *lock(&board.theirs) = kinds.flatten().unwrap_or_default();
+                }
+            }
+            Some("SelectionTransfer") => {
+                let Ok((_, kind, serial)) = message.body().deserialize::<(OwnedObjectPath, String, u32)>() else { continue };
+                let content = lock(&board.ours).get(&kind).cloned();
+                let to = conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionWrite", &(&session, serial)).await;
+                let to = to.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok());
+                let mut done = false;
+                if let (Some(content), Some(to)) = (content, to) {
+                    let mut to = std::fs::File::from(std::os::fd::OwnedFd::from(to));
+                    done = tokio::task::spawn_blocking(move || std::io::Write::write_all(&mut to, &content).is_ok()).await.unwrap_or(false);
+                }
+                let _ = conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionWriteDone", &(&session, serial, done)).await;
+                board.fetched.fetch_add(done as u32, Ordering::SeqCst);
+            }
+            _ => {}
+        }
+    }
 }
 
 enum State {
@@ -73,6 +127,14 @@ async fn open() -> Option<Door> {
     request(&conn, REMOTE, "SelectDevices", wanted, |o| (&session, o)).await?;
     // the mouse can only be put at a place of a monitor that is shared
     request(&conn, CAST, "SelectSources", Options::from([("types", 1u32.into())]), |o| (&session, o)).await?;
+    let board = async {
+        conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "RequestClipboard", &(&session, Options::new())).await.ok()?;
+        let signals = zbus::Proxy::new(&conn, NAME, PATH, CLIPBOARD).await.ok()?.receive_all_signals().await.ok()?;
+        let board = Arc::new(Board::default());
+        tokio::spawn(serve(conn.clone(), session.clone(), board.clone(), signals));
+        Some(board)
+    }
+    .await;
     let mut got = request(&conn, REMOTE, "Start", Options::new(), |o| (&session, "", o)).await?;
     // each token works once
     let token = got.remove("restore_token").and_then(|t| String::try_from(t).ok()).unwrap_or_default();
@@ -83,7 +145,8 @@ async fn open() -> Option<Door> {
     }
     let streams: Vec<(u32, Answer)> = got.remove("streams").and_then(|s| s.try_into().ok()).unwrap_or_default();
     let monitor = streams.into_iter().next().and_then(|(n, mut about)| Some((n, about.remove("size")?.try_into().ok()?)));
-    Some(Door { conn, session, monitor: monitor.filter(|_| devices & 2 != 0) })
+    let shared = got.remove("clipboard_enabled").and_then(|b| bool::try_from(b).ok()).unwrap_or(false);
+    Some(Door { conn, session, monitor: monitor.filter(|_| devices & 2 != 0), board: board.filter(|_| shared) })
 }
 
 /// Asks for the permission in the background unless it is there; the dialog comes only the first time.
@@ -115,9 +178,44 @@ pub fn door() -> Result<Arc<Door>, String> {
     }
 }
 
-/// Its dialog is open: only the user may answer that. With a token there is none, and the answer comes at once.
+/// A dialog of the desktop is open: only the user may answer that. With a permission there is none, and the answer comes at once.
 pub fn asking() -> bool {
-    matches!(*state(), State::Asking(since) if since.elapsed() > Duration::from_secs(1))
+    let long = |since: Instant| since.elapsed() > Duration::from_secs(1);
+    matches!(*state(), State::Asking(since) if long(since)) || lock(&LOOKING).is_some_and(long)
+}
+
+/// Since when the desktop is taking a picture for Vesper.
+static LOOKING: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// A picture of all monitors, as PNG. The first time the desktop asks the user, for up to 30 s.
+pub fn picture() -> Option<Vec<u8>> {
+    let bus = super::bus()?;
+    *lock(&LOOKING) = Some(Instant::now());
+    let answer = bus.rt.block_on(async {
+        let ask = async {
+            let conn = zbus::Connection::session().await.ok()?;
+            request(&conn, "org.freedesktop.portal.Screenshot", "Screenshot", Options::from([("interactive", false.into())]), |o| ("", o)).await
+        };
+        tokio::time::timeout(Duration::from_secs(30), ask).await.ok().flatten()
+    });
+    *lock(&LOOKING) = None;
+    let file = path(&String::try_from(answer?.remove("uri")?).ok()?)?;
+    let picture = std::fs::read(&file).ok();
+    // the desktop has just made this file for Vesper alone
+    let _ = std::fs::remove_file(file);
+    picture
+}
+
+/// file:///home/me/A%20picture.png -> /home/me/A picture.png
+fn path(uri: &str) -> Option<std::path::PathBuf> {
+    let text = uri.strip_prefix("file://")?.as_bytes();
+    let (mut out, mut at) = (vec![], 0);
+    while at < text.len() {
+        let code = (text[at] == b'%').then(|| std::str::from_utf8(text.get(at + 1..at + 3)?).ok().and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+        out.push(code.unwrap_or(text[at]));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    Some(std::os::unix::ffi::OsStringExt::from_vec(out)).map(|s: std::ffi::OsString| s.into())
 }
 
 /// Whether something on this computer can give the permission: GNOME and KDE bring it, some small desktops do not.
@@ -159,6 +257,71 @@ impl Door {
         })
     }
 
+    async fn put(&self, board: &Board, content: Content) -> Result<(), String> {
+        let kinds: Vec<String> = content.keys().cloned().collect();
+        *lock(&board.ours) = content;
+        let about = Options::from([("mime_types", kinds.into())]);
+        let sent = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SetSelection", &(&self.session, about)).await;
+        sent.map(drop).map_err(|_| "your desktop does not let me use the clipboard".into())
+    }
+
+    /// What another app has put on the clipboard, so that it can be put back.
+    async fn theirs(&self, board: &Board) -> Content {
+        let kinds = std::mem::take(&mut *lock(&board.theirs));
+        let mut all = Content::new();
+        for kind in kinds.into_iter().take(12) {
+            let from = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionRead", &(&self.session, &kind)).await;
+            let Some(from) = from.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok()) else { continue };
+            let from = std::fs::File::from(std::os::fd::OwnedFd::from(from));
+            let read = tokio::task::spawn_blocking(move || {
+                let mut content = vec![];
+                std::io::Read::read_to_end(&mut std::io::Read::take(from, 50_000_000), &mut content).ok().map(|_| content)
+            });
+            if let Ok(Ok(Some(content))) = tokio::time::timeout(Duration::from_secs(1), read).await {
+                all.insert(kind, content.into());
+            }
+        }
+        all
+    }
+
+    /// Puts a text in with the paste keys of the app. What was on the clipboard comes back once no more text follows.
+    pub fn paste(self: &Arc<Self>, text: &str, mods: &[u32]) -> Result<(), String> {
+        let board = self.board.as_ref().ok_or("this app takes only the letters of an English keyboard from me")?;
+        let content: Arc<[u8]> = text.as_bytes().into();
+        let fetched = || board.fetched.load(Ordering::SeqCst);
+        let (sent, piece) = Self::run(async {
+            // what lies there now is Vesper's own from the last time, or something new from another app
+            let now = if lock(&board.theirs).is_empty() { lock(&board.ours).clone() } else { self.theirs(board).await };
+            let piece = {
+                let mut before = lock(&board.before);
+                before.0.get_or_insert(now);
+                before.1 += 1;
+                before.1
+            };
+            let sent = fetched();
+            self.put(board, TEXT.iter().map(|k| (k.to_string(), content.clone())).collect()).await?;
+            Ok((sent, piece))
+        })?;
+        let pressed = self.stroke(mods, 'v' as u32);
+        let until = Instant::now() + Duration::from_secs(2);
+        while pressed.is_ok() && fetched() == sent && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (door, board) = (self.clone(), board.clone());
+        super::bus().ok_or(super::NO_A11Y)?.rt.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let old = {
+                let mut before = lock(&board.before);
+                if before.1 == piece { before.0.take() } else { None }
+            };
+            if let Some(old) = old {
+                let _ = door.put(&board, old).await;
+            }
+        });
+        pressed?;
+        if self.board.as_ref().is_some_and(|b| b.fetched.load(Ordering::SeqCst) != sent) { Ok(()) } else { Err("this app did not take the text".into()) }
+    }
+
     /// x and y are parts of the shared monitor, 0 to 1.
     pub fn click(&self, x: f64, y: f64) -> Result<(), String> {
         let (n, (w, h)) = self.monitor.ok_or("I may not use the mouse: no monitor is shared with me.")?;
@@ -170,5 +333,15 @@ impl Door {
             tokio::time::sleep(Duration::from_millis(20)).await;
             self.send("NotifyPointerButton", (&self.session, Options::new(), 272i32, 0u32)).await.and(down)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_the_file_of_a_picture() {
+        assert_eq!(super::path("file:///home/me/Bilder/Foto%20%C3%A9%25.png").unwrap(), std::path::Path::new("/home/me/Bilder/Foto é%.png"));
+        assert_eq!(super::path("file:///a/100%").unwrap(), std::path::Path::new("/a/100%"));
+        assert!(super::path("https://example.org/a.png").is_none());
     }
 }

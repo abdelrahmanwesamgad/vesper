@@ -19,7 +19,8 @@ XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export XAU
 dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR LIBGL_ALWAYS_SOFTWARE
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 python3 person.py > "$OUT/person.txt" 2>&1 &
-step() { echo "$ $1" >> "$OUT/steps.txt"; "$V" step "$1" >> "$OUT/steps.txt" 2>&1; }
+python3 keyboard.py & sleep 1
+step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; }
 
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
 for _ in $(seq 60); do grep -q '"portal":"[^"]' "$DATA/settings.json" && break; sleep 0.5; done
@@ -29,15 +30,17 @@ check "the app itself stays open" 'kill -0 $APP'
 kill $APP; sleep 0.5
 step '{"kind":"key","text":"esc"}' # GNOME starts with its overview
 sleep 1
-xterm -e "cat -v > '$OUT/typed.txt'" & sleep 4
-step '{"kind":"type","text":"Hello, World! (2 + 2 = 4)\nsecond line"}'
-step '{"kind":"key","text":"return"}'
-step '{"kind":"scroll","text":"down"}'
-step '{"kind":"key","text":"return"}'
+printf 'what was there' | xclip -selection clipboard -i
+xterm -u8 -xrm 'XTerm*VT100.translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)' -e "cat > '$OUT/typed.txt'" & sleep 4
+RETURN='{"kind":"key","text":"return"}'; PASTE='{"kind":"key","text":"ctrl+shift+v"}'; WAIT='{"kind":"wait"}'
+step '{"kind":"type","text":"Hello, World! (2 + 2 = 4)\nsecond line"}' "$RETURN" '{"kind":"scroll","text":"down"}' "$RETURN"
+step '{"kind":"type","text":"مرحبا بالعالم، هذا نص أطول من قطعة واحدة 😀 é"}' "$RETURN" "$WAIT" "$WAIT" "$PASTE" "$RETURN" "$WAIT"
 step '{"kind":"key","text":"ctrl+d"}'
 sleep 1
 check "types into an app that it cannot read" 'grep -qxF "Hello, World! (2 + 2 = 4)" "$OUT/typed.txt" && grep -qx "second line" "$OUT/typed.txt"'
-check "scrolls" 'grep -qF "^[[6~" "$OUT/typed.txt"'
+check "scrolls" 'grep -q $(printf "\033")"\[6~" "$OUT/typed.txt"'
+check "types letters that the keyboard does not have" 'grep -qxF "مرحبا بالعالم، هذا نص أطول من قطعة واحدة 😀 é" "$OUT/typed.txt"'
+check "gives the clipboard back" 'grep -qxF "what was there" "$OUT/typed.txt"'
 step '{"kind":"open_app","text":"Calculator"}'; sleep 4
 step '{"kind":"window","text":"maximize"}'; sleep 1
 "$V" screen > "$OUT/large.txt" 2>&1
@@ -53,7 +56,11 @@ step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
 step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 "$V" screen > "$OUT/editor.txt" 2>&1
 check "writes Arabic and a smiley" 'grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
-check "the desktop asked only once" '[ "$(grep -c "presses" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{large,clicked,left,editor}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+"$V" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1
+check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o "1280x800")" = 1280x800 ]'
+"$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
+check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
+check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
+cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{large,clicked,left,editor}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD
