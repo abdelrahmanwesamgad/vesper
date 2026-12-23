@@ -480,12 +480,14 @@ impl Models {
     }
 
     /// A new sentence. `hot`: the names that are more likely.
-    fn stream(&self, hot: &str) -> OnlineStream {
+    fn stream(&self, hot: &str, rate: i32) -> OnlineStream {
         if self.speech == "en" {
             return self.rec.create_stream_with_hotwords(hot);
         }
         let stream = self.rec.create_stream();
         stream.set_option("language", self.speech);
+        // without a second of quiet before the voice it often writes nothing for a short command
+        stream.accept_waveform(rate, &hush(rate as usize));
         stream
     }
 
@@ -707,7 +709,7 @@ fn hush(samples: usize) -> Vec<f32> {
 impl Session {
     fn new(models: &Models, hints: &[String], doze: bool, rate: i32) -> Session {
         let hot = hotwords(hints);
-        let mode = if doze { Session::asleep(models, rate) } else { Mode::Listen { stream: models.stream(&hot), woken: false } };
+        let mode = if doze { Session::asleep(models, rate) } else { Mode::Listen { stream: models.stream(&hot, rate), woken: false } };
         Session { mode, rate, hot, names: names(hints), before: String::new(), raw: String::new(), sent: String::new(), quiet: 0, level: (0.0, 0), voice: Voice::default(), gain: Gain::default(), fresh: false }
     }
 
@@ -736,7 +738,7 @@ impl Session {
         self.raw.clear();
         match &mut self.mode {
             Mode::Doze { .. } => self.mode = Session::asleep(models, rate),
-            Mode::Listen { stream, .. } => *stream = models.stream(&self.hot),
+            Mode::Listen { stream, .. } => *stream = models.stream(&self.hot, self.rate),
         }
     }
 
@@ -772,7 +774,7 @@ impl Session {
                     let sound: Vec<f32> = ring.iter().copied().collect();
                     (self.level, self.voice) = ((0.0, 0), Voice::default());
                     self.loudness(&sound, &mut |_| {});
-                    let stream = models.stream(&self.hot);
+                    let stream = models.stream(&self.hot, self.rate);
                     stream.accept_waveform(self.rate, &sound);
                     self.mode = Mode::Listen { stream, woken: true };
                     self.quiet = 0;
