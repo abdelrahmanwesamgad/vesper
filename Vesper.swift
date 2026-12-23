@@ -495,6 +495,15 @@ func webArea(_ pid: pid_t = keyboardPid()) -> AXUIElement? {
     }
     return nil
 }
+/// Whether the browser in front has a page to go back ("[") or forward ("]") to; its menu knows. True if it does not say.
+func canTurn(_ way: String) -> Bool {
+    func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+    guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return true }
+    let items = children(bar as! AXUIElement).lazy.flatMap(children).flatMap(children)
+    guard let item = items.first(where: { attr($0, kAXMenuItemCmdCharAttribute) as? String == way && attr($0, kAXMenuItemCmdModifiersAttribute) as? Int == 0 }) else { return true }
+    return attr(item, kAXEnabledAttribute) as? Bool ?? true
+}
+
 /// loaded is nil when the browser does not tell.
 func webPage(_ pid: pid_t = keyboardPid()) -> (url: String, loaded: Bool?)? {
     webArea(pid).map { ((attr($0, "AXURL") as? URL)?.absoluteString ?? "", attr($0, "AXLoaded") as? Bool) }
@@ -609,6 +618,9 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         if let media = mediaKey(a.text) { pressMedia(media); usleep(50_000); return (true, "pressed \(a.text)") }
         if a.text.count == 1, parseKey(a.text) == nil { typeText(a.text, cancel); return (true, "typed \(a.text)") } // * ( ? ...
         guard let (code, flags) = parseKey(a.text) else { return (false, "unknown key \(a.text)") }
+        if flags == .maskCommand, code == 33 || code == 30, named(frontPlace().app, browsers), !canTurn(code == 33 ? "[" : "]") {
+            return (false, "there is no page to go \(code == 33 ? "back" : "forward") to")
+        }
         for down in [true, false] {
             let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
             e?.flags = flags
@@ -933,7 +945,7 @@ func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
     let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
     return ending && ends.count == 1 && name != "settings" ? ends.first : nil
 }
-func instant(_ command: String) -> (Action, String)? {
+func instant(_ command: String, front: String = NSWorkspace.shared.frontmostApplication?.localizedName ?? "") -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
     let c = String(command.unicodeScalars.filter { !$0.properties.isBidiControl }).trimmingCharacters(in: CharacterSet(charactersIn: " .!?؟"))
     let low = c.lowercased(), arabic = c.unicodeScalars.contains { (0x600...0x6FF).contains($0.value) }
@@ -950,6 +962,9 @@ func instant(_ command: String) -> (Action, String)? {
         "mute": ("key", "mute"), "unmute": ("key", "unmute"), "اكتم الصوت": ("key", "mute"),
         "pause": ("key", "playpause"), "pause the music": ("key", "playpause"), "next song": ("key", "nexttrack"), "previous song": ("key", "previoustrack")]
     if let (kind, text) = fixed[low] { return act(kind, text, "Done.") }
+    let web = ["go back": "cmd+[", "back": "cmd+[", "previous page": "cmd+[", "go back to the previous page": "cmd+[", "ارجع": "cmd+[", "go forward": "cmd+]",
+               "refresh": "cmd+r", "reload": "cmd+r", "refresh the page": "cmd+r", "reload the page": "cmd+r", "حدث الصفحة": "cmd+r"]
+    if let key = web[low], named(front, browsers) { return act("key", key, "Done.") }
     if let q = rest(["google "]), !q.isEmpty, var url = URLComponents(string: "https://www.google.com/search") {
         url.queryItems = [URLQueryItem(name: "q", value: q)]
         return act("open_url", url.string!, "Searching.")
@@ -1969,6 +1984,7 @@ func selftest() {
     precondition(bestLink("ganymede", ["Osiris", "List of craters on Ganymede", " Ganymede"]) == 2 && bestLink("Craters", ["Osiris", "List of craters on Ganymede", "Craters list"]) == 2)
     precondition(bestLink("Titan", ["Titans | Titans", "Titan | Titan (moon)"]) == 1)
     precondition(bestLink("Titan", ["Osiris"]) == nil && bestLink(" ", ["Osiris"]) == nil)
+    precondition(instant("Go back.", front: "Google Chrome")?.0.text == "cmd+[" && instant("go back", front: "Notes") == nil)
     precondition(parseKey("hyper+n") == nil && parseKey("banana") == nil)
     precondition(isRisky("Send message") && isRisky("حذف الكل") && !isRisky("Sender settings") && !isRisky("New note"))
     let plan = try! JSONDecoder().decode(Plan.self, from: Data(#"{"actions":[{"kind":"key","target":0,"text":"cmd+n","x":0,"y":0}],"done":false,"say":""}"#.utf8))
