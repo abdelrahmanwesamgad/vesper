@@ -16,6 +16,11 @@ fn shows() -> (Front, Screen, Focus) {
     SHOWS.lock().unwrap().clone().unwrap_or_default()
 }
 
+/// How many letters `type_text` should get at a time: between two pieces Vesper can be stopped.
+pub fn piece() -> usize {
+    16
+}
+
 /// Once at the start: scaling awareness, connections. The error is shown to the user.
 pub fn start() -> Result<(), String> {
     Ok(())

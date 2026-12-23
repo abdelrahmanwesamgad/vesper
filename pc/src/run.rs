@@ -428,7 +428,7 @@ fn wait_for(place: u64, unless: &dyn Fn() -> bool) {
 fn type_in_pieces(text: &str, cancel: &Cancel, stage: &dyn Stage) -> Result<bool, String> {
     let place = os::front().id;
     let text: Vec<char> = plain_text(text).chars().collect();
-    for piece in text.chunks(16) {
+    for piece in text.chunks(os::piece()) {
         if stage.drafting() {
             // the user typed a correction: go on only if they changed their mind about it
             wait_for(place, &said_more);

@@ -18,8 +18,7 @@ for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.5; 
 XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export XAUTHORITY WAYLAND_DISPLAY=wayland-0 DISPLAY=:0
 dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR LIBGL_ALWAYS_SOFTWARE
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
-python3 person.py > "$OUT/person.txt" 2>&1 &
-python3 keyboard.py & sleep 1
+python3 person.py > "$OUT/person.txt" 2>&1 & sleep 2
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; }
 
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
@@ -56,11 +55,13 @@ step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
 step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 "$V" screen > "$OUT/editor.txt" 2>&1
 check "writes Arabic and a smiley" 'grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
+step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised.txt" 2>&1
+check "brings an app that is open to the front" 'grep -q "^front app: Calculator" "$OUT/raised.txt"'
 "$V" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1
 check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o "1280x800")" = 1280x800 ]'
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{large,clicked,left,editor}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

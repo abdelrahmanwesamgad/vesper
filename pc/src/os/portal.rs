@@ -289,7 +289,7 @@ impl Door {
         let board = self.board.as_ref().ok_or("this app takes only the letters of an English keyboard from me")?;
         let content: Arc<[u8]> = text.as_bytes().into();
         let fetched = || board.fetched.load(Ordering::SeqCst);
-        let (sent, piece) = Self::run(async {
+        let piece = Self::run(async {
             // what lies there now is Vesper's own from the last time, or something new from another app
             let now = if lock(&board.theirs).is_empty() { lock(&board.ours).clone() } else { self.theirs(board).await };
             let piece = {
@@ -298,10 +298,12 @@ impl Door {
                 before.1 += 1;
                 before.1
             };
-            let sent = fetched();
             self.put(board, TEXT.iter().map(|k| (k.to_string(), content.clone())).collect()).await?;
-            Ok((sent, piece))
+            Ok(piece)
         })?;
+        // GNOME and KDE keep a copy of what is new on the clipboard: that is not the app
+        std::thread::sleep(Duration::from_millis(60));
+        let sent = fetched();
         let pressed = self.stroke(mods, 'v' as u32);
         let until = Instant::now() + Duration::from_secs(2);
         while pressed.is_ok() && fetched() == sent && Instant::now() < until {
@@ -319,7 +321,10 @@ impl Door {
             }
         });
         pressed?;
-        if self.board.as_ref().is_some_and(|b| b.fetched.load(Ordering::SeqCst) != sent) { Ok(()) } else { Err("this app did not take the text".into()) }
+        let taken = self.board.as_ref().is_some_and(|b| b.fetched.load(Ordering::SeqCst) != sent);
+        // the text is still on its way through the desktop when Vesper has handed it over
+        std::thread::sleep(Duration::from_millis(40));
+        if taken { Ok(()) } else { Err("this app did not take the text".into()) }
     }
 
     /// x and y are parts of the shared monitor, 0 to 1.

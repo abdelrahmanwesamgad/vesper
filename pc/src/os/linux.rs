@@ -505,7 +505,7 @@ pub fn front() -> Front {
         let mut hash = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&(t.node.name_as_str(), t.node.path_as_str()), &mut hash);
         let id = std::hash::Hasher::finish(&hash).max(1);
-        Some(Front { app: said_name(&t.app_name), window: t.title, id, area })
+        Some(Front { app: known_name(&t.app_name), window: t.title, id, area })
     })
     .unwrap_or_else(|| Front { app: UNKNOWN.into(), ..Default::default() })
 }
@@ -1399,6 +1399,11 @@ async fn insert(conn: &zbus::Connection, node: &ObjectRefOwned, text: &str) -> O
     Some(t.character_count().await.ok()? != before - removed)
 }
 
+/// How many letters `type_text` should get at a time: between two pieces Vesper can be stopped.
+pub fn piece() -> usize {
+    if wayland() { 400 } else { 16 }
+}
+
 /// Any Unicode text into what has the keyboard; line breaks are Return only in a field with several lines.
 pub fn type_text(text: &str) -> Result<String, String> {
     let text = plain_text(text);
@@ -1768,6 +1773,12 @@ fn app_name(class: &(String, String), pid: u32) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// The same for the name an app gives itself to accessibility: "gnome-text-editor" is the Text Editor.
+fn known_name(own: &str) -> String {
+    let name = if own.is_empty() { UNKNOWN.into() } else { app_name(&(own.to_owned(), own.to_owned()), 0) };
+    said_name(&name)
+}
+
 /// The file name of the program of a process.
 fn program(pid: u32) -> String {
     let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
@@ -1789,7 +1800,7 @@ pub fn open_apps() -> Vec<String> {
             let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
             let apps = registry.get_children().await.ok()?;
             let infos = join_all(apps.iter().map(|app| async move { (info(conn, app).await.name, children(conn, app, false).await) })).await;
-            Some(infos.into_iter().filter(|(_, windows)| !windows.is_empty()).map(|(name, _)| name).collect())
+            Some(infos.into_iter().filter(|(name, windows)| !windows.is_empty() && name != "gnome-shell").map(|(name, _)| known_name(&name)).collect())
         })
         .unwrap_or_default(),
     };
@@ -1825,10 +1836,26 @@ pub fn open_app(app: &App) -> Result<String, String> {
     let opened = Ok(format!("opened {}", app.name));
     let behind = || Err(format!("{} did not come to the front", app.name));
     let Some(x) = x() else {
-        start()?;
-        // without coordinates the app cannot be raised; accessibility only tells when it got there
-        wait_until(3000, || open_apps().iter().any(|n| n.eq_ignore_ascii_case(&said_name(&e.english))));
-        return opened;
+        let name = said_name(&e.name);
+        let there = || front().app == name;
+        if there() {
+            return opened;
+        }
+        // only the desktop itself may raise a window of an app that is open: its search does
+        let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"));
+        match portal::door() {
+            Ok(door) if gnome && open_apps().contains(&name) => {
+                door.stroke(&[], SUPER)?;
+                sleep(ms(700));
+                type_through(&door, &e.name)?;
+                sleep(ms(700));
+                door.stroke(&[], RETURN)?;
+            }
+            _ => start()?,
+        }
+        let came = wait_until(8000, there);
+        // an app that tells nothing cannot be seen coming
+        return if came || !open_apps().contains(&name) { opened } else { behind() };
     };
     let in_front = || active(x).is_some_and(|w| owns(e, &w.class));
     if in_front() {

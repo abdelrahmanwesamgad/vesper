@@ -1010,6 +1010,11 @@ fn strokes(c: char, out: &mut Vec<INPUT>) {
     }
 }
 
+/// How many letters `type_text` should get at a time: between two pieces Vesper can be stopped.
+pub fn piece() -> usize {
+    16
+}
+
 /// Any Unicode text into what has the keyboard; line breaks are Return only in a field with several lines.
 pub fn type_text(text: &str) -> Result<String, String> {
     allowed()?;
