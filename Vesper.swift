@@ -132,7 +132,7 @@ func streamedActions(_ text: String) -> [Action] {
 let schema = """
 {"type":"object","additionalProperties":false,"required":["actions","done","say"],"properties":{
 "actions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","target","text","x","y"],"properties":{
-"kind":{"type":"string","enum":["open_app","open_url","click","click_link","read_page","click_xy","type","key","wait","highlight","label","draw","confirm","scroll"]},
+"kind":{"type":"string","enum":["open_app","open_url","click","click_link","read_page","click_xy","type","key","wait","highlight","label","draw","confirm","scroll","window"]},
 "target":{"anyOf":[{"type":"integer"},{"type":"string"}]},"text":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"}}}},
 "done":{"type":"boolean"},"say":{"type":"string"}}}
 """
@@ -158,6 +158,8 @@ Actions run in order, then you see the new screen; ids from an earlier SCREEN ar
   "volumeup", "volumedown", "mute", "unmute", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack".
 - wait: give an app time to react. open_url needs none: the next step waits for the page by itself.
 - scroll: text = "down" or "up", one screenful of the window in front.
+- window: moves or sizes the window in front; text = "left", "right", "top" or "bottom" (that half of the screen), "maximize" (fills the
+  screen, stays a normal window), "center", "bigger", "smaller", "fullscreen", "exit fullscreen" or "minimize". Never use keys or menus for these.
 - highlight: circle an element (target) or point (x,y, else 0,0) WITHOUT clicking, with an arrow and a label (text = 1 to 5
   words). It lands exactly on elements in SCREEN, so prefer it over draw and label for those. Use it when the user asks
   where something is or how to do it themselves, and tell them what to do in say.
@@ -816,6 +818,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         let until = Date().addingTimeInterval(5)
         while webPage()?.loaded == false, !cancel.isSet, Date() < until { usleep(100_000) }
         return (true, "waited")
+    case "window": return changeWindow(a.text)
     case "scroll":
         let down = a.text.lowercased() != "up"
         // the wheel goes to whatever is under the pointer, so aim at the front window
@@ -864,6 +867,70 @@ let workDir: URL = {
 
 /// The display with the front window, in global points (0,0 = top left of the main display).
 /// The model works on this one display: its 0,0 is the top left of area.
+/// Where a window goes. area is the screen without menu bar and Dock.
+func windowFrame(_ how: String, _ now: CGRect, in area: CGRect) -> CGRect? {
+    let w = area.width, h = area.height
+    func scaled(_ by: CGFloat) -> CGRect {
+        let size = CGSize(width: min(w, max(300, now.width * by)), height: min(h, max(200, now.height * by)))
+        return CGRect(x: min(max(now.midX - size.width / 2, area.minX), area.maxX - size.width),
+                      y: min(max(now.midY - size.height / 2, area.minY), area.maxY - size.height), width: size.width, height: size.height)
+    }
+    switch how {
+    case "left": return CGRect(x: area.minX, y: area.minY, width: w / 2, height: h)
+    case "right": return CGRect(x: area.midX, y: area.minY, width: w / 2, height: h)
+    case "top": return CGRect(x: area.minX, y: area.minY, width: w, height: h / 2)
+    case "bottom": return CGRect(x: area.minX, y: area.midY, width: w, height: h / 2)
+    case "maximize": return area
+    case "center": return CGRect(x: area.midX - now.width / 2, y: area.midY - now.height / 2, width: now.width, height: now.height)
+    case "bigger": return scaled(1.3)
+    case "smaller": return scaled(1 / 1.3)
+    default: return nil
+    }
+}
+/// Set through Accessibility and read back: the shortcuts for this differ per app and only toggle.
+func changeWindow(_ text: String) -> (ok: Bool, note: String) {
+    let how = text.lowercased().trimmingCharacters(in: .whitespaces)
+    guard let found = attr(AXUIElementCreateApplication(keyboardPid()), kAXFocusedWindowAttribute) else { return (false, "no window in front") }
+    let window = found as! AXUIElement
+    func isOn(_ name: String) -> Bool { attr(window, name) as? Bool ?? false }
+    func set(_ name: String, _ on: Bool) -> Bool {
+        if isOn(name) == on { return true }
+        AXUIElementSetAttributeValue(window, name as CFString, on as CFBoolean)
+        let until = Date().addingTimeInterval(2)
+        while isOn(name) != on, Date() < until { usleep(30_000) }
+        return isOn(name) == on
+    }
+    switch how {
+    case "fullscreen": return set("AXFullScreen", true) ? (true, "window is full screen") : (false, "this window cannot be full screen")
+    case "exit fullscreen": return set("AXFullScreen", false) ? (true, "window is no longer full screen") : (false, "the window stayed full screen")
+    case "minimize":
+        if isOn("AXFullScreen"), !set("AXFullScreen", false) { return (false, "the window stayed full screen") }
+        let until = Date().addingTimeInterval(1.5) // refused while the window still comes out of full screen
+        while !set(kAXMinimizedAttribute, true), Date() < until {}
+        return isOn(kAXMinimizedAttribute) ? (true, "window minimized") : (false, "this window cannot be minimized")
+    default: break
+    }
+    if isOn("AXFullScreen") {
+        if !set("AXFullScreen", false) { return (false, "the window stayed full screen") }
+        usleep(900_000) // the way back is animated, and moves are ignored during it
+    }
+    guard let now = frame(window), let main = NSScreen.screens.first?.frame.maxY else { return (false, "this window cannot be moved") }
+    let areas = NSScreen.screens.map { CGRect(x: $0.visibleFrame.minX, y: main - $0.visibleFrame.maxY, width: $0.visibleFrame.width, height: $0.visibleFrame.height) }
+    let area = areas.first { $0.contains(CGPoint(x: now.midX, y: now.midY)) } ?? areas[0]
+    guard var goal = windowFrame(how, now, in: area) else { return (false, "unknown window change \(text)") }
+    func apply() {
+        if let v = AXValueCreate(.cgSize, &goal.size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, v) }
+        if let v = AXValueCreate(.cgPoint, &goal.origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, v) }
+    }
+    apply(); apply() // a size that did not fit at the old place fits at the new one
+    usleep(60_000)
+    guard let got = frame(window) else { return (false, "this window cannot be moved") }
+    // some apps have a smallest size, so the place counts, and that something changed
+    let there = abs(got.minX - goal.minX) < 30 && abs(got.minY - goal.minY) < 30, same = abs(got.width - goal.width) < 30 && abs(got.height - goal.height) < 30
+    if !there { return (false, "the window did not move there") }
+    return (true, "window: \(how)" + (same ? "" : ", but this app does not allow that size"))
+}
+
 func activeDisplay() -> CGRect {
     if let app = NSWorkspace.shared.frontmostApplication,
        let window = attr(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute), let f = frame(window as! AXUIElement) {
@@ -1166,6 +1233,13 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
         "volume down": ("key", "volumedown"), "turn it down": ("key", "volumedown"), "quieter": ("key", "volumedown"), "وطي الصوت": ("key", "volumedown"),
         "mute": ("key", "mute"), "unmute": ("key", "unmute"), "اكتم الصوت": ("key", "mute"),
         "pause": ("key", "playpause"), "pause the music": ("key", "playpause"), "next song": ("key", "nexttrack"), "previous song": ("key", "previoustrack")]
+    let windows = ["minimize": "minimize", "minimise": "minimize", "minimize this window": "minimize", "minimize the window": "minimize", "صغر النافذة": "smaller", "كبر النافذة": "bigger",
+                   "full screen": "fullscreen", "fullscreen": "fullscreen", "make this window full screen": "fullscreen", "exit full screen": "exit fullscreen", "leave full screen": "exit fullscreen",
+                   "maximize": "maximize", "maximize this window": "maximize", "maximize the window": "maximize", "make this window bigger": "bigger", "make this window smaller": "smaller",
+                   "center this window": "center", "center the window": "center"]
+    if let how = windows[low] { return act("window", how, "Done.") }
+    if let half = low.range(of: "^(put|move|snap) (this|the) window (on|to|in) the (left|right|top|bottom)( half| side)?( of the screen)?$", options: .regularExpression),
+       let side = ["left", "right", "top", "bottom"].first(where: { low[half].contains(" the " + $0) }) { return act("window", side, "Done.") }
     if let (kind, text) = fixed[low] { return act(kind, text, "Done.") }
     let web = ["go back": "cmd+[", "back": "cmd+[", "previous page": "cmd+[", "go back to the previous page": "cmd+[", "ارجع": "cmd+[", "go forward": "cmd+]",
                "refresh": "cmd+r", "reload": "cmd+r", "refresh the page": "cmd+r", "reload the page": "cmd+r", "حدث الصفحة": "cmd+r",
@@ -1234,7 +1308,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     }
     if let (action, say) = instant(command) {
         // keys and scrolling are silently dropped without Accessibility
-        if ["key", "scroll", "type"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
+        if ["key", "scroll", "type", "window"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
         if !go() { return "" }
         let r = perform(action, [], cancel)
         status(r.note)
@@ -2256,6 +2330,9 @@ func selftest() {
     precondition(ready("http://b.co", true, 0.3) && !ready("http://b.co", false, 2) && ready("http://b.co", false, 7) && ready("http://b.co", nil, 1))
     precondition(!ready("http://a.co/x", true, 2.5) && ready("http://a.co/x", true, 4) && ready("http://a.co/x", true, 1, to: "https://www.a.co/x/#top"))
     precondition(!ready(nil, nil, 2.5) && !ready("", true, 2.5) && !ready("about:blank", true, 2.5) && ready(nil, nil, 4))
+    let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
+    precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
+    precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
     precondition(parseKey("cmd++")! == (24, .maskCommand) && parseKey("cmd+plus")! == (24, .maskCommand) && parseKey("+") == nil && instant("switch to Safari")!.0.kind == "open_app" && instant("switch to dark mode") == nil)
     precondition(instant("open the calculator")!.0.text == "Calculator" && instant("open") == nil && instant("open Finder")!.0.text == "Finder")
     precondition(instant("Volume up.")!.0.text == "volumeup" && instant("Mute!")!.0.text == "mute" && instant("play some jazz") == nil)
