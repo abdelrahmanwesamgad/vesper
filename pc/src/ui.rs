@@ -1137,7 +1137,11 @@ impl App {
         let mut words = trouble.or_else(|| os::allowed().err());
         if let Err(why) = w.shortcut(shortcut_setting()) {
             log(&why);
-            words.get_or_insert(why);
+            // the same advice once, not at every start
+            if words.is_none() && settings::text("told") != why {
+                settings::set("told", json!(why));
+                words = Some(why);
+            }
         }
         if words.is_none() && !installed && !web && settings::text("ai") != "web" {
             words = Some(NO_AI.into());
