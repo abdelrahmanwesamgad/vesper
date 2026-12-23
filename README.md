@@ -7,7 +7,7 @@
 ![Vesper drawing on the screen](docs/draw.png)
 
 ## What it does
-- **Hold ⌥Space and speak**, or tap it to type. Or turn on a hands-free session.
+- **Tap ⌥Space and talk**: it acts when you pause, then listens for the next command until you tap again. Or hold it for a single command, or click the bat to type.
 - **Acts while the answer is still streaming**: it starts clicking before the model has finished replying.
 - **Instant commands** ("open Chrome", "scroll down", "new tab", "volume up", "mute") run without calling a model.
 - **Writes and draws on your screen**: labels, arrows and sketches when you ask it to point, show or explain.
@@ -42,10 +42,11 @@ Then allow **Accessibility** (to click and type), **Screen Recording** (to see t
 ## Use
 | Do | How |
 |---|---|
-| Talk | hold ⌥Space, speak, let go |
-| Type | tap ⌥Space or click the bat |
+| Talk | tap ⌥Space and speak; tap again (or say "stop listening") to end |
+| One command only | hold ⌥Space, speak, let go |
+| Type | click the bat |
 | Stop | Esc twice, or tap ⌥Space |
-| Hands-free, shortcut, hide the bat, language, bypass | right-click the bat |
+| Shortcut, hide the bat, language, bypass | right-click the bat |
 
 If another launcher already uses ⌥Space, pick a different key under **Shortcut**.
 

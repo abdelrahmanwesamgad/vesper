@@ -1846,6 +1846,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     var listenStart = Date.distantPast, quickErrors = 0
     var waiting = false
     var session = false // hands-free: the mic reopens after every answer
+    var tapEnds = false // this press of the shortcut stops something
     var sessionItem: NSMenuItem?
     var ahead: Gate?
     var aheadWork: DispatchWorkItem?
@@ -1896,7 +1897,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         let bypass = menu.insertItem(withTitle: "Bypass permissions (never ask)", action: #selector(toggleBypass), keyEquivalent: "", at: 2) // above Quit
         bypass.target = self
         bypass.state = UserDefaults.standard.bool(forKey: "bypass") ? .on : .off
-        sessionItem = menu.insertItem(withTitle: "Hands-free voice session", action: #selector(toggleSession), keyEquivalent: "", at: 0)
+        sessionItem = menu.insertItem(withTitle: "Listen until I stop it", action: #selector(toggleSession), keyEquivalent: "", at: 0)
         sessionItem?.target = self
         menu.insertItem(withTitle: "Show the bat", action: #selector(toggleBat), keyEquivalent: "", at: 1).target = self
         voice.delegate = self
@@ -2069,7 +2070,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     @objc func micClicked() {
         if sayDeaf() { return }
-        if engine.isRunning { pressed = -.infinity; hotkey(down: false) } else { hotkey(down: true) }
+        closeBar()
+        toggleSession()
     }
     @objc func actionClicked() {
         let text = field.stringValue.trimmingCharacters(in: .whitespaces)
@@ -2160,24 +2162,37 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     // MARK: voice
 
     /// at: when the key really moved. Starting the microphone can hold this thread up, and a tap would then pass for a long press.
+    /// A tap starts listening until the next tap; holding the key is for one command.
     func hotkey(down: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if down, !busy { comeHere() }
         if down {
+            tapEnds = session || busy
             if session { endSession() }
+            if tapEnds, !busy { pressed = time; voice.stopSpeaking(at: .immediate); return }
             closeBar()
             voice.stopSpeaking(at: .immediate)
             ahead?.decide(false); ahead = nil
             pressed = time; heard = ""
             listen(); showPill("Listening"); bat.mood = .listening
         } else {
-            bat.mood = busy ? .working : .idle
             let held = time - pressed
+            if tapEnds, !busy { return } // it ended a session
+            if held < 0.35, !busy, !tapEnds { // the microphone stays open, so the first words are not lost
+                if sayDeaf() { stopListening(); bat.mood = .idle; return }
+                session = true; quickErrors = 0
+                sessionItem?.state = .on
+                log("voice session on")
+                waiting = true
+                if !heard.isEmpty { settle(after: 1.2) }
+                return
+            }
+            bat.mood = busy ? .working : .idle
             stopListening()
             aheadWork?.cancel()
             if held < 0.35 { // a tap
                 ahead?.decide(false); ahead = nil
                 task?.cancel()
-                if busy { stopNow() } else { hidePill(after: 0); openBar() }
+                if busy { stopNow() }
                 return
             }
             waiting = true
@@ -2205,7 +2220,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             }
             else if self.busy { if !self.heard.isEmpty { inbox.add(self.heard); self.showPill("got it: " + self.heard) } }
             else if self.heard.isEmpty {
-                if !self.sayDeaf() { self.showPill("I heard nothing. Tap \(self.shortcut.name) to type."); self.hidePill(after: 3) }
+                if !self.sayDeaf() { self.showPill("I heard nothing. Click the bat to type."); self.hidePill(after: 3) }
             }
             else { self.begin() }
             self.ahead = nil
