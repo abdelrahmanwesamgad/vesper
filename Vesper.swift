@@ -817,6 +817,14 @@ var showLabel: (CGPoint, String) -> Void = { _, _ in }
 var showDraw: (Bool, [CGPoint], String) -> Void = { _, _, _ in }
 
 /// Commands that need no model: an action to do now and what to say after. nil = ask Codex.
+/// As people say and dictate them; compared without hamza and the final ه/ة.
+let arabicApps = ["الحاسبه": "calculator", "الاله الحاسبه": "calculator", "الملاحظات": "notes", "سفاري": "safari", "كروم": "chrome", "الصور": "photos",
+                  "التقويم": "calendar", "الخرائط": "maps", "الموسيقى": "music", "البريد": "mail", "الرسائل": "messages", "التذكيرات": "reminders",
+                  "واتساب": "whatsapp", "واتس": "whatsapp", "فايندر": "finder", "المتجر": "app store", "تلغرام": "telegram", "تيليجرام": "telegram"]
+func plainArabic(_ s: String) -> String {
+    String(s.map { "أإآ".contains($0) ? "ا" : $0 == "ة" ? "ه" : $0 })
+}
+
 /// The app with this name, or the only one whose name ends with it: "chrome" is Google Chrome.
 /// "settings" may mean those of the app in front, so the model decides.
 func pickApp(_ name: String, _ apps: [String]) -> String? {
@@ -826,8 +834,8 @@ func pickApp(_ name: String, _ apps: [String]) -> String? {
 }
 func instant(_ command: String) -> (Action, String)? {
     let c = command.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
-    let low = c.lowercased()
-    func act(_ kind: String, _ text: String, _ say: String) -> (Action, String) { (Action(kind: kind, target: 0, text: text, x: 0, y: 0), say) }
+    let low = c.lowercased(), arabic = c.unicodeScalars.contains { (0x600...0x6FF).contains($0.value) }
+    func act(_ kind: String, _ text: String, _ say: String) -> (Action, String) { (Action(kind: kind, target: 0, text: text, x: 0, y: 0), arabic ? "تم." : say) }
     func rest(_ verbs: [String]) -> String? {
         verbs.first { low.hasPrefix($0) }.map { String(c.dropFirst($0.count)).trimmingCharacters(in: .whitespaces) }
     }
@@ -845,7 +853,7 @@ func instant(_ command: String) -> (Action, String)? {
         return act("open_url", url.string!, "Searching.")
     }
     guard let said = rest(["open the ", "open ", "launch ", "go to ", "افتح "]), !said.isEmpty else { return nil }
-    let name = said.lowercased()
+    let name = arabicApps[plainArabic(said)] ?? said.lowercased()
     let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
     let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
     if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }) { return act("open_app", app, "\(app) is open.") }
@@ -1811,6 +1819,7 @@ func selftest() {
     let apps = ["Finder", "Google Chrome", "System Settings", "Visual Studio Code", "Adobe Reader", "PDF Reader", "Chrome Remote Desktop"]
     precondition(pickApp("chrome", apps) == "Google Chrome" && pickApp("finder", apps) == "Finder" && pickApp("code", apps) == "Visual Studio Code")
     precondition(pickApp("settings", apps) == nil && pickApp("studio", apps) == nil && pickApp("reader", apps) == nil && pickApp("rome", apps) == nil)
+    precondition(instant("افتح الحاسبة")!.0.text == "Calculator" && instant("افتح الحاسبة")!.1 == "تم." && instant("افتح الآلة الحاسبة.")!.0.text == "Calculator")
     precondition(instant("open the calculator")!.0.text == "Calculator" && instant("open") == nil && instant("open Finder")!.0.text == "Finder")
     precondition(instant("Volume up.")!.0.text == "volumeup" && instant("Mute!")!.0.text == "mute" && instant("play some jazz") == nil)
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)
