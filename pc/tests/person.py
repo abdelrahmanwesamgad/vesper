@@ -34,6 +34,12 @@ def below(x, depth=0):
     except GLib.Error:
         pass
 
+def actions(x):
+    try:
+        return x.get_n_actions()
+    except GLib.Error:  # GNOME 50 says so of its own buttons
+        return 0
+
 Atspi.init()
 told = set()
 while True:
@@ -54,12 +60,12 @@ while True:
                     print("sees", window.get_name(), [(role, name) for _, role, name, _ in parts if name], flush=True)
                 for x, role, name, state in parts:
                     on = state.contains(Atspi.StateType.CHECKED) or state.contains(Atspi.StateType.PRESSED)
-                    if not shell and not on and x.get_n_actions() and ("Interaction" in name or role == "toggle button"):
+                    if not shell and not on and actions(x) and ("Interaction" in name or role == "toggle button"):
                         print("switches on", role, name, x.do_action(0), flush=True)
                 for x, role, name, state in parts:
                     if "button" not in role or name not in ("Share", "Allow", "Add") or not state.contains(Atspi.StateType.SHOWING):
                         continue
-                    if x.get_n_actions():
+                    if actions(x):
                         time.sleep(0.5)
                         print("presses", name, x.do_action(0), flush=True)
                     else:  # Tab goes from button to button

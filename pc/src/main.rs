@@ -107,7 +107,10 @@ fn main() -> ExitCode {
     }
     #[cfg(windows)]
     os::terminal();
-    let (text, code) = match command(&args) {
+    let done = command(&args);
+    #[cfg(target_os = "linux")]
+    os::settle();
+    let (text, code) = match done {
         Ok(text) => (text, ExitCode::SUCCESS),
         Err(text) => (text, ExitCode::FAILURE),
     };

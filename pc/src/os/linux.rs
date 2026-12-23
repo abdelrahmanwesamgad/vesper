@@ -39,7 +39,7 @@ struct Coords {
 }
 
 mod portal;
-pub use portal::shortcut;
+pub use portal::{settle, shortcut};
 
 const WAYLAND: &str = "This is a Wayland session, and this desktop lets no program press keys or click: Vesper can open apps, read windows and press their buttons. For the rest, log out and choose an “X11” or “Xorg” session on the login screen.";
 const NO_A11Y: &str = "I can't read or click: accessibility is not available. Install at-spi2-core (sudo apt install at-spi2-core), then log out and in again.";

@@ -36,7 +36,7 @@ Vesper does not speak. Answers appear as text on the screen. It understands Engl
 
 You also need [one AI](#choose-the-ai). If Windows says that it does not know this app, choose **More info**, then **Run anyway**. The first time Vesper listens it downloads its speech recognition, about 175 MB.
 
-Linux needs an X11 session: on the login screen choose "Xorg". Under Wayland, the only choice on Ubuntu 26.04 and Fedora, Vesper opens apps, reads windows and presses buttons, but it cannot press keys, move windows or click at a place.
+On Linux with Wayland, the usual session of Ubuntu and Fedora, the desktop asks once whether Vesper may use the keyboard and the mouse: turn on **Allow Remote Interaction**, then press **Share**. Tested on Ubuntu 24.04 and 26.04. For the shortcut press **Add** when it asks; Ubuntu 24.04 does not ask, so give the command `vesper listen` a shortcut in its keyboard settings.
 
 ### Mac
 You need macOS 15 or later on Apple silicon, Apple's command line tools (`xcode-select --install`) and [one AI](#choose-the-ai).

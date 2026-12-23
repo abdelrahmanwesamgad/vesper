@@ -25,22 +25,24 @@ SEEN=0
 look() { # a picture for the person who reads the results
   SEEN=$((SEEN + 1))
   gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell/Screenshot -m org.gnome.Shell.Screenshot.Screenshot false false "$OUT/seen-$SEEN.png" > /dev/null 2>> "$OUT/look.txt"
+  echo "$SEEN: the pointer is at $(gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval 'global.get_pointer()' 2>&1)" >> "$OUT/look.txt"
 }
+dbus-monitor --session "interface='org.gnome.Mutter.RemoteDesktop.Session'" "type='error'" > "$OUT/bus.txt" 2>&1 &
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look; }
 
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
 for _ in $(seq 60); do grep -q '"portal":"[^"]' "$DATA/settings.json" && break; sleep 0.5; done
 check "the desktop asks, and the yes is kept" 'grep -q "\"portal\":\"[^\"]" "$DATA/settings.json"'
 sleep 1
+"$V" step '{"kind":"key","text":"esc"}' # GNOME starts with its overview, where such shortcuts do not count
 if grep -q GlobalShortcuts /usr/share/xdg-desktop-portal/portals/*.portal; then
   for _ in $(seq 60); do grep -q "the desktop has the shortcut" "$DATA/vesper.log" && break; sleep 0.5; done; look
   touch "$OUT/talk"; for _ in $(seq 20); do grep -q "voice session on" "$DATA/vesper.log" && break; sleep 0.5; done; look
   check "the shortcut to talk works" 'grep -q "voice session on" "$DATA/vesper.log"'
 fi
+look
 check "the app itself stays open" 'kill -0 $APP'
 kill $APP; sleep 0.5
-step '{"kind":"key","text":"esc"}' # GNOME starts with its overview
-sleep 1
 printf 'what was there' | xclip -selection clipboard -i
 foot sh -c "cat > '$OUT/typed.txt'" 2> "$OUT/foot.txt" & sleep 4
 RETURN='{"kind":"key","text":"return"}'; PASTE='{"kind":"key","text":"ctrl+shift+v"}'; WAIT='{"kind":"wait"}'
@@ -78,6 +80,13 @@ check "brings an app that is open to the front" 'grep -q "^front app: Calculator
 check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o "1280x800")" = 1280x800 ]'
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
+# the way people use it: a click on the bat, a typed command, and a pretend AI answers
+python3 fake_ai.py 8765 "Text Editor" > "$OUT/ai.txt" 2>&1 &
+sed -i 's|127.0.0.1:9/|127.0.0.1:8765/|' "$DATA/settings.json"
+"$V" >> "$OUT/app.txt" 2>&1 & sleep 5; look
+step '{"kind":"click_xy","x":640,"y":'"${BAT_Y:-68}"'}'; sleep 1
+step '{"kind":"type","text":"draw how rain is made"}'; step '{"kind":"key","text":"return"}'; sleep 10; look
+check "draws after a click on the bat and a typed command" 'grep -q "draw how rain is made" "$OUT/ai.txt" && grep -q "Warm water rises" "$DATA/vesper.log"'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
 cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,older,large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt

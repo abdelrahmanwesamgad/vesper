@@ -300,6 +300,13 @@ async fn hold(keys: &str, moved: impl Fn(bool)) -> Result<(), String> {
     Err("the desktop ended it".into())
 }
 
+/// Before the program ends: gives the clipboard back first, and the desktop needs a moment to copy it.
+pub fn settle() {
+    if matches!(&*state(), State::Open(d) if d.board.as_ref().is_some_and(|b| lock(&b.before).0.is_some())) {
+        std::thread::sleep(Duration::from_millis(900));
+    }
+}
+
 /// Whether something on this computer can give the permission: GNOME and KDE bring it, some small desktops do not.
 pub fn offered() -> bool {
     brings("RemoteDesktop")
