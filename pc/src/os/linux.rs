@@ -175,7 +175,7 @@ pub fn ask_early() -> Option<String> {
         return None;
     }
     portal::begin();
-    portal::token().is_empty().then(|| portal::ASKING.into())
+    portal::token().is_empty().then(portal::question)
 }
 
 /// false when clicks and keys cannot reach other apps; the text says what the user must allow, and where.
@@ -321,13 +321,22 @@ fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     (w > 0.0 && h > 0.0).then(|| Rect::new(left, top, w, h))
 }
 
+/// The smallest area with both in it.
+fn around(a: Rect, b: Rect) -> Rect {
+    let (left, top) = (a.x.min(b.x), a.y.min(b.y));
+    Rect::new(left, top, (a.x + a.w).max(b.x + b.w) - left, (a.y + a.h).max(b.y + b.h) - top)
+}
+
 fn display_at(at: (f64, f64)) -> Display {
     let all = displays();
     all.iter().find(|d| d.area.contains(at.0, at.1)).or(all.first()).copied().unwrap_or_default()
 }
 
-/// The one with the front window. On Wayland no program learns where that is: there it is the monitor that the user shared.
+/// The one with the front window. On Wayland only KDE tells where that is: elsewhere it is the monitor that the user shared.
 pub fn display() -> Display {
+    if wayland() && kde() {
+        return display_at(front().area.mid());
+    }
     if let Some(shared) = portal::monitor() {
         return displays().into_iter().find(|d| shared.is(&d.area)).unwrap_or_else(|| display_at((0.0, 0.0)));
     }
@@ -515,7 +524,11 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
             // and an old one, for X11, in pixels
             let kinds = |d: Display| [d.work, d.area].into_iter().flat_map(move |a| [(a, d.scale.floor()), (a, 1.0)]);
             let mut areas = displays().into_iter().flat_map(kinds);
-            let full = areas.find(|(a, scale)| same(a.w, size.w, *scale) && same(a.h, size.h, *scale));
+            let full = if kde() {
+                plasma_place(&title, size).await
+            } else {
+                areas.find(|(a, scale)| same(a.w, size.w, *scale) && same(a.h, size.h, *scale))
+            };
             full.map_or(inside, |(a, scale)| Coords { scale, shift: (a.x, a.y), placed: true, ..inside })
         }
     };
@@ -551,6 +564,103 @@ pub fn front() -> Front {
         (Some(w), read) => Front { app: said_name(&app_name(&w.class, w.pid)), window: w.title, id: w.id as u64, area: read.map(|f| f.area).unwrap_or_default() },
         (None, Some(read)) => read,
         (None, None) => Front { app: UNKNOWN.into(), ..Default::default() },
+    }
+}
+
+// ---------------------------------------------------------------- Plasma
+
+fn kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"))
+}
+
+/// A window as KWin, the window manager, knows it.
+struct PlasmaWindow {
+    /// what raises it
+    id: String,
+    title: String,
+    class: (String, String),
+    /// with its title bar
+    area: Rect,
+    maximized: bool,
+}
+
+async fn kwin(path: &str, interface: &str, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> Option<zbus::Message> {
+    static SESSION: OnceLock<zbus::Connection> = OnceLock::new();
+    if SESSION.get().is_none() {
+        let _ = SESSION.set(zbus::Connection::session().await.ok()?);
+    }
+    let call = SESSION.get()?.call_method(Some("org.kde.KWin"), path, Some(interface), method, body);
+    tokio::time::timeout(ms(200), call).await.ok()?.ok()
+}
+
+/// KWin tells of every window that belongs to an app, the newest last: KRunner, Plasma's search, asks it like this.
+async fn plasma_windows() -> Option<Vec<PlasmaWindow>> {
+    type Found = (String, String, String, i32, f64, HashMap<String, zbus::zvariant::OwnedValue>);
+    let found: Vec<Found> = kwin("/WindowsRunner", "org.kde.krunner1", "Match", &"").await?.body().deserialize().ok()?;
+    let mut seen = HashSet::new(); // each desktop lists them again
+    let ids = found.into_iter().map(|f| f.0).filter(|id| seen.insert(id.clone()));
+    let windows = join_all(ids.map(|id| async move {
+        let about = kwin("/KWin", "org.kde.KWin", "getWindowInfo", &id.split_once('_')?.1).await?;
+        let about: HashMap<String, zbus::zvariant::OwnedValue> = about.body().deserialize().ok()?;
+        let text = |key| about.get(key).and_then(|v| <&str>::try_from(v).ok()).unwrap_or_default().to_owned();
+        let number = |key| about.get(key).and_then(|v| f64::try_from(v).ok());
+        let area = Rect::new(number("x")?, number("y")?, number("width")?, number("height")?);
+        let maximized = ["maximizeHorizontal", "maximizeVertical"].iter().all(|key| about.get(*key).is_some_and(|v| i32::try_from(v) != Ok(0)));
+        Some(PlasmaWindow { title: text("caption"), class: (text("resourceName"), text("resourceClass")), area, maximized, id })
+    }))
+    .await;
+    Some(windows.into_iter().flatten().collect())
+}
+
+/// Brings the newest window of an app to the front; None if it has none.
+async fn plasma_raise(e: &Entry) -> Option<()> {
+    let window = plasma_windows().await?.into_iter().rev().find(|w| owns(e, &w.class))?;
+    kwin("/WindowsRunner", "org.kde.krunner1", "Run", &(window.id, "")).await.map(drop)
+}
+
+async fn plasma_titled(title: &str) -> Vec<PlasmaWindow> {
+    let mut all = plasma_windows().await.unwrap_or_default();
+    all.retain(|w| w.title.split_whitespace().eq(title.split_whitespace()));
+    all
+}
+
+/// Where the content of the window with this title and size is, and the scale: KWin counts like the apps, the X server in the
+/// finer pixels of the monitor. None: two could be meant.
+async fn plasma_place(title: &str, size: Rect) -> Option<(Rect, f64)> {
+    let mut places = plasma_titled(title).await.into_iter().filter_map(|w| content(w.area, size));
+    let (at, fine) = (places.next()?, server().map_or(1.0, scale));
+    places.next().is_none().then(|| (Rect::new(at.x * fine, at.y * fine, at.w * fine, at.h * fine), fine))
+}
+
+/// What is left of a window below its title bar and between its borders, if that has this size.
+fn content(window: Rect, size: Rect) -> Option<Rect> {
+    let side = (window.w - size.w) / 2.0;
+    let bar = window.h - size.h - side;
+    let fits = size.w > 1.0 && (-1.0..=20.0).contains(&side) && (-1.0..=100.0).contains(&bar);
+    fits.then(|| Rect::new(window.x + side, window.y + bar, size.w, size.h))
+}
+
+/// KWin tells which keyboard layout is on, its settings the variants: "LayoutList=us,rs" and "VariantList=,latin".
+fn plasma_layout() -> Layout {
+    let told = dbus(async {
+        let ask = async |method| kwin("/Layouts", "org.kde.KeyboardLayouts", method, &()).await;
+        let on: u32 = ask("getLayout").await?.body().deserialize().ok()?;
+        let all: Vec<(String, String, String)> = ask("getLayoutsList").await?.body().deserialize().ok()?;
+        Some((on, all.into_iter().map(|l| l.0).collect::<Vec<_>>()))
+    });
+    let settings = std::fs::read_to_string(config().join("kxkbrc")).unwrap_or_default();
+    told.map_or(Layout::Latin, |(on, all)| layout_of(on as usize, &all, &settings))
+}
+
+fn layout_of(on: usize, all: &[String], settings: &str) -> Layout {
+    let read = |key: &str| settings.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default().split(',');
+    let ours = read("LayoutList").eq(all); // the settings are of the layouts that are there
+    let variants = read("VariantList").filter(|_| ours).chain(std::iter::repeat(""));
+    let all: Vec<_> = all.iter().zip(variants).map(|(l, v)| if v.is_empty() { l.clone() } else { format!("{l}+{v}") }).collect();
+    let english = |id: &&String| !letter_places(id).is_empty();
+    match all.get(on) {
+        Some(id) if !english(&id) => Layout::Other(all.iter().find(english).map_or("us".into(), String::clone)),
+        _ => Layout::Latin,
     }
 }
 
@@ -1058,8 +1168,12 @@ fn button(x: &X, n: u8) -> Result<(), String> {
 }
 fn mouse_click(at: (f64, f64)) -> Result<(), String> {
     let Some(x) = x() else {
-        let (door, area) = (need_door()?, display_at(at).area);
-        if displays().len() > 1 && portal::monitor().is_some_and(|m| !m.is(&area)) {
+        let (door, all) = (need_door()?, displays());
+        let mut area = display_at(at).area;
+        if kde() {
+            // it shares all monitors as one
+            area = all.iter().map(|d| d.area).reduce(around).unwrap_or(area);
+        } else if all.len() > 1 && portal::monitor().is_some_and(|m| !m.is(&area)) {
             return Err("that place is on a monitor that is not shared with me".into());
         }
         return door.click((at.0 - area.x) / area.w, (at.1 - area.y) / area.h);
@@ -1420,6 +1534,9 @@ fn gnome() -> bool {
 }
 
 fn layout_now(door: &portal::Door) -> Layout {
+    if kde() {
+        return plasma_layout();
+    }
     if !gnome() {
         return Layout::Latin;
     }
@@ -2096,6 +2213,10 @@ pub fn open_app(app: &App) -> Result<String, String> {
         if before.app == name {
             return opened;
         }
+        if kde() && ask(1000, async |_| plasma_raise(e).await).is_some() {
+            wait_until(2000, || front().app == name);
+            return opened;
+        }
         // only the desktop itself may raise a window of an app that is open: its switcher does
         let open = gnome() && open_apps().contains(&name);
         let started = match open.then(portal::door) {
@@ -2306,20 +2427,27 @@ fn set_state(x: &X, id: u32, first: u32, second: u32, on: bool) -> bool {
 /// The same on Wayland: with the shortcuts that GNOME and KDE have for it.
 fn window_by_keys(how: &str) -> Result<String, String> {
     let how = how.to_lowercase().trim().to_owned();
-    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
     let (key, done) = match how.as_str() {
         "left" => (0xff51, "window: left"),
         "right" => (0xff53, "window: right"),
-        "maximize" => (if kde { PAGE_UP } else { 0xff52 }, "window: maximize"),
-        "minimize" => (if kde { PAGE_DOWN } else { 'h' as u32 }, "window minimized"),
+        "maximize" => (if kde() { PAGE_UP } else { 0xff52 }, "window: maximize"),
+        "minimize" => (if kde() { PAGE_DOWN } else { 'h' as u32 }, "window minimized"),
         "fullscreen" | "exit fullscreen" => {
             need_door()?.stroke(&[], Key::Sym(0xffc8))?; // F11
             return Ok("pressed F11 for full screen".into());
         }
         _ => return Err(format!("in a Wayland session a window can go left, right, to the whole screen or away, not “{how}”")),
     };
-    if front().id == 0 {
+    let front = front();
+    if front.id == 0 {
         return Err("no window in front".into());
+    }
+    if kde() && key == PAGE_UP {
+        // there the same key makes a maximized window small again
+        let same = ask(500, async |_| Some(plasma_titled(&front.window).await)).unwrap_or_default();
+        if !same.is_empty() && same.iter().all(|w| w.maximized) {
+            return Ok(done.into());
+        }
     }
     press_through(&*need_door()?, &[SUPER], key)?;
     sleep(ms(300));
@@ -2638,10 +2766,13 @@ fn autostart(program: &str) -> String {
     format!("[Desktop Entry]\nType=Application\nName=Vesper\nExec=\"{quoted}\"\nX-GNOME-Autostart-enabled=true\n")
 }
 
+fn config() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config"))
+}
+
 /// Starts with the computer, or not.
 pub fn start_at_login(on: bool) -> Result<(), String> {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config"));
-    let file = config.join("autostart/vesper.desktop");
+    let file = config().join("autostart/vesper.desktop");
     let failed = |e: std::io::Error| format!("could not change the start at login: {e}");
     if !on {
         return match std::fs::remove_file(&file) {
@@ -2651,7 +2782,7 @@ pub fn start_at_login(on: bool) -> Result<(), String> {
     }
     // an AppImage runs from a folder that is gone after a restart
     let program = std::env::var_os("APPIMAGE").map(PathBuf::from).map_or_else(std::env::current_exe, Ok).map_err(failed)?;
-    std::fs::create_dir_all(config.join("autostart")).map_err(failed)?;
+    std::fs::create_dir_all(config().join("autostart")).map_err(failed)?;
     std::fs::write(file, autostart(&program.to_string_lossy())).map_err(failed)
 }
 
@@ -2685,6 +2816,25 @@ mod tests {
         assert_eq!((mute_word("Mute "), mute_word("m")), (Some(true), None));
         assert_eq!((keysym('a'), keysym('é'), keysym('م'), keysym('🙂')), (0x61, 0xe9, 0x0100_0645, 0x0101_f642));
         assert_eq!(plain_text("a\r\nb\rc\u{2028}d\u{3}\u{8}\u{7f}\te 👩‍👩‍👧 مرحبا"), "a\nb\nc\nd\te 👩‍👩‍👧 مرحبا");
+    }
+
+    #[test]
+    fn content_of_a_window() {
+        let window = Rect::new(100.0, 50.0, 640.0, 508.0);
+        let at = |w, h| content(window, Rect::new(0.0, 0.0, w, h)).map(|a| (a.x, a.y));
+        assert_eq!(at(640.0, 480.0), Some((100.0, 78.0))); // a title bar of 28
+        assert_eq!(at(632.0, 476.0), Some((104.0, 78.0))); // and borders of 4
+        assert_eq!(at(640.0, 508.0), Some((100.0, 50.0))); // draws its own
+        assert_eq!((at(700.0, 480.0), at(640.0, 300.0), at(0.0, 0.0)), (None, None, None));
+    }
+
+    #[test]
+    fn layouts_of_plasma() {
+        let on = |at: usize, all: &[&str], settings: &str| layout_of(at, &all.iter().map(|l| l.to_string()).collect::<Vec<_>>(), settings);
+        let serbian = "[Layout]\nLayoutList=rs,rs,ru\nUse=true\nVariantList=latin,,\n";
+        assert_eq!((on(0, &["rs", "rs", "ru"], serbian), on(1, &["rs", "rs", "ru"], serbian)), (Layout::Latin, Layout::Other("rs+latin".into())));
+        assert_eq!((on(1, &["us", "ara"], ""), on(0, &["ara"], ""), on(0, &["us", "ara"], "")), (Layout::Other("us".into()), Layout::Other("us".into()), Layout::Latin));
+        assert_eq!(on(0, &["rs"], serbian), Layout::Other("us".into())); // settings of other layouts
     }
 
     #[test]

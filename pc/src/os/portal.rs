@@ -15,8 +15,9 @@ const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 /// The kinds under which apps ask for a text.
 const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
+/// What may be on the clipboard before the permission is there: KDE tells only of what is new.
+const EARLIER: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "text/html", "text/uri-list", "image/png"];
 
-pub const ASKING: &str = "Your desktop is asking whether Vesper may use the keyboard and the mouse. Turn on “Allow Remote Interaction” if it is there, press “Share”, then ask me again.";
 const NO_KEYS: &str = "I may not use the keyboard and the mouse yet: your desktop's question has a switch “Allow Remote Interaction”, turn it on before you press “Share”. Ask me again and the question comes back.";
 const REFUSED: &str = "I may not use the keyboard and the mouse: your desktop asked, and the answer was no. Ask me again and it will ask once more.";
 pub const KEPT: &str = "I typed nothing: that needs the clipboard, and what is on it cannot be saved. Copy something else first.";
@@ -236,6 +237,9 @@ async fn open(token: &str) -> Result<Door, String> {
     let shared = got.remove("clipboard_enabled").and_then(|b| bool::try_from(b).ok()).unwrap_or(false);
     let board = signals.filter(|_| shared).map(|signals| {
         let board = Arc::new(Board::default());
+        if super::kde() {
+            *lock(&board.theirs) = EARLIER.map(str::to_owned).to_vec();
+        }
         tasks.spawn(serve(conn.clone(), session.clone(), board.clone(), signals));
         board
     });
@@ -316,6 +320,12 @@ pub fn begin() {
     });
 }
 
+/// What the user reads while the desktop asks.
+pub fn question() -> String {
+    let press = if super::kde() { "Press “Approve”" } else { "Turn on “Allow Remote Interaction” if it is there, press “Share”" };
+    format!("Your desktop is asking whether Vesper may use the keyboard and the mouse. {press}, then ask me again.")
+}
+
 /// The permission, or in words for the user why there is none. Waits up to 3 s for it, and longer when the desktop has
 /// nothing to ask.
 pub fn door() -> Result<Arc<Door>, String> {
@@ -330,7 +340,7 @@ pub fn door() -> Result<Arc<Door>, String> {
     let (now, _) = CHANGED.wait_timeout_while(state(), wait, |s| matches!(s, State::Asking(_))).unwrap_or_else(|e| e.into_inner());
     match &*now {
         State::Open(door) => Ok(door.clone()),
-        State::Asking(_) => Err(ASKING.into()),
+        State::Asking(_) => Err(question()),
         State::Refused(_, why) => Err(why.clone()),
         State::Closed => Err(super::NO_A11Y.into()),
     }
@@ -533,6 +543,7 @@ impl Door {
     /// What another app has put on the clipboard, so that it can be put back; None if it cannot be read.
     async fn theirs(&self, board: &Board) -> Option<Content> {
         let kinds = lock(&board.theirs).clone();
+        let guessed = kinds == EARLIER;
         let (mut all, until) = (Content::new(), Instant::now() + Duration::from_secs(4));
         for kind in kinds {
             if Instant::now() > until {
@@ -540,11 +551,13 @@ impl Door {
             }
             let from = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionRead", &(&self.session, &kind)).await;
             let Some(from) = from.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok()) else { continue };
-            if let Ok(Some(content)) = tokio::task::spawn_blocking(move || read_all(waiting(from))).await {
+            if let Ok(Some(content)) = tokio::task::spawn_blocking(move || read_all(waiting(from))).await
+                && !(guessed && content.is_empty())
+            {
                 all.insert(kind, content.into());
             }
         }
-        if all.is_empty() {
+        if all.is_empty() && !guessed {
             return None;
         }
         lock(&board.theirs).clear();
