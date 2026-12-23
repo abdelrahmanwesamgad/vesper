@@ -1850,7 +1850,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         closing = item
         guard let item else { closer.orderOut(nil); return }
         let top = NSScreen.screens.first?.frame.maxY ?? 0, b = item.bounds
-        closer.setFrameOrigin(NSPoint(x: b.minX - 11, y: top - b.minY - 11))
+        var spot = NSPoint(x: b.minX - 11, y: top - b.minY - 11)
+        if let s = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })?.frame { // whole on the screen, or it cannot be clicked
+            spot.x = min(max(spot.x, s.minX), s.maxX - 22)
+            spot.y = min(max(spot.y, s.minY), s.maxY - 22)
+        }
+        closer.setFrameOrigin(spot)
         closer.orderFrontRegardless()
     }
     @objc func closeDrawing() { if let item = closing { canvas.dismiss(item) } }

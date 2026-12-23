@@ -116,6 +116,7 @@ if let bold = inside("Safari").first(where: { text($0, "AXRole") == "AXButton" &
     let x = wait(2, cross)
     expect(x != nil, "✕ appears on the line: \(x.map { "\($0)" } ?? "none"), circle \(r)")
     if let x {
+        expect(CGDisplayBounds(CGMainDisplayID()).contains(x), "✕ is whole on the screen")
         for k in 1...10 { // walk over to it
             mouse(.mouseMoved, CGPoint(x: edge.x + (x.midX - edge.x) * CGFloat(k) / 10, y: edge.y + (x.midY - edge.y) * CGFloat(k) / 10))
         }
