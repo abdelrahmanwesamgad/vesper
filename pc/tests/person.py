@@ -6,6 +6,8 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, Gio, GLib
 
 NAME = "org.gnome.Mutter.RemoteDesktop"
+GNOME = "GNOME" in os.environ["XDG_CURRENT_DESKTOP"]  # KDE needs no hands: its windows become active without
+YES = ("Share", "Allow", "Add") if GNOME else ("Approve", "Allow", "OK")
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 def call(path, interface, method, args=None):
     return bus.call_sync(NAME, path, interface, method, args, None, 0, 5000, None).unpack()
@@ -24,7 +26,8 @@ def still_there():
         return call(session, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (NAME + ".Session", "SessionId")))
     except GLib.Error:
         return False
-sit_down()
+if GNOME:
+    sit_down()
 
 def children(x):
     for i in range(x.get_child_count()):
@@ -52,7 +55,7 @@ Atspi.init()
 told = set()
 while True:
     time.sleep(0.5)
-    if not still_there():  # the lock screen takes these away, unlike real ones
+    if GNOME and not still_there():  # the lock screen takes these away, unlike real ones
         try:
             sit_down()
             print("has a keyboard again", flush=True)
@@ -86,7 +89,7 @@ while True:
                     if not shell and not on and actions(x) and ("Interaction" in name or role == "toggle button"):
                         print("switches on", role, name, x.do_action(0), flush=True)
                 for x, role, name, state in parts:
-                    if "button" not in role or name not in ("Share", "Allow", "Add") or not state.contains(Atspi.StateType.SHOWING):
+                    if "button" not in role or name not in YES or not state.contains(Atspi.StateType.SHOWING):
                         continue
                     if actions(x):
                         time.sleep(0.5)
