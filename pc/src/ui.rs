@@ -1626,7 +1626,8 @@ impl App {
                 }
             }
             None => {
-                let Some(mut picture) = Pixmap::new(d.area.w as u32, d.area.h as u32) else { return };
+                // one row short: GNOME takes a window as large as the monitor for a full-screen app and hides its bars
+                let Some(mut picture) = Pixmap::new(d.area.w as u32, (d.area.h - 1.0) as u32) else { return };
                 paint::canvas(&c, &mut picture, scale, now);
                 let layer = w.layer(false);
                 w.show(layer, x, y, &picture, None);
