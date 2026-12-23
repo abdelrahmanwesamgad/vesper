@@ -43,7 +43,12 @@ func mouse(_ type: CGEventType, _ p: CGPoint) {
     usleep(60_000)
 }
 func command(_ words: String) {
-    key(49, .maskAlternate)
+    if let bat = windows("Vesper").first(where: { $0.width == 64 && $0.height == 64 }) {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: bat.midX, y: bat.midY), mouseButton: .left)!.post(tap: .cghidEventTap)
+            usleep(40_000)
+        }
+    }
     let ready = wait(20) { window { $0.width == 460 && (40...80).contains($0.height) } == nil ? nil : true }
     expect(ready == true, "the bar opens for \"\(words)\"")
     usleep(300_000)
