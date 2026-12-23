@@ -371,6 +371,9 @@ func readScreen() -> (text: String, elements: [Element]) {
                                "AXComboBox", "AXLink", "AXMenuItem", "AXStaticText", "AXCell", "AXSlider", "AXMenuButton", "AXImage"]
     let window = attr(root, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
     let area = window.flatMap(frame) ?? .infinite
+    // Finder's columns also hold every file of the folders above; what is scrolled away comes last
+    let finder = app.bundleIdentifier == "com.apple.finder"
+    var later: [(AXUIElement, Int, String)] = []
     func walk(_ e: AXUIElement, _ depth: Int, _ parent: String) {
         visited += 1
         if depth > 30 || visited > 6000 || visible.count >= 400 || Date() > limit { return }
@@ -390,9 +393,17 @@ func readScreen() -> (text: String, elements: [Element]) {
             }
             if role != "AXCell" { inside = label }
         }
-        for child in attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1, inside) }
+        var children = attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        if finder, ["AXList", "AXOutline", "AXTable"].contains(role),
+           let shown = [kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute].lazy.compactMap({ attr(e, $0) as? [AXUIElement] }).first, shown.count < children.count {
+            let seen = Set(shown)
+            later += children.filter { !seen.contains($0) }.map { ($0, depth + 1, inside) }
+            children = shown
+        }
+        for child in children { walk(child, depth + 1, inside) }
     }
     if let window { walk(window, 0, "") }
+    for (e, depth, parent) in later where visible.count + hidden.count < 180 { walk(e, depth, parent) }
     let more = hidden.prefix(max(0, 180 - visible.count))
     let lines = (visible.map { $0.1 } + more.map { $0.1 + " (not visible, scroll to it)" }).enumerated().map { "\($0.offset) \($0.element)" }
     return ("front app: \(app.localizedName ?? "?")\n" + lines.joined(separator: "\n"), visible.map { $0.0 } + more.map { $0.0 })
@@ -412,16 +423,16 @@ func letGo() {
 /// Selects the file or folder an element of a Finder window belongs to, and makes sure: the next key renames, moves or deletes what is selected.
 /// nil if it is not in a list of files.
 func selectItem(_ e: AXUIElement) -> Bool? {
-    var item = e
+    var item = e, up = e
     for _ in 0..<4 {
-        guard let p = attr(item, kAXParentAttribute) else { return nil }
+        guard let p = attr(up, kAXParentAttribute) else { return nil }
         let list = p as! AXUIElement
         let what = attr(item, kAXRoleAttribute) as? String == "AXRow" ? kAXSelectedRowsAttribute : kAXSelectedChildrenAttribute
         var can: DarwinBoolean = false
         if ["AXOutline", "AXTable", "AXList"].contains(attr(list, kAXRoleAttribute) as? String ?? ""),
            AXUIElementIsAttributeSettable(list, what as CFString, &can) == .success, can.boolValue {
             AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-            AXUIElementSetAttributeValue(list, what as CFString, [item] as CFArray)
+            AXUIElementSetAttributeValue(list, what as CFString, [item] as CFArray) // columns report an error although it worked
             let until = Date().addingTimeInterval(0.6)
             repeat {
                 usleep(20_000)
@@ -429,7 +440,8 @@ func selectItem(_ e: AXUIElement) -> Bool? {
             } while Date() < until
             return false
         }
-        item = list
+        if attr(list, kAXRoleAttribute) as? String != "AXList" { item = list } // icons: the list holds a section, that holds the items
+        up = list
     }
     return nil
 }

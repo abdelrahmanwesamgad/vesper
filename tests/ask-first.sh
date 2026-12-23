@@ -27,10 +27,13 @@ echo x > "$D/keep.txt"; open -R "$D/keep.txt"; await "front app: Finder"; sleep 
 check "trash in Finder" asks '[{"kind":"key","text":"cmd+delete"}]' "delete the selection"
 gone "$D/keep.txt" "trash in Finder"
 
-mkdir "$D/box"; echo a > "$D/box/apple.txt"; echo b > "$D/box/banana.txt"; open "$D/box"; await "apple.txt"; sleep 1
-check "a new folder" quiet '[{"kind":"key","text":"cmd+shift+n"},{"kind":"type","text":"Fruit"},{"kind":"key","text":"return"}]'
-check "renaming a file" quiet '[{"kind":"click","at":"apple.txt"},{"kind":"key","text":"return"},{"kind":"type","text":"pear"},{"kind":"key","text":"return"}]'
-sleep 1; [ -d "$D/box/Fruit" ] && [ -e "$D/box/pear.txt" ] && [ -e "$D/box/banana.txt" ] || { echo "WRONG files in Finder:"; ls "$D/box"; bad=1; }
+for view in 1 2 3; do # icons, list, columns
+  B=$D/box$view; mkdir -p "$B/Old"; echo a > "$B/apple.txt"; echo b > "$B/banana.txt"; open "$B"; await "apple.txt"; sleep 1
+  check "view $view" quiet "[{\"kind\":\"key\",\"text\":\"cmd+$view\"}]"; sleep 1
+  check "a new folder, view $view" quiet '[{"kind":"key","text":"cmd+shift+n"},{"kind":"type","text":"Fruit"},{"kind":"key","text":"return"}]'
+  check "renaming a file, view $view" quiet '[{"kind":"click","at":"apple.txt"},{"kind":"key","text":"return"},{"kind":"type","text":"pear"},{"kind":"key","text":"return"}]'
+  sleep 1; [ -d "$B/Fruit" ] && [ -d "$B/Old" ] && [ -e "$B/pear.txt" ] && [ -e "$B/banana.txt" ] || { echo "WRONG files in Finder, view $view:"; ls "$B"; bad=1; }
+done
 
 open -a Safari "$PWD/page.html"; await "Button Bold"
 check "a harmless button" quiet '[{"kind":"click","at":"Button Bold"}]'
