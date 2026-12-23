@@ -4,8 +4,9 @@
 set -e
 cd "$(dirname "$0")"
 install() { # the app that runs lives in /Applications
-  pkill -f 'Vesper.app/Contents/MacOS/Vesper$' || true
-  for _ in $(seq 1 30); do pgrep -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null || break; sleep 0.1; done # else a quick open fails
+  # -a: during an update Vesper itself started this script, and such a process is skipped otherwise
+  pkill -a -f 'Vesper.app/Contents/MacOS/Vesper$' || true
+  for _ in $(seq 1 30); do pgrep -a -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null || break; sleep 0.1; done # else a quick open fails
   ditto Vesper.app /Applications/Vesper.app
   rm -rf Vesper.app   # one copy only, so permissions and Spotlight point at the right one
 }
