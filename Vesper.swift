@@ -1436,7 +1436,8 @@ func plainArabic(_ s: String) -> String {
 /// The app with this name, or the only one whose name ends with it: "chrome" is Google Chrome.
 /// "settings" may mean those of the app in front, so the model decides.
 func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
-    if let exact = apps.first(where: { $0.lowercased() == name }) { return exact }
+    let tight = { (s: String) in s.lowercased().replacingOccurrences(of: " ", with: "") } // speech writes "text edit"
+    if let exact = apps.first(where: { $0.lowercased() == name }) ?? apps.first(where: { tight($0) == tight(name) }) { return exact }
     let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
     return ending && ends.count == 1 && name != "settings" ? ends.first : nil
 }
@@ -1506,6 +1507,16 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
     return nil
 }
 
+/// "put Safari on the left and TextEdit on the right" needs no AI.
+func sideBySide(_ command: String) -> [Action]? {
+    let c = withoutManners(command), side = " (?:on|to|in) (?:the )?(left|right|top|bottom)(?: side| half)?"
+    guard let r = try? NSRegularExpression(pattern: "^(?:put|move|place|open|snap) (.+?)\(side),? and (.+?)\(side)(?: of (?:the|my) screen)?$", options: .caseInsensitive),
+          let m = r.firstMatch(in: c, range: NSRange(c.startIndex..., in: c)) else { return nil }
+    let part = (1...4).map { String(c[Range(m.range(at: $0), in: c)!]).lowercased() }
+    guard let a = instant("open " + part[0])?.0, let b = instant("open " + part[2])?.0, a.kind == "open_app", b.kind == "open_app", a.text != b.text, part[1] != part[3] else { return nil }
+    return [a, Action(kind: "window", target: 0, text: part[1], x: 0, y: 0), b, Action(kind: "window", target: 0, text: part[3], x: 0, y: 0)]
+}
+
 /// A plan started before the key is released. Nothing is done on screen until decide(true).
 final class Gate {
     let command: String
@@ -1552,6 +1563,11 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         released = gate!.wait()
         return released
     }
+    if let steps = sideBySide(command), AXIsProcessTrusted() {
+        if !go() { return "" }
+        if steps.allSatisfy({ let r = perform($0, [], cancel); status(r.note); return r.ok && !cancel.isSet }) { memory.append("\(command) -> Done."); return "Done." }
+        if cancel.isSet { return "Stopped." }
+    } // an app without a window, for example: the AI sees what happened and goes on
     if let (action, say) = instant(command) {
         // keys and scrolling are silently dropped without Accessibility
         if ["key", "scroll", "type", "window", "open_place"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
@@ -2678,6 +2694,8 @@ func selftest() {
     let half = #"{"actions":[{"kind":"type","target":0,"text":"a } \" ]","x":0,"y":0},{"kind":"key","tar"#
     precondition(streamedActions(half).map(\.text) == ["a } \" ]"])
     precondition(streamedActions(#"{"done":true,"say":"x"#).isEmpty)
+    precondition(sideBySide("Put Safari on the left and text edit on the right.")!.map(\.text) == ["Safari", "left", "TextEdit", "right"] && sideBySide("put the milk on the left and the eggs on the right") == nil)
+    precondition(sideBySide("move Safari to the left and Safari to the right") == nil && sideBySide("put this window on the left") == nil)
     precondition(instant("Open calculator.")!.0.text == "Calculator" && instant("open the pod bay doors") == nil)
     precondition(instant("go to youtube.com")!.0.text == "https://youtube.com" && instant("Scroll down.")!.0.kind == "scroll")
     precondition(instant("google a&b = c")!.0.text == "https://www.google.com/search?q=a%26b%20%3D%20c")
