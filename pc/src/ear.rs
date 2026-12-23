@@ -881,7 +881,10 @@ impl Session {
                 said.take(self.rate, sound);
                 let silent = self.loudness(pcm, tell);
                 self.quiet += pcm.len();
-                self.decode(models, false, tell);
+                // at the end of the voice push_out reads it: here it would be thrown away as sound without a voice
+                if !silent {
+                    self.decode(models, false, tell);
+                }
                 // the second is for rooms so loud that the voice does not stand out
                 if silent || self.fresh && self.quiet > self.seconds(0.7) {
                     self.push_out(models, tell);
