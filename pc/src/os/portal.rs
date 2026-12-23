@@ -51,6 +51,24 @@ impl Monitor {
     }
 }
 
+type Named = (String, String, String, String);
+type About = HashMap<String, OwnedValue>;
+/// A monitor with its modes: name, width, height, ...
+type Modes = (Named, Vec<(String, i32, i32, f64, f64, Vec<f64>, About)>, About);
+/// Where monitors are: x, y, enlargement, how it is turned, ...
+type Placed = (i32, i32, f64, u32, bool, Vec<Named>, About);
+
+/// GNOME moves the mouse in the pixels of a monitor, whatever it says about its size. None on other desktops.
+async fn pixels(conn: &zbus::Connection, at: (i32, i32)) -> Option<(i32, i32)> {
+    let name = "org.gnome.Mutter.DisplayConfig";
+    let state = conn.call_method(Some(name), "/org/gnome/Mutter/DisplayConfig", Some(name), "GetCurrentState", &()).await.ok()?;
+    let (_, monitors, placed, _): (u32, Vec<Modes>, Vec<Placed>, About) = state.body().deserialize().ok()?;
+    let here = placed.iter().find(|p| (p.0, p.1) == at)?;
+    let modes = &monitors.iter().find(|m| Some(&m.0) == here.5.first())?.1;
+    let (_, w, h, ..) = *modes.iter().find(|m| m.6.contains_key("is-current"))?;
+    Some(if here.3 % 2 == 1 { (h, w) } else { (w, h) })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
     /// what it writes: the desktop looks for it in the layout that is on
@@ -559,8 +577,9 @@ impl Door {
 
     /// x and y are parts of the shared monitor, 0 to 1.
     pub fn click(&self, x: f64, y: f64) -> Result<(), String> {
-        let Monitor { stream, size: (w, h), .. } = monitor().ok_or("I may not use the mouse: no monitor is shared with me.")?;
+        let Monitor { stream, at, size } = monitor().ok_or("I may not use the mouse: no monitor is shared with me.")?;
         Self::run(async {
+            let (w, h) = pixels(&self.conn, at).await.unwrap_or(size);
             // Down first: a pointer that leaves GNOME's top corner slantwise presses against it, which opens the overview.
             self.send("NotifyPointerMotion", (&self.session, Options::new(), 0.0, 90.0)).await?;
             // twice: at any other edge that holds the pointer the first move goes only along it

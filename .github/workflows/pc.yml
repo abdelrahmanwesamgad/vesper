@@ -171,6 +171,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
+        screen: [plain, enlarged]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -179,12 +180,16 @@ jobs:
         with:
           name: packages-linux
           path: packages
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ../packages/vesper_amd64.deb xterm foot xclip gnome-shell yaru-theme-gnome-shell gnome-control-center gnome-calculator gnome-text-editor at-spi2-core dbus dbus-x11 libglib2.0-bin mutter xwayland python3-gi gir1.2-atspi-2.0 xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk pipewire wireplumber
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ../packages/vesper_amd64.deb xterm foot xclip gnome-shell yaru-theme-gnome-shell gnome-control-center gnome-calculator gnome-text-editor at-spi2-core dbus dbus-x11 libglib2.0-bin mutter xwayland python3-gi gir1.2-atspi-2.0 xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk pipewire wireplumber gnome-settings-daemon
+      - if: matrix.screen == 'enlarged' # as on a laptop with a sharp screen, and with ibus GNOME writes down which keyboard is on
+        run: |
+          sudo apt-get install -qy --no-install-recommends ibus
+          echo "${{ matrix.os == 'ubuntu-24.04' && 'SIZE=2560x1600 SCALE=2' || 'SIZE=1920x1200 SCALE=1.5' }}" | tr ' ' '\n' >> "$GITHUB_ENV"
       - run: bash tests/portal.sh /usr/bin/vesper "$VESPER_PICTURES"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wayland-${{ matrix.os }}
+          name: wayland-${{ matrix.os }}-${{ matrix.screen }}
           path: |
             pictures
   release:

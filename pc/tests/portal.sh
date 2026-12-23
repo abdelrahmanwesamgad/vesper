@@ -1,6 +1,6 @@
 #!/bin/bash
 # Keys, clicks and windows in a Wayland session: GNOME without a monitor, its portal, and a person who says yes once.
-# bash tests/portal.sh <vesper> <folder>
+# bash tests/portal.sh <vesper> <folder>; SIZE=2560x1600 SCALE=2 for an enlarged screen
 cd "$(dirname "$0")" || exit 1
 if [ -z "${VESPER_INSIDE:-}" ]; then
   export VESPER_INSIDE=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1
@@ -14,11 +14,14 @@ export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper; mkdir -p "$DATA"
 mkdir -p "$XDG_DATA_HOME/applications"; sed "s|^Exec=.*|Exec=$V|" ../package/vesper.desktop > "$XDG_DATA_HOME/applications/vesper.desktop"
 echo '{"ai":"web","web_address":"http://127.0.0.1:9/v1","web_model":"none","never_ask":true}' > "$DATA/settings.json"
 pipewire > /dev/null 2>&1 & wireplumber > /dev/null 2>&1 & sleep 1
-gnome-shell --headless --wayland --unsafe-mode --virtual-monitor 1280x800 > "$OUT/shell.txt" 2>&1 &
+[[ "${SCALE:-1}" != *.* ]] || gsettings set org.gnome.mutter experimental-features "['scale-monitor-framebuffer']"
+gnome-shell --headless --wayland --unsafe-mode --virtual-monitor "${SIZE:-1280x800}" > "$OUT/shell.txt" 2>&1 &
 for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.5; done; sleep 4
 XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export XAUTHORITY WAYLAND_DISPLAY=wayland-0 DISPLAY=:0
 dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR XDG_DATA_HOME LIBGL_ALWAYS_SOFTWARE
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
+[ -z "${SCALE:-}" ] || python3 scale.py "$SCALE"
+/usr/libexec/gsd-xsettings > /dev/null 2>&1 & # tells X11 apps, and so Vesper, how much is enlarged
 python3 person.py "$OUT/talk" > "$OUT/person.txt" 2>&1 &
 for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do /usr/libexec/$p --replace -v > "$OUT/$p.txt" 2>&1 & sleep 1; done
 SEEN=0
@@ -99,13 +102,17 @@ step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 check "opens an app that the desktop starts, and writes Arabic and a smiley" 'grep -q "^front app: Text Editor" "$OUT/editor.txt" && grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
 step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised.txt" 2>&1
 check "brings an app that is open to the front" 'grep -q "^front app: Calculator" "$OUT/raised.txt"'
-# with an Arabic keyboard the desktop presses no English letter for anybody
-step '{"kind":"open_app","text":"Text Editor"}'; sleep 2
-gsettings set org.gnome.desktop.input-sources sources "[('xkb','us'),('xkb','ara')]"; sleep 1
-step '{"kind":"key","text":"super+space"}'; sleep 2; echo "on: $(gsettings get org.gnome.desktop.input-sources mru-sources)" | tee "$OUT/layout.txt"
-step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"English, 12 + 3?"}'; sleep 1
-"$V" screen > "$OUT/arabic.txt" 2>&1
-check "shortcuts and English letters with an Arabic keyboard" 'grep -q "on: \[(.xkb., .ara.)" "$OUT/layout.txt" && grep -q "TextArea \"English, 12 + 3?\"" "$OUT/arabic.txt"'
+# with an Arabic keyboard the desktop presses no English letter for anybody; the other keyboard has the letters elsewhere
+now() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "Main.panel.statusArea.keyboard._inputSourceManager.currentSource.id"; }
+for own in us fr; do
+  gsettings set org.gnome.desktop.input-sources sources "[('xkb','$own'),('xkb','ara')]"; sleep 1
+  step '{"kind":"open_app","text":"Text Editor"}'; sleep 2
+  for _ in 1 2; do now | grep -q ara || { step '{"kind":"key","text":"super+space"}'; sleep 2; }; done
+  echo "$own: $(now), GNOME has written down $(gsettings get org.gnome.desktop.input-sources mru-sources)" | tee -a "$OUT/layout.txt"
+  step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"'$own' and English, 12 + 3?"}'; sleep 1
+  "$V" screen > "$OUT/arabic-$own.txt" 2>&1
+  check "shortcuts and English letters with an Arabic keyboard next to $own" 'grep -q "^$own: .*ara\"" "$OUT/layout.txt" && grep -q "TextArea \"$own and English, 12 + 3?\"" "$OUT/arabic-$own.txt"'
+done
 step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised2.txt" 2>&1
 check "finds an app that is open with an Arabic keyboard" 'grep -q "^front app: Calculator" "$OUT/raised2.txt"'
 foot sh -c "cat > '$OUT/arabic-typed.txt'" 2>> "$OUT/foot.txt" & sleep 3
@@ -132,7 +139,7 @@ step '{"kind":"type","text":"write hello"}'; step '{"kind":"key","text":"return"
 "$V" screen > "$OUT/hello.txt" 2>&1
 check "goes on after the screen was locked" 'grep -q "the desktop ended the permission" "$DATA/vesper.log" && grep -q "^front app: Text Editor" "$OUT/hello.txt" && grep -q "Hello from Vesper, مرحبا 😀" "$OUT/hello.txt"'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,arabic,raised2,arabic-typed,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,arabic-us,arabic-fr,raised2,arabic-typed,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

@@ -503,8 +503,11 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
         None => {
             let inside = Coords { window: true, scale: 1.0, shift: (0.0, 0.0), placed: false };
             let size = extents(conn, &node, inside).await.unwrap_or_default();
-            let full = displays().into_iter().flat_map(|d| [d.work, d.area]).find(|a| (a.w - size.w).abs() < 2.0 && (a.h - size.h).abs() < 2.0);
-            full.map_or(inside, |a| Coords { shift: (a.x, a.y), placed: true, ..inside })
+            // the app counts in points of the enlarged screen; larger text only makes the scale a broken number
+            let same = |a: f64, b: f64, scale: f64| (a - b * scale).abs() < 2.0 * scale;
+            let mut areas = displays().into_iter().flat_map(|d| [d.work, d.area].map(|a| (a, d.scale.floor())));
+            let full = areas.find(|(a, scale)| same(a.w, size.w, *scale) && same(a.h, size.h, *scale));
+            full.map_or(inside, |(a, scale)| Coords { scale, shift: (a.x, a.y), placed: true, ..inside })
         }
     };
     let app_name = info(conn, &app).await.name;
@@ -1395,11 +1398,11 @@ fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
 }
 
 /// What GNOME does with an English letter from Vesper: it presses only what the layout that is on has.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Layout {
     Latin,
-    /// Arabic, Russian ...: it presses nothing
-    Other,
+    /// Arabic, Russian ... is on, or may be: it presses nothing. Apps find a shortcut in the user's other layouts, here one with English letters.
+    Other(String),
     /// an input method makes words of another language of it
     Method,
 }
@@ -1412,31 +1415,37 @@ fn layout_now() -> Layout {
     if !gnome() {
         return Layout::Latin;
     }
-    let read = |key| {
-        let out = command("gsettings").args(["get", "org.gnome.desktop.input-sources", key]).stdout(Stdio::piped()).output();
-        out.map(|o| sources(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+    let out = command("gsettings").args(["list-recursively", "org.gnome.desktop.input-sources"]).stdout(Stdio::piped()).output();
+    out.map_or(Layout::Latin, |o| layout_in(&String::from_utf8_lossy(&o.stdout)))
+}
+
+/// "org.gnome.desktop.input-sources sources [('xkb', 'us'), ('xkb', 'rs+latin')]", and the like for the other settings
+fn layout_in(settings: &str) -> Layout {
+    let read = |key: &str| settings.lines().find_map(|l| l.split_once(' ')?.1.strip_prefix(key)?.strip_prefix(' ')).unwrap_or_default();
+    let list = |key| {
+        let words: Vec<&str> = read(key).split('\'').skip(1).step_by(2).collect();
+        words.chunks_exact(2).map(|w| (w[0].to_owned(), w[1].to_owned())).collect::<Vec<_>>()
     };
-    let all = read("sources");
-    // the last one that the user has switched to is on
-    match read("mru-sources").iter().find(|s| all.contains(s)).or(all.first()) {
+    let all = list("sources");
+    let english = |s: &&(String, String)| s.0 == "xkb" && !letter_places(&s.1).is_empty();
+    let other = || Layout::Other(all.iter().find(english).map_or("us".into(), |s| s.1.clone()));
+    // the last one the user has switched to is on; GNOME writes it down only while ibus runs, and not when each window has its own
+    let on = list("mru-sources").into_iter().find(|s| all.contains(s)).filter(|_| read("per-window") != "true");
+    match on.as_ref().or(all.first()) {
+        _ if on.is_none() && !all.iter().all(|s| english(&s)) && all.len() > 1 => other(),
         Some((kind, _)) if kind == "ibus" => Layout::Method,
-        Some((_, id)) if !latin(id) => Layout::Other,
+        Some(s) if !english(&s) => other(),
         _ => Layout::Latin,
     }
 }
 
-/// "[('xkb', 'us'), ('xkb', 'rs+latin')]"
-fn sources(text: &str) -> Vec<(String, String)> {
-    let words: Vec<&str> = text.split('\'').skip(1).step_by(2).collect();
-    words.chunks_exact(2).map(|w| (w[0].into(), w[1].into())).collect()
-}
-
-/// Whether this layout has the letters a to z. xkbcomp knows all of them, and Xwayland does not run without it.
-fn latin(id: &str) -> bool {
-    static KNOWN: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+/// Where the letters a to z are in this layout, as the kernel counts the keys; nothing if it has another alphabet.
+/// xkbcomp knows all of them, and Xwayland does not run without it.
+fn letter_places(id: &str) -> Vec<(char, u32)> {
+    static KNOWN: Mutex<Vec<(String, Vec<(char, u32)>)>> = Mutex::new(Vec::new());
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = known.iter().find(|k| k.0 == id) {
-        return k.1;
+        return k.1.clone();
     }
     let ask = || {
         let name = id.split_once('+').map_or(id.to_owned(), |(layout, variant)| format!("{layout}({variant})"));
@@ -1446,35 +1455,52 @@ fn latin(id: &str) -> bool {
         let mut child = command("xkbcomp").args(["-w0", "-o", "-", "-xkb", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
         std::io::Write::write_all(&mut child.stdin.take()?, map.as_bytes()).ok()?;
         let out = child.wait_with_output().ok().filter(|o| o.status.success())?;
-        Some(has_letters(&String::from_utf8_lossy(&out.stdout)))
+        Some(places_in(&String::from_utf8_lossy(&out.stdout)))
     };
-    let yes = ask().unwrap_or(true);
-    known.push((id.into(), yes));
-    yes
+    let found = ask().unwrap_or_else(|| ('a'..='z').filter_map(|c| Some((c, place_of(c)?.0))).collect());
+    known.push((id.into(), found.clone()));
+    found
 }
 
-/// "key <AC01> { [ a, A ] };"
-fn has_letters(map: &str) -> bool {
-    map.split_whitespace().zip(map.split_whitespace().skip(1)).any(|two| two == ("[", "a,"))
+/// "<AC01> = 38;" and further down "key <AC01> { [ a, A ] };"
+fn places_in(map: &str) -> Vec<(char, u32)> {
+    let words: Vec<&str> = map.split_whitespace().collect();
+    let code = |name: &str| words.windows(3).find(|w| w[0] == name && w[1] == "=")?[2].strip_suffix(';')?.parse::<u32>().ok()?.checked_sub(8);
+    let (mut found, mut at) = (vec![], "");
+    for two in words.windows(2) {
+        match two {
+            ["key", name] => at = name,
+            ["[", first] => {
+                let c = first.strip_suffix(',').and_then(|f| f.parse::<char>().ok()).filter(char::is_ascii_lowercase);
+                found.extend(c.zip(code(at)));
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
-/// Where a character is on an English keyboard, as the kernel counts the keys, and whether it needs shift.
-fn place_of(sym: u32) -> Option<(u32, bool)> {
+/// Where a character is on an English keyboard, and whether it needs shift.
+fn place_of(c: char) -> Option<(u32, bool)> {
     const KEYS: [&str; 2] = [r#"  1234567890-=  qwertyuiop[]  asdfghjkl;'` \zxcvbnm,./"#, r#"  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:"~ |ZXCVBNM<>?"#];
-    let c = char::from_u32(sym).filter(char::is_ascii_graphic)?;
-    (0..2).find_map(|shift| KEYS[shift].find(c).map(|at| (at as u32, shift == 1)))
+    c.is_ascii_graphic().then(|| (0..2).find_map(|shift| KEYS[shift].find(c).map(|at| (at as u32, shift == 1)))).flatten()
 }
 
-/// With another alphabet on, the key at its place on an English keyboard: apps take that for the shortcut, as when a person presses it.
-fn key_on(layout: Layout, sym: u32) -> (Key, bool) {
-    match place_of(sym) {
-        Some((place, shift)) if layout == Layout::Other => (Key::Place(place), shift),
+/// With another alphabet on, the key where the letter is in the user's other layout: apps take that for the shortcut, as when a person presses it.
+fn key_on(layout: &Layout, sym: u32) -> (Key, bool) {
+    let found = |own: &str| {
+        let c = char::from_u32(sym)?;
+        let letter = letter_places(own).into_iter().find(|l| l.0 == c.to_ascii_lowercase()).map(|l| (l.1, c.is_ascii_uppercase()));
+        letter.or_else(|| place_of(c).filter(|_| own.starts_with("us")))
+    };
+    match layout {
+        Layout::Other(own) => found(own).map_or((Key::Sym(sym), false), |(place, shift)| (Key::Place(place), shift)),
         _ => (Key::Sym(sym), false),
     }
 }
 
 fn press_through(door: &portal::Door, mods: &[u32], sym: u32) -> Result<(), String> {
-    let (key, shift) = key_on(layout_now(), sym);
+    let (key, shift) = key_on(&layout_now(), sym);
     if shift && !mods.contains(&SHIFT) { door.stroke(&[mods, &[SHIFT]].concat(), key) } else { door.stroke(mods, key) }
 }
 
@@ -1486,7 +1512,7 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
     let layout = layout_now();
     let whole = !text.is_ascii() || layout != Layout::Latin;
     if whole || (terminal && text.contains('\n')) {
-        let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }, key_on(layout, 'v' as u32).0);
+        let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }, key_on(&layout, 'v' as u32).0);
         if pasted.is_ok() || whole || pasted == Err(portal::KEPT.into()) {
             return pasted.map(|()| true);
         }
@@ -2634,14 +2660,28 @@ mod tests {
 
     #[test]
     fn letters_on_another_keyboard() {
-        assert_eq!(sources("[('xkb', 'us'), ('ibus', 'mozc-jp')]\n"), [("xkb".into(), "us".into()), ("ibus".into(), "mozc-jp".into())]);
-        assert!(sources("@a(ss) []\n").is_empty());
-        assert!(has_letters("key <AC01> {         [               a,               A ] };"));
-        assert!(!has_letters("key <AC01> { [ Arabic_sheen, backslash, a ] };"));
-        // the numbers of linux/input-event-codes.h
-        assert_eq!(["1", "=", "q", "a", "`", "\\", "v", "/"].map(|c| place_of(keysym(c.chars().next().unwrap())).unwrap().0), [2, 13, 16, 30, 41, 43, 47, 53]);
-        assert_eq!((place_of('?' as u32), place_of('|' as u32), place_of(RETURN), place_of(' ' as u32)), (Some((53, true)), Some((43, true)), None, None));
-        assert_eq!((key_on(Layout::Other, 'c' as u32).0, key_on(Layout::Latin, 'c' as u32).0), (Key::Place(46), Key::Sym('c' as u32)));
+        let on = |sources: &str, last: &str, own: bool| {
+            let line = |key: &str, value: &str| format!("org.gnome.desktop.input-sources {key} {value}\n");
+            layout_in(&(line("mru-sources", last) + &line("per-window", &own.to_string()) + &line("sources", sources)))
+        };
+        let (two, none) = ("[('xkb', 'us'), ('xkb', 'ara')]", "@a(ss) []");
+        let other = |own: &str| Layout::Other(own.into());
+        assert_eq!((on(two, "[('xkb', 'ara'), ('xkb', 'us')]", false), on(two, two, false)), (other("us"), Layout::Latin));
+        // it may be the Arabic one: what works with both is right
+        assert_eq!((on(two, none, false), on(two, two, true)), (other("us"), other("us")));
+        assert_eq!((on("[('xkb', 'ara')]", none, false), on("[('xkb', 'us'), ('xkb', 'rs+latin')]", none, false), layout_in("")), (other("us"), Layout::Latin, Layout::Latin));
+        assert_eq!(on("[('xkb', 'ru'), ('xkb', 'fr')]", "[('xkb', 'ru')]", false), other("fr"));
+        let words = "[('xkb', 'us'), ('ibus', 'mozc-jp')]";
+        assert_eq!((on(words, "[('ibus', 'mozc-jp')]", false), on(words, none, false)), (Layout::Method, other("us")));
+
+        assert_eq!(places_in("<AC01> = 38; <AD01> = 24; key <AC01> { [ q, Q ] }; key <AD01> { type= \"X\", symbols[Group1]= [ a, A ] };"), [('q', 30), ('a', 16)]);
+        assert!(places_in("<AC01> = 38; key <AC01> { [ Arabic_sheen, backslash, a ] };").is_empty());
+        assert_eq!(["1", "=", "q", "a", "`", "\\", "v", "/"].map(|c| place_of(c.chars().next().unwrap()).unwrap().0), [2, 13, 16, 30, 41, 43, 47, 53]);
+        assert_eq!((place_of('?'), place_of('|'), place_of(' '), place_of('é')), (Some((53, true)), Some((43, true)), None, None));
+        let key = |layout: &Layout, c: char| key_on(layout, c as u32).0;
+        assert_eq!((key(&other("us"), 'c'), key(&other("us"), '/'), key(&Layout::Latin, 'c')), (Key::Place(46), Key::Place(53), Key::Sym('c' as u32)));
+        // ctrl and the English place of "a" would be ctrl+q there
+        assert_eq!((key(&other("fr"), 'a'), key(&other("fr"), '/'), key_on(&other("fr"), RETURN).0), (Key::Place(16), Key::Sym('/' as u32), Key::Sym(RETURN)));
     }
 
     #[test]
