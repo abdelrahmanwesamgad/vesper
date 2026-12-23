@@ -614,7 +614,7 @@ async fn plasma_windows() -> Option<Vec<PlasmaWindow>> {
         let text = |key| about.get(key).and_then(|v| <&str>::try_from(v).ok()).unwrap_or_default().to_owned();
         let number = |key| about.get(key).and_then(|v| f64::try_from(v).ok());
         let area = Rect::new(number("x")?, number("y")?, number("width")?, number("height")?);
-        let maximized = ["maximizeHorizontal", "maximizeVertical"].iter().all(|key| about.get(*key).is_some_and(|v| i32::try_from(v) != Ok(0)));
+        let maximized = ["maximizeHorizontal", "maximizeVertical"].iter().all(|key| about.get(*key).is_some_and(|v| i32::try_from(v).is_ok_and(|n| n != 0)));
         Some(PlasmaWindow { title: text("caption"), class: (text("resourceName"), text("resourceClass")), area, maximized, id })
     }))
     .await;
