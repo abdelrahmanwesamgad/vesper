@@ -1351,7 +1351,7 @@ pub fn scroll(down: bool) -> Result<String, String> {
         ok &= send(&[mouse(0, 0, if down { -120 } else { 120 }, MOUSEEVENTF_WHEEL)]);
     }
     let way = if down { "down" } else { "up" };
-    if ok { Ok(format!("scrolled {way}")) } else { Err(format!("could not scroll {way}")) }
+    if ok { Ok(format!("scrolled {way}")) } else { Err("could not scroll".into()) }
 }
 
 // ---------------------------------------------------------------- apps and places
