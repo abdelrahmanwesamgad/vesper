@@ -45,7 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_HREDRAW, CS_VREDRAW, CallNextHookEx, CreateIconIndirect, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
     EN_CHANGE, ES_AUTOHSCROLL, ES_LEFT, EVENT_SYSTEM_FOREGROUND, FindWindowExW, FindWindowW, GWL_EXSTYLE,
-    GWLP_USERDATA, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GWLP_USERDATA, GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowDisplayAffinity, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON, HMENU,
     HTCLIENT, HWND_TOPMOST, HideCaret, ICONINFO, IDC_ARROW, IsIconic, IsWindow, IsWindowVisible, KBDLLHOOKSTRUCT,
     KillTimer, LoadCursorW, MA_NOACTIVATE, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
@@ -66,10 +66,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_RTLREADING, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP,
     WS_VISIBLE, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
-
-/// True when Vesper's layers are visible to screen capture (either `in_recordings(true)` or Windows build < 19041).
-/// `os::screenshot` reads this to know whether it must hide Vesper's windows before capturing.
-pub static SHOWN_IN_CAPTURES: AtomicBool = AtomicBool::new(false);
 
 const VESPER_MARK: usize = 0x5653_5052;
 const WM_APP_TRAY: u32 = WM_APP + 1;
@@ -452,7 +448,6 @@ impl Windows {
 
         let (major, build) = windows_version();
         let can_exclude = supports_exclude_from_capture(major, build);
-        SHOWN_IN_CAPTURES.store(!can_exclude, Ordering::SeqCst);
 
         let fg_hook = unsafe {
             let h = SetWinEventHook(
@@ -897,7 +892,6 @@ impl Windows {
     /// Whether screen recordings and shared screens show Vesper's layers. Its own screenshots never do.
     pub fn in_recordings(&mut self, on: bool) {
         self.in_recordings = on;
-        SHOWN_IN_CAPTURES.store(on || !self.can_exclude, Ordering::SeqCst);
         if !self.can_exclude {
             return;
         }
@@ -1329,35 +1323,43 @@ unsafe fn register_class(
 
 /// Takes Vesper's windows out of the picture while os::screenshot looks, and brings them back. Any thread may call it.
 pub fn cover(hidden: bool) {
-    static COVERED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+    // each window, and whether it had to disappear for that
+    static COVERED: std::sync::Mutex<Vec<(isize, bool)>> = std::sync::Mutex::new(Vec::new());
     let mut covered = COVERED.lock().unwrap_or_else(|e| e.into_inner());
-    if hidden && SHOWN_IN_CAPTURES.load(Ordering::SeqCst) {
-        *covered = shown_windows();
-    }
-    if covered.is_empty() {
+    let set = |h, how| {
+        let _ = unsafe { SetWindowPos(h, None, 0, 0, 0, 0, how | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    };
+    if !hidden {
+        for (h, gone) in covered.drain(..) {
+            let h = HWND(h as *mut _);
+            if gone {
+                set(h, SWP_SHOWWINDOW);
+            } else {
+                let _ = unsafe { SetWindowDisplayAffinity(h, WDA_NONE) };
+            }
+        }
         return;
     }
     let (major, build) = windows_version();
-    for h in covered.iter() {
-        let h = HWND(*h as *mut _);
-        unsafe {
-            if supports_exclude_from_capture(major, build) {
-                let _ = SetWindowDisplayAffinity(h, if hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
-            } else {
-                // shortcut: a layer hidden by the app in this moment comes back until the next change, old Windows 10 only
-                let how = if hidden { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW };
-                let _ = SetWindowPos(h, None, 0, 0, 0, 0, how | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            }
+    for window in shown_windows() {
+        let (h, mut now) = (HWND(window as *mut _), 0);
+        if unsafe { GetWindowDisplayAffinity(h, &mut now) }.is_ok() && now == WDA_EXCLUDEFROMCAPTURE.0 {
+            continue;
         }
+        // Windows 10 refuses this for see-through windows
+        let gone = !supports_exclude_from_capture(major, build) || unsafe { SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE) }.is_err();
+        if gone {
+            // shortcut: a layer hidden by the app in this moment comes back until the next change, Windows 10 only
+            set(h, SWP_HIDEWINDOW);
+        }
+        covered.push((window, gone));
     }
-    if hidden {
+    if !covered.is_empty() {
         // the next picture of the desktop is the first one without them
         unsafe {
             let _ = DwmFlush();
             let _ = DwmFlush();
         }
-    } else {
-        covered.clear();
     }
 }
 

@@ -166,7 +166,7 @@ fn layer_on_screen_and_excluded_from_capture() {
     struct TestApp {
         layer: Layer,
         step: u8,
-        results: Arc<Mutex<Vec<((u8, u8, u8), bool)>>>,
+        results: Arc<Mutex<Vec<(u8, u8, u8)>>>,
     }
     impl App for TestApp {
         fn event(&mut self, _e: Event, _w: &mut Windows) {}
@@ -177,8 +177,7 @@ fn layer_on_screen_and_excluded_from_capture() {
                     w.in_recordings(true);
                     w.show(self.layer, 40, 40, &red, None);
                     let px_shown = unsafe { capture_pixel(140, 140) };
-                    let flag_shown = SHOWN_IN_CAPTURES.load(Ordering::SeqCst);
-                    self.results.lock().unwrap().push((px_shown, flag_shown));
+                    self.results.lock().unwrap().push(px_shown);
 
                     // Partial dirty-rect update: green patch inside (50..100, 50..100)
                     for y in 50..100usize {
@@ -190,19 +189,25 @@ fn layer_on_screen_and_excluded_from_capture() {
                     w.show(self.layer, 40, 40, &red, Some((50, 50, 50, 50)));
                     let px_green = unsafe { capture_pixel(115, 115) };
                     let px_still_red = unsafe { capture_pixel(60, 60) };
-                    self.results.lock().unwrap().push((px_green, true));
-                    self.results.lock().unwrap().push((px_still_red, true));
+                    self.results.lock().unwrap().push(px_green);
+                    self.results.lock().unwrap().push(px_still_red);
 
-                    w.in_recordings(false);
-                    let px_excluded = unsafe { capture_pixel(115, 115) };
-                    let flag_excluded = SHOWN_IN_CAPTURES.load(Ordering::SeqCst);
-                    self.results.lock().unwrap().push((px_excluded, flag_excluded));
+                    // Vesper's own pictures, first while recordings show it, then as usual
+                    for shown in [true, false] {
+                        w.in_recordings(shown);
+                        let before = shown_windows();
+                        cover(true);
+                        let px_covered = unsafe { capture_pixel(115, 115) };
+                        cover(false);
+                        assert_eq!(shown_windows(), before);
+                        self.results.lock().unwrap().push(px_covered);
+                    }
 
                     // Move without painting via place() and verify the green patch shifted.
                     w.in_recordings(true);
                     w.place(self.layer, 80, 80);
                     let px_moved = unsafe { capture_pixel(155, 155) };
-                    self.results.lock().unwrap().push((px_moved, true));
+                    self.results.lock().unwrap().push(px_moved);
                     w.hide(self.layer);
 
                     self.step = 1;
@@ -223,24 +228,20 @@ fn layer_on_screen_and_excluded_from_capture() {
     .expect("run");
 
     let got = results.lock().unwrap();
-    assert_eq!(got.len(), 5);
-    let ((r, g, b), shown_flag) = got[0];
-    assert!(shown_flag, "SHOWN_IN_CAPTURES must be true when in_recordings(true)");
+    assert_eq!(got.len(), 6);
+    let (r, g, b) = got[0];
     assert!(r > 240 && g < 15 && b < 15, "layer red not visible: ({r},{g},{b})");
 
-    let ((gr, gg, gb), _) = got[1];
+    let (gr, gg, gb) = got[1];
     assert!(gg > 240 && gr < 15 && gb < 15, "dirty green patch not visible: ({gr},{gg},{gb})");
-    let ((sr, sg, sb), _) = got[2];
+    let (sr, sg, sb) = got[2];
     assert!(sr > 240 && sg < 15 && sb < 15, "untouched red pixel changed: ({sr},{sg},{sb})");
 
-    let ((er, eg, eb), excl_flag) = got[3];
-    assert!(!excl_flag, "SHOWN_IN_CAPTURES must be false on build >= 19041");
-    assert!(
-        !(eg > 240 && er < 15 && eb < 15),
-        "excluded layer still appeared in capture: ({er},{eg},{eb})"
-    );
+    for (er, eg, eb) in [got[3], got[4]] {
+        assert!(!(eg > 240 && er < 15 && eb < 15), "the layer is in Vesper's own picture: ({er},{eg},{eb})");
+    }
 
-    let ((mr, mg, mb), _) = got[4];
+    let (mr, mg, mb) = got[5];
     assert!(mg > 240 && mr < 15 && mb < 15, "place() did not move layer: ({mr},{mg},{mb})");
 }
 
