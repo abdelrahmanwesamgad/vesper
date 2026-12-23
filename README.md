@@ -2,13 +2,14 @@
 
 <h1 align="center">Vesper</h1>
 <p align="center">Talk to your Mac and watch it work. It clicks, types, writes and draws on your screen.</p>
+<p align="center"><a href="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/build.yml"><img src="https://github.com/abdelrahmanwesamgad/vesper/actions/workflows/build.yml/badge.svg?branch=main" alt="build"></a></p>
 
 ![Vesper drawing on the screen](docs/draw.png)
 
 ## What it does
 - **Hold ⌥Space and speak**, or tap it to type. Or turn on a hands-free session.
 - **Acts while the answer is still streaming**: it starts clicking before the model has finished replying.
-- **Instant commands** ("open Safari", "scroll down", "new tab") run without calling a model.
+- **Instant commands** ("open Chrome", "scroll down", "new tab", "volume up", "mute") run without calling a model.
 - **Writes and draws on your screen**: labels, arrows and sketches when you ask it to point, show or explain.
 - **Asks first** before sending, deleting, buying or overwriting.
 - **Stop any time**: press Esc twice, or tap ⌥Space.
@@ -19,7 +20,7 @@
 | ![Vesper circling two Calculator keys and labelling them](docs/point.png) | ![Vesper asking before deleting text](docs/confirm.png) |
 
 ## Requirements
-- A recent macOS (built and tested on macOS 27, Apple silicon)
+- macOS 15 or later on Apple silicon (checked on 15, 26 and 27)
 - Apple's command line tools (`xcode-select --install`)
 - The [Codex CLI](https://github.com/openai/codex), signed in with your ChatGPT subscription (`codex login`)
 
@@ -55,7 +56,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 - A log of your commands is kept at `~/Library/Logs/Vesper.log`, readable only by you.
 
 ## Status
-Young project. Typed commands, clicking, typing, drawing, stopping and confirmations have been tested by hand in Calculator, TextEdit and Safari. Voice and hands-free mode have had much less testing. Known gaps:
+Young project. Typed commands, clicking, typing, drawing, stopping and confirmations have been tested by hand in Calculator, TextEdit and Safari. Voice and hands-free mode have had much less testing. After every change GitHub builds it on macOS 15 and 26 and tries risky commands in Terminal, Finder and Safari ([tests](tests)). Known gaps:
 - the "asks first" check goes by button names, keys and app names, so it can still miss something with a neutral name like OK or Continue
 - one command works on one display: the one with the front window
 - at most 400 visible controls of a window are read
