@@ -41,12 +41,6 @@ func pauseAfter(_ text: String) -> TimeInterval {
     return words.count == 1 && instant(text) == nil ? 1.5 : 0.9
 }
 
-/// A reply that says nothing the user does not see: shown, not read aloud, so the next command need not wait for it.
-func isPlainDone(_ reply: String, to command: String) -> Bool {
-    if let (_, say) = instant(command) { return reply == say || reply == inLanguage(of: command, say) }
-    return ["done", "all done", "تم"].contains(spokenWords(reply).joined(separator: " "))
-}
-
 /// An open Bluetooth microphone turns the sound of the headphones into that of a phone call.
 func bluetoothMicrophone() -> Bool {
     func read(_ id: AudioObjectID, _ what: AudioObjectPropertySelector) -> UInt32 {
@@ -170,6 +164,4 @@ func hearingSelftest() {
     for s in ["say bye to Sara", "write see you later", "type goodbye", "see you later alligator", "thank you", "open Goodbye", "stop"] { precondition(!isGoodbye(s), s) }
     for s in ["Could you just", "You're", "And I'm gonna tell you what's", "yeah it's called skydive and", "can you"] { precondition(pauseAfter(s) > 2, s) }
     precondition(pauseAfter("open Safari") < 1 && pauseAfter("turn it on") < 1 && pauseAfter("see you later") < 0.5)
-    precondition(isPlainDone("Done.", to: "write hello in the note") && !isPlainDone("651.", to: "what is 93 times 7") && !isPlainDone("Done, but the last one failed.", to: "close them"))
-    precondition(isPlainDone(instant("scroll down")!.1, to: "scroll down") && !isPlainDone("I couldn't do that: no app.", to: "scroll down"))
 }

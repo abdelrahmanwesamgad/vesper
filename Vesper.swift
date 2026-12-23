@@ -185,13 +185,6 @@ final class Cancel {
     func cancel() { lock.lock(); set = true; lock.unlock() }
 }
 
-/// The best voice installed; the plain ones sound robotic.
-func bestVoice(_ language: String) -> AVSpeechSynthesisVoice? {
-    let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(language) }, best = all.map(\.quality.rawValue).max() ?? 0
-    let usual = AVSpeechSynthesisVoice(language: language == "ar" ? "ar-SA" : "en-US")
-    return best > 1 ? all.first { $0.quality.rawValue == best } : usual
-}
-
 func drawColor(_ name: String, _ index: Int) -> NSColor {
     let named: [String: NSColor] = ["yellow": .systemYellow, "orange": .systemOrange, "blue": .systemBlue, "green": .systemGreen,
                                     "red": .systemRed, "white": .white, "purple": .systemPurple, "pink": .systemPink]
@@ -1908,7 +1901,7 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { typing }
 }
 
-final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFieldDelegate, AVSpeechSynthesizerDelegate {
+final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFieldDelegate {
     // top centre: the bat, the status pill under it (with a stop button), the type bar under that
     let pet = Panel(contentRect: NSRect(x: 0, y: 0, width: 64, height: 64), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
     let bat = Bat(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
@@ -1924,7 +1917,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     var closing: Item?
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let engine = AVAudioEngine()
-    let voice = AVSpeechSynthesizer()
     var request: SFSpeechAudioBufferRecognitionRequest?
     var task: SFSpeechRecognitionTask?
     var heard = "", pressed = -TimeInterval.infinity, busy = false
@@ -1988,7 +1980,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         menu.insertItem(withTitle: "Check for updates", action: #selector(checkUpdates), keyEquivalent: "", at: last).target = self
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.autoUpdate() }
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in self.autoUpdate() }
-        voice.delegate = self
         item.menu = menu
         bat.menu = menu // right-click the bat: the ✦ icon can hide behind the notch
 
@@ -2181,7 +2172,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         waiting = false
         task?.cancel()
         stopListening()
-        voice.stopSpeaking(at: .immediate)
         canvas.clear()
         if session { endSession() }
         showPill(busy ? "Stopping…" : "Stopped")
@@ -2201,9 +2191,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if ready { self.installWhenIdle() }
         }
     }
-    /// Never in the middle of a command, while listening, typing or talking.
+    /// Never in the middle of a command, while listening or typing.
     func installWhenIdle() {
-        if busy || session || (engine.isRunning && !dozing) || waiting || panel.typing || voice.isSpeaking {
+        if busy || session || (engine.isRunning && !dozing) || waiting || panel.typing {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.installWhenIdle() }
         } else { Update.install() }
     }
@@ -2250,7 +2240,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     /// Listens for the name whenever nothing else needs the microphone, also during a command ("Vesper, stop"). Runs every second.
     func doze() {
         if dozing, bluetoothMicrophone() { stopListening(); return }
-        guard byName, !dozing || !engine.isRunning || Date().timeIntervalSince(listenStart) > 50, !waiting, !engine.isRunning || dozing, !session || busy || voice.isSpeaking,
+        guard byName, !dozing || !engine.isRunning || Date().timeIntervalSince(listenStart) > 50, !waiting, !engine.isRunning || dozing, !session || busy,
               Date() > nextDoze, deaf == nil, !bluetoothMicrophone() else { return }
         listen(forName: true)
     }
@@ -2260,7 +2250,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         skip = words
         waiting = true
         heard = ""
-        voice.stopSpeaking(at: .immediate)
         if !session { log("called by name"); if !busy { comeHere() } }
         session = true; quickErrors = 0
         sessionItem?.state = .on
@@ -2270,17 +2259,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     /// Opens the mic for the next spoken command of a session.
     func hearNext() {
-        guard session, !busy, !waiting, !voice.isSpeaking else { return }
+        guard session, !busy, !waiting else { return }
         if let deaf { endSession("Allow \(deaf) in System Settings"); return }
         heard = ""
         listen()
         waiting = true
         bat.mood = .listening
         showPill("Listening")
-    }
-
-    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.hearNext() } // only once our own voice has stopped
     }
 
     // MARK: voice
@@ -2292,9 +2277,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         if down {
             tapEnds = session || busy
             if session { endSession() }
-            if tapEnds, !busy { pressed = time; voice.stopSpeaking(at: .immediate); return }
+            if tapEnds, !busy { pressed = time; return }
             closeBar()
-            voice.stopSpeaking(at: .immediate)
             ahead?.decide(false); ahead = nil
             pressed = time; heard = ""
             listen(); showPill("Listening"); bat.mood = .listening
@@ -2515,11 +2499,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 self.pill.orderOut(nil)
                 let top = (NSScreen.screens.first?.frame.maxY ?? 0) - self.pet.frame.minY
                 self.canvas.reply(reply, at: CGPoint(x: self.pet.frame.midX - 220, y: top + 36))
-                if !UserDefaults.standard.bool(forKey: "speak") || isPlainDone(reply, to: command) { self.hearNext(); return } // the next command can come at once
-                let u = AVSpeechUtterance(string: reply)
-                u.voice = bestVoice(reply.range(of: "\\p{Arabic}", options: .regularExpression) != nil ? "ar" : "en")
-                self.voice.speak(u)
-                if nameEnd(reply) == nil { self.doze() } // saying the name cuts it short
+                self.hearNext() // the next command can come at once
             }
         }
     }

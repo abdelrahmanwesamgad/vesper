@@ -46,7 +46,6 @@ struct SettingsPage: View {
     @AppStorage("locale") private var locale = "en-US"
     @AppStorage("shortcut") private var shortcut = 0
     @AppStorage("byName") private var byName = false
-    @AppStorage("speak") private var speak = false
     @AppStorage("hideBat") private var hidden = false
     @AppStorage("bypass") private var bypass = false
     @AppStorage("autoUpdate") private var autoUpdate = false
@@ -84,8 +83,6 @@ struct SettingsPage: View {
             Section("Talking") {
                 Toggle("Start when I say “Vesper”", isOn: $byName).onChange(of: byName) { if !byName { app?.stopDozing() } }
                 if byName { Text("The microphone stays on. What it hears stays on this Mac until you say the name. Not with a Bluetooth microphone.").font(.caption).foregroundStyle(.secondary) }
-                Toggle("Read answers aloud", isOn: $speak).onChange(of: speak) { if !speak { app?.voice.stopSpeaking(at: .immediate) } }
-                if speak { Text("Vesper uses the best voice installed. Better ones: System Settings > Accessibility > Read & Speak > System voice > Manage Voices.").font(.caption).foregroundStyle(.secondary) }
                 Picker("I speak", selection: $locale) { Text("English").tag("en-US"); Text("العربية").tag("ar-SA") }
                 Picker("Shortcut", selection: $shortcut) { ForEach(App.shortcuts.indices, id: \.self) { Text(App.shortcuts[$0].0).tag($0) } }
                     .onChange(of: shortcut) { app?.registerHotkey() }
