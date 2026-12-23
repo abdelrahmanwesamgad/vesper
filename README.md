@@ -39,6 +39,8 @@ open /Applications/Vesper.app
 ```
 Then allow **Accessibility** (to click and type), **Screen Recording** (to see the screen), **Microphone** and **Speech Recognition** when macOS asks, and restart Vesper.
 
+**Updates:** right-click the bat > **Update automatically**. Vesper then looks at this repository a minute after it starts and every 6 hours, builds a newer version in the background, checks it and swaps itself while you are not using it. It is off until you turn it on, because it runs new code from here without asking. **Check for updates** does it once. A build with your own commits is never replaced. Without an Apple Development certificate it does not update by itself, since macOS would ask for all permissions again.
+
 ## Use
 | Do | How |
 |---|---|
