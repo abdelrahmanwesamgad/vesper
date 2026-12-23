@@ -69,6 +69,10 @@ enum Update {
 
 // MARK: - plan
 
+/// No desk of screens is this wide. An absurd number from the AI must not stop the app.
+let farthest = 20_000
+func near(_ n: Int) -> Int { min(max(n, -farthest), farthest) }
+
 struct Action: Decodable {
     let kind: String; let target: Int; let color: String; let text: String; let x: Int; let y: Int
     init(kind: String, target: Int, color: String = "", text: String, x: Int, y: Int) {
@@ -78,13 +82,13 @@ struct Action: Decodable {
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Keys.self)
         kind = try c.decode(String.self, forKey: .kind)
-        if let n = try? c.decode(Int.self, forKey: .target) { target = n; color = "" }
-        else { color = (try? c.decode(String.self, forKey: .target)) ?? ""; target = Int(color) ?? 0 }
+        if let n = try? c.decode(Int.self, forKey: .target) { target = near(n); color = "" }
+        else { color = (try? c.decode(String.self, forKey: .target)) ?? ""; target = near(Int(color) ?? 0) }
         text = (try? c.decode(String.self, forKey: .text)) ?? ""
         // a loose model leaves unused fields out, but a place to click must be given
         let strict = kind == "click_xy"
-        x = strict ? try c.decode(Int.self, forKey: .x) : (try? c.decode(Int.self, forKey: .x)) ?? 0
-        y = strict ? try c.decode(Int.self, forKey: .y) : (try? c.decode(Int.self, forKey: .y)) ?? 0
+        x = near(strict ? try c.decode(Int.self, forKey: .x) : (try? c.decode(Int.self, forKey: .x)) ?? 0)
+        y = near(strict ? try c.decode(Int.self, forKey: .y) : (try? c.decode(Int.self, forKey: .y)) ?? 0)
     }
 }
 struct Plan: Decodable { let actions: [Action]; let done: Bool; let say: String }
@@ -96,7 +100,7 @@ func parseDraw(_ text: String) -> (arrow: Bool, points: [CGPoint]) {
     var pts: [CGPoint] = []
     for token in body.split(whereSeparator: \.isWhitespace) {
         let parts = token.split(separator: ",", omittingEmptySubsequences: false)
-        guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]), x.isFinite, y.isFinite else { continue }
+        guard parts.count == 2, let x = Double(parts[0]), let y = Double(parts[1]), abs(x) <= Double(farthest), abs(y) <= Double(farthest) else { continue }
         pts.append(CGPoint(x: x, y: y))
     }
     return pts.count >= 2 ? (arrow, pts) : (false, [])
@@ -207,7 +211,13 @@ func streamedActions(_ text: String) -> [Action] {
             if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
         } else if c == "\"" { inString = true }
         else if c == "{" { if depth == 0 { start = i }; depth += 1 }
-        else if c == "}" { depth -= 1; if depth == 0, let a = try? JSONDecoder().decode(Action.self, from: Data(text[start...i].utf8)) { found.append(a) } }
+        else if c == "}" {
+            depth -= 1
+            if depth == 0 {
+                guard let a = try? JSONDecoder().decode(Action.self, from: Data(text[start...i].utf8)) else { return found } // the steps after a broken one counted on it
+                found.append(a)
+            }
+        }
         else if c == "]" && depth == 0 { break }
     }
     return found
@@ -267,7 +277,8 @@ Actions run in order, then you see the new screen; ids from an earlier SCREEN ar
   too, each with its number and box. target = that number, or "all"; text = "size 1.5" (times as big), "color red", "text new words", "erase", or "" to only
   move it; x,y = the new place of the top-left corner of its box, 0,0 = it stays there. An empty spot is one where its box crosses no other box.
   When COMMAND is about DRAWN (move, bigger, another colour, other words, take away, add something), change only what was asked. Never draw or write a thing again
-  that is in DRAWN. What you add gets the next free number. For a new picture, or an answer that has nothing to do with DRAWN, first change "all" with "erase".
+  that is in DRAWN. What you add gets the next free number. For a new picture, or to point at something that is not in DRAWN, always first change "all" with "erase".
+  An answer in words, a question back or a COMMAND that breaks off never erases: the drawing stays, whatever it is about.
 Use as few steps as possible and batch actions that do not depend on seeing the result.
 done = true when these actions finish the task and you do not need to read the result back (opening, typing, pressing,
 navigating), when SCREEN already shows it finished, or when it cannot be done. done = false only if you must see the new
@@ -955,6 +966,8 @@ func sparesDrawing(_ a: Action) -> Bool {
     }
 }
 
+func onScreen(_ p: CGPoint) -> Bool { var n: UInt32 = 0; CGGetDisplaysWithPoint(p, 0, nil, &n); return n > 0 }
+
 func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ corner: CGPoint = .zero) -> (ok: Bool, note: String) {
     let spot = CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
     if !sparesDrawing(a) { putAway() }
@@ -1101,7 +1114,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         return (true, "drawing on screen")
     case "change":
         let wrong = changeDrawn(a.color.lowercased() == "all" ? nil : a.target, a.text, a.x == 0 && a.y == 0 ? nil : spot)
-        return (wrong == nil, wrong ?? "changed the drawing")
+        return (wrong == nil, wrong ?? "changed the drawing: \(a.text.isEmpty ? "move" : String(a.text.prefix(40)))")
     default: return (false, "unknown action")
     }
 }
@@ -1670,6 +1683,11 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     history.append("NOT done: \(a.kind) after opening something, \(failed!)")
                     return false
                 }
+                if a.kind == "click_xy", !onScreen(CGPoint(x: CGFloat(a.x) + area.origin.x, y: CGFloat(a.y) + area.origin.y)) {
+                    failed = "\(a.x),\(a.y) is on no screen"
+                    history.append("FAILED: \(failed!)")
+                    return false
+                }
                 if a.kind == "click_link" { // from here on a click like any other, with the same questions
                     let (searched, found) = findLink(a.text)
                     guard let link = found else {
@@ -1892,6 +1910,17 @@ final class Canvas {
         items.append(item)
         wake()
     }
+    /// An AI that leaves out the height sends 0, and that is the menu bar. Then a label goes to the height of its thing, any other text below the menu bar.
+    func label(_ text: String, at p: CGPoint, thing n: Int) {
+        let item = Item(text: text, at: p, reply: false), b = box(items.filter { $0.group == n && $0.lines.isEmpty })
+        if !item.lines.isEmpty, let all = displays.first(where: { $0.contains(p) && $0.minY == p.y }) {
+            let size = item.bounds.size
+            let wish = b.isNull ? CGPoint(x: p.x, y: p.y + 44) : CGPoint(x: p.x > all.minX ? p.x : b.midX - size.width / 2, y: b.midY - size.height / 2)
+            let to = freeSpot(size, wish, all, items.map(\.bounds))
+            item.move(to.x - p.x, to.y - p.y)
+        }
+        add(item, thing: n)
+    }
     private func wake() {
         if watch == nil { watch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.look() } }
         if timer == nil { timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() } }
@@ -1945,6 +1974,7 @@ final class Canvas {
         case "size":
             guard let f = Double(value.filter { $0.isNumber || $0 == "." }), (0.1...10).contains(f), !strokes.isEmpty else { return "size needs strokes and a number from 0.1 to 10" }
             let shape = box(strokes)
+            guard f <= 1 || max(shape.width, shape.height) * f <= Double(farthest) else { return "that is bigger than any screen" }
             for i in parts { i.scale(f, shape) }
         default: return "change knows size, color, text and erase"
         }
@@ -1965,15 +1995,19 @@ final class Canvas {
         hovering(items.last { $0.began != nil && $0.under(p) })
     }
 
-    /// A reply takes the place of the one before: a plain answer fades away; next to drawings it stays until the next command.
+    /// The last answer came without a drawing of its own.
+    private(set) var aside = false
+    /// A reply takes the place of the one before. It fades away, but not next to the drawing that came with it.
     func reply(_ text: String, at usual: CGPoint) {
+        aside = old
         items.removeAll { $0.reply }
         let size = Item.size(splitReply(text, limit: 50)), all = displays.first { $0.contains(usual) }
         add(Item(text: text, at: all.map { freeSpot(size, usual, $0, items.map(\.bounds)) } ?? usual, reply: true))
         generation += 1
         let g = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 8 + Double(text.count) / 15) {
-            if self.generation == g, !self.items.contains(where: { !$0.reply }) { self.clear() }
+            guard self.generation == g else { return }
+            if !self.items.contains(where: { !$0.reply }) { self.clear() } else if self.aside { self.dropAnswer(under: .infinite) }
         }
     }
 
@@ -2123,7 +2157,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             let top = NSScreen.screens.first?.frame.maxY ?? 0
             self.arrow.go(to: p, click: click, from: CGPoint(x: self.pet.frame.midX, y: top - self.pet.frame.midY))
         } }
-        showLabel = { p, text, thing in DispatchQueue.main.async { self.canvas.add(Item(text: text, at: p, reply: false), thing: thing) } }
+        showLabel = { p, text, thing in DispatchQueue.main.async { self.canvas.label(text, at: p, thing: thing) } }
         showDraw = { arrow, points, color, thing in DispatchQueue.main.async { self.canvas.stroke(points, arrow: arrow, color: color, thing: thing) } }
         putAway = { DispatchQueue.main.async { self.canvas.putAway() } }
         drawn = { corner in DispatchQueue.main.sync { self.canvas.inWords(from: corner) } }
@@ -2913,9 +2947,18 @@ func selftest() {
     precondition(!parseDraw("10,10 20,20 30,5").arrow && parseDraw("10,10 20,20 30,5").points.count == 3)
     precondition(parseDraw("Arrow 1,1 2,2").arrow && parseDraw("  1,1   2,2 ").points.count == 2)
     precondition(parseDraw("1,2").points.isEmpty && parseDraw("").points.isEmpty && parseDraw("arrow ").points.isEmpty)
-    precondition(parseDraw("nan,1 inf,2 3,4").points.isEmpty && parseDraw("-5,0 10,-7").points.count == 2)
+    precondition(parseDraw("nan,1 1,nan inf,2 3,4").points.isEmpty && parseDraw("-5,0 10,-7").points.count == 2)
     let drawPlan = try! JSONDecoder().decode(Plan.self, from: Data(#"{"actions":[{"kind":"draw","target":"red","text":"arrow 1,1 9,9","x":0,"y":0},{"kind":"click","target":3,"text":"","x":0,"y":0}],"done":true,"say":"x"}"#.utf8))
     precondition(drawPlan.actions[0].color == "red" && drawPlan.actions[1].target == 3 && drawPlan.actions[1].color == "")
+    // absurd numbers: cut to size, skipped in a drawing, and no screen has such a place
+    func sent(_ kind: String, _ x: String, _ y: String, _ target: String = "0") -> Action? { try? JSONDecoder().decode(Action.self, from: Data(#"{"kind":"\#(kind)","target":\#(target),"text":"a","x":\#(x),"y":\#(y)}"#.utf8)) }
+    let wild = sent("label", "\(Int.max)", "\(Int.min)", "\(Int.max)")!
+    precondition(wild.x == farthest && wild.y == -farthest && wild.target == farthest && sent("label", "3", "-4", "\"\(Int.max)\"")!.target == farthest)
+    precondition(sent("click_xy", "\(Int.max)", "5")!.x == farthest && sent("click_xy", "1500", "-900")!.y == -900 && !onScreen(CGPoint(x: farthest, y: 5)))
+    // a click without a place does not let the typing after it go somewhere else
+    let step = { (kind: String, place: String) in #"{"kind":"\#(kind)","target":0,"text":"a"\#(place)}"# }, place = #","x":1,"y":2"#
+    precondition(streamedActions(#"{"actions":[\#(step("key", place)),\#(step("click_xy", "")),\#(step("type", place))]"#).map(\.kind) == ["key"])
+    precondition(parseDraw("1e9,1e9 2,2").points.isEmpty && parseDraw("1,1 1e300,5 2,2").points.count == 2)
     precondition(drawColor("Red", 0) == .systemRed && drawColor("", 1) == .systemOrange && drawColor("nope", 6) == .systemYellow)
     // the mouse is on a line, not inside the shape; one ✕ takes the shape, arrow and label together
     let paper = Canvas()
@@ -2940,10 +2983,20 @@ func selftest() {
     precondition(art.change(9, "size 2", to: nil) != nil && art.change(2, "text x", to: nil) != nil && art.change(1, "size 0", to: nil) != nil && art.change(1, "paint", to: nil) != nil)
     art.old = true; art.stroke([.zero, CGPoint(x: 9, y: 9)], arrow: false, color: ""); precondition(art.items.count == 4 && art.items[3].group == 3) // the next command adds to it
     art.reply("why", at: .zero); art.reply("because", at: .zero); precondition(art.items.count == 5 && art.items[4].lines == ["because"])
+    for _ in 1...30 { _ = art.change(2, "size 10", to: nil) }; precondition(art.inWords(from: .zero).contains("2: ") && art.items[2].bounds.width <= CGFloat(farthest))
     precondition(art.change(3, "erase", to: nil) == nil && art.items.count == 4 && art.change(nil, "", to: CGPoint(x: 0, y: 0)) == nil && art.items[3].origin == .zero)
     art.add(Item(text: "  ", at: .zero, reply: false)); precondition(art.items.count == 4 && art.change(1, "text   ", to: nil) != nil)
     art.old = true; art.putAway(); precondition(art.items.isEmpty)
     art.reply("Paris", at: .zero); art.old = true; art.stroke([.zero, CGPoint(x: 9, y: 9)], arrow: false, color: "", thing: 1); precondition(art.items.count == 1) // an answer alone makes room
+    let heart = Canvas(); heart.sheets = [Sheet(heart, CGSize(width: 1000, height: 800), corner: .zero)]
+    heart.stroke([CGPoint(x: 300, y: 300), CGPoint(x: 500, y: 320)], arrow: false, color: "red", thing: 1)
+    for (text, x, y, n) in [("Right half", 510, 0, 1), ("Left half", 150, 0, 1), ("The heart", 400, 0, 9), ("Blood", 20, 50, 1)] { heart.label(text, at: CGPoint(x: x, y: y), thing: n) }
+    let spots = heart.items.dropFirst().map(\.bounds)
+    precondition(spots[0].minX > 500 && spots[1].maxX < 300 && spots[0...1].allSatisfy { abs($0.midY - 310) < 40 }) // each on its side
+    precondition(spots[2].minY == 44 && spots[3].origin == CGPoint(x: 20, y: 50))
+    heart.reply("It pumps", at: .zero); precondition(!heart.aside)
+    heart.old = true; heart.reply("It is 3:45", at: .zero); precondition(heart.aside)
+    heart.old = true; heart.stroke([.zero, CGPoint(x: 9, y: 9)], arrow: false, color: ""); heart.reply("Look", at: .zero); precondition(!heart.aside)
     let paperArea = CGRect(x: 0, y: 0, width: 1000, height: 800), note = CGSize(width: 300, height: 100), sketch = CGRect(x: 300, y: 100, width: 400, height: 500)
     precondition(freeSpot(note, CGPoint(x: 350, y: 130), paperArea, []) == CGPoint(x: 350, y: 130))
     let free = CGRect(origin: freeSpot(note, CGPoint(x: 350, y: 130), paperArea, [sketch]), size: note)

@@ -78,6 +78,11 @@ final class Hints {
 }
 let hints = Hints()
 
+/// "PowerPoint", the way people say it, not "Microsoft PowerPoint".
+func saidName(_ app: String) -> String { app.replacingOccurrences(of: "^(Microsoft|Google|Adobe) ", with: "", options: .regularExpression) }
+func openApps() -> [String] { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName).map(saidName) }
+let installedApps = ((try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? []).filter { $0.hasSuffix(".app") }.map { saidName(String($0.dropLast(4))) }
+
 /// One listening: sound in, text out. People may be talking in the room while it waits for the name, and the recognizer keeps to the voice it began with.
 /// So a louder voice gets a fresh recognition that begins with the last moment of sound.
 final class Ear {
@@ -93,7 +98,8 @@ final class Ear {
     }
     private func begin() {
         let req = SFSpeechAudioBufferRecognitionRequest() // on-device only when the system decides; forcing it fails without the offline model
-        req.contextualStrings = ["Vesper"] + hints.all
+        // Apple advises 100 at most, but with all 152 names on a test Mac 31 of 40 app names were heard right, with 100 only 27, with none 25
+        req.contextualStrings = Array((["Vesper"] + openApps() + hints.all + installedApps).prefix(200))
         if forName {
             req.contextualStrings = ["Vesper", "Hey Vesper", "Hi Vesper", "OK Vesper", "Vesper stop", "Vesper open"] + learnedNames
             req.taskHint = .search // finds the name far more often
@@ -137,13 +143,22 @@ func isGoodbye(_ text: String) -> Bool {
     return said.range(of: "^\(polite)\(bye)(?: \(bye))*(?: vesper)?$", options: .regularExpression) != nil
 }
 
-/// How long to wait for more words. An unfinished sentence ("could you just") gets longer, a goodbye goes at once.
+/// How long to wait for more words: a goodbye goes at once, a sentence that cannot end here ("could you just") gets the longest.
 func pauseAfter(_ text: String) -> TimeInterval {
     if isGoodbye(text) { return 0.4 }
-    let words = spokenWords(text), said = words.joined(separator: " ")
-    let open: Set = ["and", "or", "but", "to", "the", "a", "an", "my", "your", "of", "for", "with", "from", "into", "so", "because", "then", "is", "are", "i", "i'm", "you're", "i'd", "i'll",
-                     "what", "what's", "which", "who", "how", "when", "where", "if", "just", "um", "uh", "gonna", "want", "wanna", "need", "called", "و", "في", "على", "من", "الى", "إلى", "ممكن", "عايز"]
-    if open.contains(words.last ?? "") || ["can you", "could you", "would you", "want you", "tell you", "hey"].contains(where: { said == $0 || said.hasSuffix(" " + $0) }) { return 2.5 }
+    let words = spokenWords(plainArabic(text)), said = words.joined(separator: " ")
+    func ends(_ list: String) -> Bool { list.components(separatedBy: ", ").contains { said == $0 || said.hasSuffix(" " + $0) } }
+    // "what is this for", "the file I was looking for" and "show me how" can be whole, "a summary of" cannot
+    let whole = words.dropLast().contains { ["what", "what's", "which", "who", "how", "when", "where"].contains($0) }
+        || said.range(of: "\\b(the|this|that) .*\\b(i|you|he|she|we|they) |(show|tell) me \\S+$", options: .regularExpression) != nil
+    if ends("and, or, but, the, an, my, your, because, just, um, uh, gonna, wanna, and then, can you, could you, would you, want you, do you, can you please, could you please, what about, how about, "
+          + "how to, how to do, what does, how does, difference between, tell me about, more about, something about, you know about, و, على, الى, عن, بين, مع, ان, او, اللي, "
+          + "ممكن تفتح, افتح لي, تفتح لي, ابغى افتح, عايز افتح, لو سمحت افتح") { return 3.5 }
+    if !whole, ends("can you open, could you open, would you open, just open, maybe open, want to open, like to open, you to open, please open, and open, then open, click on, i would like, i'd like, "
+          + "email about, message about, summary about, post about, can you show me, could you show me, can you tell me, could you tell me, explain to me") { return 3.5 }
+    if ["tell me", "show me", "ابغى", "انا ابغى", "اريد", "انا اريد", "اشرح لي", "ممكن تشرح لي", "اشرح لي كيف", "اكتب لي", "ارسم لي", "ما هو", "ما هي", "وش هو"].contains(said) { return 3.5 }
+    if ends("to, of, for, with, from, into, tell you, i, i'm, you're, i'd, i'll, what, what's, which, who, how, when, where, if, called") { return whole ? 2.5 : 3.5 }
+    if ends("a, is, are, so, then, need, want, hey, في, من, ممكن, عايز") { return 2.5 }
     return words.count == 1 && instant(text) == nil ? 1.5 : 0.9
 }
 
@@ -250,6 +265,7 @@ func actionSpot(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> CGPoin
     switch a.kind {
     case "highlight" where a.x != 0 || a.y != 0: return CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
     case "click", "highlight": return elements.indices.contains(a.target) ? frame(elements[a.target].ax).map { CGPoint(x: $0.midX, y: $0.midY) } : nil
+    case "label" where a.y == 0: return nil // Canvas.label finds its place
     case "click_xy", "label": return CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
     case "type":
         guard let e = attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute), let f = frame(e as! AXUIElement) else { return nil }
@@ -280,6 +296,11 @@ func hearingSelftest() {
     precondition(nameEnd("so I said hey Vesper open Safari") == 5 && nameEnd("Vespa, stop") == 1 && nameEnd("he whispered it") == nil)
     for s in ["Bye bye", "bye", "OK, bye-bye!", "See you later", "see ya", "Thanks, see you later Vesper", "OK great goodbye", "stop listening", "مع السلامة", "باي باي"] { precondition(isGoodbye(s), s) }
     for s in ["say bye to Sara", "write see you later", "type goodbye", "see you later alligator", "thank you", "open Goodbye", "stop"] { precondition(!isGoodbye(s), s) }
-    for s in ["Could you just", "You're", "And I'm gonna tell you what's", "yeah it's called skydive and", "can you"] { precondition(pauseAfter(s) > 2, s) }
-    precondition(pauseAfter("open Safari") < 1 && pauseAfter("turn it on") < 1 && pauseAfter("see you later") < 0.5)
+    for s in ["Could you just", "You're", "And I'm gonna tell you what's", "yeah it's called skydive and", "can you", "It's like can you open", "a summary of", "OK what about",
+              "Could you open PowerPoint and explain to me how", "explain how to", "what is the", "write an email about", "can you show me", "قارن بين", "أريد أن"] { precondition(pauseAfter(s) > 3, s) }
+    for s in ["what is this button for", "show me how", "the file I was looking for", "delete the ones I don't want", "press command A"] { precondition(pauseAfter(s) == 2.5, s) }
+    for s in ["open Safari", "turn it on", "is it open", "is this file safe to open", "what can you open", "what is this email about", "open the file I told you about", "which button do I click on",
+              "open Safari please"] { precondition(pauseAfter(s) < 1, s) }
+    precondition(pauseAfter("see you later") < 0.5)
+    precondition(saidName("Microsoft PowerPoint") == "PowerPoint" && saidName("Google Chrome") == "Chrome" && saidName("Google") == "Google")
 }

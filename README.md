@@ -81,7 +81,7 @@ Vesper runs the official programs and never sees your login. Your plan's own ter
 ## Safety and privacy
 **What leaves your Mac**
 - **To the AI you chose** (OpenAI, Anthropic, Google or the address you entered): your command (and any other talk it hears while it listens for commands, until you end the talk), the list of on-screen controls, selected text, the time and battery level, sometimes a screenshot, and text from anywhere in a page or document you ask about. Only a model on your own Mac keeps this there. If you turn on "If it does not answer, ask another one", the same data can also go to another installed AI (Claude, Codex or Antigravity). Don't use Vesper over anything you wouldn't send. Antigravity also keeps its conversations in `~/.gemini`.
-- **To Apple, from the moment you start a talk until you end it**: Apple's speech recognition may send the audio, and names seen on your screen. Vesper passes those names along as hints so that they are recognized correctly.
+- **To Apple, from the moment you start a talk until you end it**: Apple's speech recognition may send the audio, the names of your apps and names seen on your screen. Vesper passes those names along as hints so that they are recognized correctly.
 - **While it waits for its name**: nothing. The microphone stays on, but the sound is turned into text on the Mac itself.
 
 **What it can do**
