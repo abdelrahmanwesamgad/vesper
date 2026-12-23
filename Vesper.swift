@@ -143,7 +143,7 @@ Actions run in order, then you see the new screen; ids from an earlier SCREEN ar
 - open_app: text = app name. open_url: text = http(s) URL (fastest way to reach a site or search).
 - click: target = element id from SCREEN. click_xy: x,y on the attached screenshot (only when no element fits).
 - type: text is typed into the focused field. key: text like "return", "cmd+n", "tab", "esc",
-  "volumeup", "volumedown", "mute", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack".
+  "volumeup", "volumedown", "mute", "unmute", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack".
 - wait: give a page or app time to load.
 - scroll: text = "down" or "up", one screenful of the window in front.
 - highlight: circle an element (target) or point (x,y, else 0,0) WITHOUT clicking, with an arrow and a label (text = 1 to 5
@@ -431,8 +431,15 @@ let keyCodes: [String: CGKeyCode] = [
     "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111]
 
 /// The keys with symbols on them. macOS takes them as system events, not as key codes.
-let mediaKeys = ["volumeup": 0, "volumedown": 1, "brightnessup": 2, "brightnessdown": 3, "mute": 7, "playpause": 16, "nexttrack": 17, "previoustrack": 18]
+let mediaKeys = ["volumeup": 0, "volumedown": 1, "brightnessup": 2, "brightnessdown": 3, "playpause": 16, "nexttrack": 17, "previoustrack": 18]
 func mediaKey(_ text: String) -> Int? { mediaKeys[text.lowercased().filter(\.isLetter)] }
+/// Not the mute key: that one toggles, so "mute" on a muted Mac would turn the sound on.
+func setMuted(_ on: Bool) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    p.arguments = ["-e", "set volume output muted \(on)"]
+    if (try? p.run()) != nil { p.waitUntilExit() }
+}
 func pressMedia(_ key: Int) {
     for state in [0xA, 0xB] { // down, up
         NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)), timestamp: 0,
@@ -502,6 +509,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
     case "key":
+        if ["mute", "unmute"].contains(a.text.lowercased()) { setMuted(a.text.lowercased() == "mute"); return (true, "pressed \(a.text)") }
         if let media = mediaKey(a.text) { pressMedia(media); usleep(50_000); return (true, "pressed \(a.text)") }
         if a.text.count == 1, parseKey(a.text) == nil { typeText(a.text, cancel); return (true, "typed \(a.text)") } // * ( ? ...
         guard let (code, flags) = parseKey(a.text) else { return (false, "unknown key \(a.text)") }
@@ -819,7 +827,11 @@ func instant(_ command: String) -> (Action, String)? {
     let fixed: [String: (String, String)] = [
         "scroll down": ("scroll", "down"), "scroll up": ("scroll", "up"), "انزل": ("scroll", "down"), "اطلع": ("scroll", "up"),
         "new tab": ("key", "cmd+t"), "close tab": ("key", "cmd+w"), "copy": ("key", "cmd+c"), "paste": ("key", "cmd+v"),
-        "undo": ("key", "cmd+z"), "select all": ("key", "cmd+a")]
+        "undo": ("key", "cmd+z"), "select all": ("key", "cmd+a"),
+        "volume up": ("key", "volumeup"), "turn it up": ("key", "volumeup"), "louder": ("key", "volumeup"), "ارفع الصوت": ("key", "volumeup"),
+        "volume down": ("key", "volumedown"), "turn it down": ("key", "volumedown"), "quieter": ("key", "volumedown"), "وطي الصوت": ("key", "volumedown"),
+        "mute": ("key", "mute"), "unmute": ("key", "unmute"), "اكتم الصوت": ("key", "mute"),
+        "pause": ("key", "playpause"), "pause the music": ("key", "playpause"), "next song": ("key", "nexttrack"), "previous song": ("key", "previoustrack")]
     if let (kind, text) = fixed[low] { return act(kind, text, "Done.") }
     if let q = rest(["google "]), !q.isEmpty, var url = URLComponents(string: "https://www.google.com/search") {
         url.queryItems = [URLQueryItem(name: "q", value: q)]
@@ -1792,6 +1804,7 @@ func selftest() {
     precondition(instant("Open calculator.")!.0.text == "Calculator" && instant("open the pod bay doors") == nil)
     precondition(instant("go to youtube.com")!.0.text == "https://youtube.com" && instant("Scroll down.")!.0.kind == "scroll")
     precondition(instant("google a&b = c")!.0.text == "https://www.google.com/search?q=a%26b%20%3D%20c")
+    precondition(instant("Volume up.")!.0.text == "volumeup" && instant("Mute!")!.0.text == "mute" && instant("play some jazz") == nil)
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)
     precondition(sameWords("Open Notes.", "open notes") && !sameWords("open notes", "open notes and type"))
     let dropped = Gate("x"); dropped.decide(false); dropped.decide(true)
