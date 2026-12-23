@@ -56,6 +56,15 @@ func command(_ words: String) {
     usleep(300_000)
     key(36)
 }
+/// Does a click on the bat reach it, or the app behind it?
+func batTakesClicks() -> Bool {
+    var e: AXUIElement?, pid: pid_t = 0
+    guard let bat = windows("Vesper").first(where: { $0.width == 64 && $0.height == 64 }),
+          AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(bat.midX), Float(bat.midY), &e) == .success, let e else { return false }
+    AXUIElementGetPid(e, &pid)
+    return NSRunningApplication(processIdentifier: pid)?.executableURL?.lastPathComponent == "Vesper"
+}
+var clickable: [Bool] = [] // in the middle of each command
 /// Presses the button in Vesper's question; the question's words, or nil if none came.
 func answer(_ title: String) -> String? {
     wait(15) {
@@ -63,6 +72,7 @@ func answer(_ title: String) -> String? {
         guard let b = e.first(where: { text($0, "AXRole") == "AXButton" && text($0, "AXTitle") == title }) else { return nil }
         let words = e.map { text($0, "AXValue") }.first { $0.contains("Vesper wants") } ?? ""
         usleep(500_000)
+        clickable.append(batTakesClicks())
         AXUIElementPerformAction(b, "AXPress" as CFString)
         return words
     }
@@ -149,5 +159,6 @@ for p in ["fast", "slow"] {
 command("copy")
 sleep(2)
 expect(!CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand), "cmd is let go after a shortcut")
+expect(clickable.count == 4 && !clickable.contains(false), "the bat takes clicks while Vesper works: \(clickable)")
 print(bad ? "" : "all as expected")
 exit(bad ? 1 : 0)

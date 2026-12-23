@@ -426,7 +426,7 @@ func meaning(_ e: AXUIElement) -> String {
 /// What is under a point; empty if the app does not say.
 func labelAt(_ p: CGPoint) -> String {
     var e: AXUIElement?, pid: pid_t = 0
-    guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &e) == .success, let e else { return "" }
+    guard pastBat(p, { AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &e) }) == .success, let e else { return "" }
     AXUIElementGetPid(e, &pid)
     return pid == getpid() ? "" : meaning(e)
 }
@@ -604,13 +604,23 @@ func selectItem(_ e: AXUIElement) -> Bool? {
     return nil
 }
 
+/// Our own click, scroll or look at a point goes past the bat. For the user it can be clicked all the time.
+func pastBat<T>(_ p: CGPoint, _ work: () -> T) -> T {
+    guard letThrough(p) else { return work() }
+    usleep(20_000) // the window server has to know first
+    defer { usleep(20_000); _ = letThrough(nil) } // and the click has to arrive
+    return work()
+}
+
 func clickAt(_ p: CGPoint) {
-    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
-        e?.flags = []
-        e?.setIntegerValueField(.eventSourceUserData, value: ours)
-        e?.post(tap: .cghidEventTap)
-        usleep(8_000)
+    pastBat(p) {
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
+            e?.flags = []
+            e?.setIntegerValueField(.eventSourceUserData, value: ours)
+            e?.post(tap: .cghidEventTap)
+            usleep(8_000)
+        }
     }
 }
 
@@ -1044,12 +1054,14 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
            let w = attr(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute),
            let f = frame(w as! AXUIElement) { target = CGPoint(x: f.midX, y: f.midY) }
         CGWarpMouseCursorPosition(target)
-        for _ in 0..<6 {
-            let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: down ? -100 : 100, wheel2: 0, wheel3: 0)
-            e?.location = target
-            e?.setIntegerValueField(.eventSourceUserData, value: ours)
-            e?.post(tap: .cghidEventTap)
-            usleep(8_000)
+        pastBat(target) {
+            for _ in 0..<6 {
+                let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: down ? -100 : 100, wheel2: 0, wheel3: 0)
+                e?.location = target
+                e?.setIntegerValueField(.eventSourceUserData, value: ours)
+                e?.post(tap: .cghidEventTap)
+                usleep(8_000)
+            }
         }
         return (true, "scrolled \(down ? "down" : "up")")
     case "highlight":
@@ -1412,7 +1424,8 @@ final class Drafting {
     }
 }
 let drafting = Drafting()
-var letThrough: (Bool) -> Void = { _ in } // set by the app: the bat is not in the way of our own clicks
+/// Set by the app: takes the bat out of the way if it covers this point (nil: back to normal). true if it did.
+var letThrough: (CGPoint?) -> Bool = { _ in false }
 var highlight: (CGRect, String, CGRect?) -> Void = { _, _, _ in }
 var showLabel: (CGPoint, String) -> Void = { _, _ in }
 var showDraw: (Bool, [CGPoint], String) -> Void = { _, _, _ in }
@@ -1625,8 +1638,6 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     let until = Date().addingTimeInterval(1.5)
                     while keyboardPid() != place, inbox.isEmpty, Date() < until { usleep(20_000) }
                 }
-                letThrough(a.kind != "type") // text does not land under the bat, and it can take long
-                defer { letThrough(false) }
                 if a.kind != "open_url", opening.wait(until: interrupted) { place = keyboardPid() }
                 if cancel.isSet || !inbox.isEmpty { return false }
                 if (opened && ["click", "click_xy", "highlight"].contains(a.kind)) || (a.kind == "click_link" && (followed || (opened && opening.stale))) { // that place is from the page or app before
@@ -2032,7 +2043,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         if let s = NSScreen.main?.visibleFrame { pet.setFrameOrigin(NSPoint(x: s.midX - 32, y: s.maxY - 68)) }
         if !UserDefaults.standard.bool(forKey: "hideBat") { pet.orderFrontRegardless() }
         bat.tap = { [weak self] in self?.openBar() }
-        letThrough = { on in DispatchQueue.main.sync { self.pet.ignoresMouseEvents = on } }
+        letThrough = { point in
+            DispatchQueue.main.sync {
+                let f = self.pet.frame, top = (NSScreen.screens.first?.frame.maxY ?? 0) - f.maxY
+                self.pet.ignoresMouseEvents = point.map(CGRect(x: f.minX, y: top, width: f.width, height: f.height).contains) ?? false
+                return self.pet.ignoresMouseEvents
+            }
+        }
         bat.onMove = { [weak self] in self?.layout() }
         bat.animate()
 
