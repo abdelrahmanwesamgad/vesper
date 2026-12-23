@@ -714,6 +714,7 @@ mod tests {
             ("tr", "teşekkürler hoşça kal", "merhaba"), ("ar", "شكرا الى اللقاء", "سلام"), ("en", "thanks goodbye", "say goodbye")] {
             assert!(goodbye_in(l, yes) && !goodbye_in(l, no), "{l}: {yes} / {no}");
         }
+        assert!(goodbye_in("fr", &normalize_words("D’accord, merci. Arrête d’écouter !")) && !goodbye_in("ru", "пока"));
         assert_eq!(goodbye_reply("مع السلامة"), "مع السلامة");
 
         assert!(should_plan_ahead("open Safari", None));
