@@ -537,9 +537,7 @@ impl Models {
                 }
                 *read = sound.len();
                 let s = r.create_stream();
-                // measured: half a second of quiet on both sides loses words in a noisy room
-                let quiet = hush(rate as usize / 5);
-                s.accept_waveform(rate, &[&quiet, sound.as_slice(), &quiet].concat());
+                s.accept_waveform(rate, spoken(sound, rate as usize));
                 r.decode(&s);
                 Some(s.get_result().map(|r| r.text).unwrap_or_default())
             }
@@ -776,6 +774,17 @@ impl Voice {
     }
 }
 
+/// The sound from shortly before the voice until shortly after it. The model measures a sound by its own average: with a second
+/// of silence around it, it wrote nothing for a short command.
+fn spoken(sound: &[f32], rate: usize) -> &[f32] {
+    let block = (rate / 20).max(1);
+    let loud: Vec<f32> = sound.chunks(block).map(|b| b.iter().map(|x| x * x).sum::<f32>() / b.len() as f32).collect();
+    let least = loud.iter().copied().fold(0.0, f32::max) * 0.0025; // a twentieth of the loudest
+    let first = loud.iter().position(|l| *l > least).unwrap_or(0);
+    let last = loud.iter().rposition(|l| *l > least).unwrap_or(0);
+    &sound[first.saturating_sub(4) * block..((last + 7) * block).min(sound.len())]
+}
+
 /// A quiet room: the model takes it better than nothing at all.
 fn hush(samples: usize) -> Vec<f32> {
     let mut x = 1u32;
@@ -832,16 +841,18 @@ impl Session {
         // in one big piece the name and the words after it would be handled as if they came together
         for piece in pcm.chunks(self.seconds(0.1).max(1)) {
             let gain = self.gain.for_piece(piece, self.rate);
-            let piece: Vec<f32> = piece.iter().map(|x| x * gain).collect();
-            self.hear(models, &piece, tell);
+            let louder: Vec<f32> = piece.iter().map(|x| x * gain).collect();
+            self.hear(models, &louder, piece, tell);
         }
     }
 
-    fn hear(&mut self, models: &Models, pcm: &[f32], tell: &mut dyn FnMut(Heard)) {
+    fn hear(&mut self, models: &Models, pcm: &[f32], plain: &[f32], tell: &mut dyn FnMut(Heard)) {
         let kept = self.seconds(KEPT);
+        // read as a whole, the room before the voice must not be louder than after it
+        let sound = if matches!(models.rec, Recognizer::Many(_)) { plain } else { pcm };
         match &mut self.mode {
             Mode::Doze { stream, ring } => {
-                ring.extend(pcm);
+                ring.extend(sound);
                 ring.drain(..ring.len().saturating_sub(kept));
                 stream.accept_waveform(self.rate, pcm);
                 let mut called = false;
@@ -867,7 +878,7 @@ impl Session {
                 }
             }
             Mode::Listen { said, .. } => {
-                said.take(self.rate, pcm);
+                said.take(self.rate, sound);
                 let silent = self.loudness(pcm, tell);
                 self.quiet += pcm.len();
                 self.decode(models, false, tell);
@@ -1058,6 +1069,14 @@ mod tests {
         assert_eq!(hear(0.07, 1), 10.0);
         assert_eq!(hear(0.9, 1), 1.0, "a loud one stays as it is");
         assert!(hear(0.05, 1) < 2.0 && hear(0.05, 15) == 14.0, "back to the quiet one slowly");
+    }
+
+    #[test]
+    fn the_quiet_around_a_voice_is_cut_off() {
+        let sound = [vec![0.001; 16000], vec![0.3; 8000], vec![0.001; 16000]].concat();
+        let voice = spoken(&sound, 16000);
+        assert_eq!((voice.len(), voice[3199], voice[3200]), (3200 + 8000 + 4800, 0.001, 0.3));
+        assert_eq!((spoken(&[0.1; 900], 16000).len(), spoken(&[], 16000).len()), (900, 0));
     }
 
     #[test]
