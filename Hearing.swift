@@ -163,7 +163,7 @@ func pauseAfter(_ text: String) -> TimeInterval {
           + "افتح لي, تفتح لي, ابغى افتح, عايز افتح, لو سمحت افتح") { return 3.5 }
     if !whole, ends("can you open, could you open, would you open, just open, maybe open, want to open, like to open, you to open, you please open, and open, then open, click on, "
           + "i would like, i'd like, email about, message about, summary about, post about, and can you show me, and could you show me, and can you tell me, and could you tell me, "
-          + "explain to me, ممكن تفتح") { return 3.5 }
+          + "explain to me, teach me, ممكن تفتح") { return 3.5 }
     if ends("to, of, for, with, from, into, tell you, i, i'm, you're, i'd, i'll, what, what's, which, who, how, when, where, if, called") { return whole ? 2.5 : 3.5 }
     if ends("a, is, are, so, then, need, want, hey, في, من, ممكن, عايز") { return 2.5 }
     return words.count == 1 && instant(text) == nil ? 1.5 : 0.9
@@ -304,7 +304,7 @@ func hearingSelftest() {
     for s in ["Bye bye", "bye", "OK, bye-bye!", "See you later", "see ya", "Thanks, see you later Vesper", "OK great goodbye", "stop listening", "مع السلامة", "باي باي"] { precondition(isGoodbye(s), s) }
     for s in ["say bye to Sara", "write see you later", "type goodbye", "see you later alligator", "thank you", "open Goodbye", "stop"] { precondition(!isGoodbye(s), s) }
     for s in ["Could you just", "You're", "And I'm gonna tell you what's", "yeah it's called skydive and", "can you", "It's like can you open", "a summary of", "OK what about",
-              "Could you open PowerPoint and explain to me how", "explain how to", "what is the", "write an email about", "can you show me", "please open",
+              "Could you open PowerPoint and explain to me how", "explain how to", "what is the", "write an email about", "can you show me", "please open", "can you explain to me", "hey there brother could you teach me",
               "close this window and can you open", "read this email and can you tell me", "قارن بين", "أريد أن", "ممكن تفتح"] { precondition(pauseAfter(s) > 3, s) }
     for s in ["what is this button for", "show me how", "the file I was looking for", "find the file I'm looking for", "delete the ones I don't want", "now what", "zoom in if you need to", "press command A"] { precondition(pauseAfter(s) == 2.5, s) }
     for s in ["open Safari", "turn it on", "is it open", "is this file safe to open", "what can you open", "what is this email about", "open the file I told you about", "which button do I click on",
