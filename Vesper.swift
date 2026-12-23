@@ -1535,6 +1535,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     /// Opens the mic for the next spoken command of a session.
     func hearNext() {
         guard session, !busy, !voice.isSpeaking else { return }
+        if let deaf { endSession("Allow \(deaf) in System Settings"); return }
         heard = ""
         listen()
         waiting = true
@@ -1579,7 +1580,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func begin() {
         aheadWork?.cancel()
         if let gate = ahead, sameWords(gate.command, heard), gate.accept() { takeOver() }
-        else { ahead?.decide(false); start(heard) }
+        else { start(heard) }
     }
     func settle(after s: Double) {
         settleWork?.cancel()
@@ -1588,7 +1589,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             self.waiting = false
             if self.session {
                 self.stopListening()
-                if sameWords(self.heard, "stop listening") { self.endSession() } else if !self.heard.isEmpty { self.begin() }
+                if sameWords(self.heard, "stop listening") { self.endSession() } else if self.heard.isEmpty { return }
+                else if self.busy { inbox.add(self.heard); self.showPill("got it: " + self.heard) } // a command was typed meanwhile
+                else { self.begin() }
             }
             else if self.busy { if !self.heard.isEmpty { inbox.add(self.heard); self.showPill("got it: " + self.heard) } }
             else if self.heard.isEmpty {
@@ -1615,11 +1618,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    /// What stops Vesper from hearing, or nil. Not decided yet counts as fine: macOS is asking then.
+    /// The permission Vesper cannot hear without, or nil. Also while macOS is still asking: touching the microphone then takes the keyboard away.
     var deaf: String? {
-        let refused: [Int] = [1, 2] // denied, restricted: the same numbers for speech and microphone, in another order
-        if refused.contains(SFSpeechRecognizer.authorizationStatus().rawValue) { return "Speech Recognition" }
-        if refused.contains(AVCaptureDevice.authorizationStatus(for: .audio).rawValue) { return "Microphone" }
+        if SFSpeechRecognizer.authorizationStatus() != .authorized { return "Speech Recognition" }
+        if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { return "Microphone" }
         return nil
     }
 
@@ -1692,6 +1694,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     // MARK: running a command
 
     func start(_ command: String) {
+        aheadWork?.cancel()
+        ahead?.decide(false); ahead = nil
         heard = command
         takeOver()
         launch(command, gate: nil)
