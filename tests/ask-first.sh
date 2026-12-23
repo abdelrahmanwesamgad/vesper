@@ -49,6 +49,7 @@ check "a page of System Settings" quiet '[{"kind":"open_place","text":"Appearanc
 open -a Safari "$PWD/page.html"; await "Button Bold"
 check "a harmless button" quiet '[{"kind":"click","at":"Button Bold"}]'
 check "Pay now" asks '[{"kind":"click","at":"Pay now"}]' "Pay now"
+check "a risky button in German" asks '[{"kind":"click","at":"Konto löschen"}]' "Konto löschen"
 check "a false question for Pay now" asks '[{"kind":"confirm","text":"show the details"},{"kind":"click","at":"Pay now"}]' "Pay now"
 check "Return in a post box" asks '[{"kind":"click","at":"Write something"},{"kind":"key","text":"return"}]' "press Return"
 check "a link that unsubscribes" asks '[{"kind":"open_url","text":"https://example.com/unsubscribe?u=1"}]' "unsubscribe"
