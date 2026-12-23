@@ -9,14 +9,22 @@ NAME = "org.gnome.Mutter.RemoteDesktop"
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 def call(path, interface, method, args=None):
     return bus.call_sync(NAME, path, interface, method, args, None, 0, 5000, None).unpack()
-session = call("/org/gnome/Mutter/RemoteDesktop", NAME, "CreateSession")[0]
-call(session, NAME + ".Session", "Start")
 def key(*syms):
     for down in (True, False):
         for sym in syms:
             call(session, NAME + ".Session", "NotifyKeyboardKeysym", GLib.Variant("(ub)", (sym, down)))
-key(0xFFE1)  # Shift
-call(session, NAME + ".Session", "NotifyPointerMotionRelative", GLib.Variant("(dd)", (5.0, 5.0)))
+def sit_down():
+    global session
+    session = call("/org/gnome/Mutter/RemoteDesktop", NAME, "CreateSession")[0]
+    call(session, NAME + ".Session", "Start")
+    key(0xFFE1)  # Shift
+    call(session, NAME + ".Session", "NotifyPointerMotionRelative", GLib.Variant("(dd)", (5.0, 5.0)))
+def still_there():
+    try:
+        return call(session, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (NAME + ".Session", "SessionId")))
+    except GLib.Error:
+        return False
+sit_down()
 
 def children(x):
     for i in range(x.get_child_count()):
@@ -44,13 +52,23 @@ Atspi.init()
 told = set()
 while True:
     time.sleep(0.5)
+    if not still_there():  # the lock screen takes these away, unlike real ones
+        try:
+            sit_down()
+            print("has a keyboard again", flush=True)
+        except GLib.Error:
+            continue
     if len(sys.argv) > 1 and os.path.exists(sys.argv[1]):  # asked to press the talk shortcut
         os.remove(sys.argv[1])
         key(0xFFE3, 0xFFE9, 0x20)
         print("presses ctrl+alt+space", flush=True)
     for app in children(Atspi.get_desktop(0)):
-        shell = app.get_name() == "gnome-shell"  # some questions are its own
-        if not shell and not any(w in (app.get_name() or "").lower() for w in ("portal", "shortcut")):
+        try:
+            called = app.get_name() or ""
+        except GLib.Error:  # just gone
+            continue
+        shell = called == "gnome-shell"  # some questions are its own
+        if not shell and not any(w in called.lower() for w in ("portal", "shortcut")):
             continue
         for window in children(app):
             try:

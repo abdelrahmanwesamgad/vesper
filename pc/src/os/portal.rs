@@ -1,5 +1,5 @@
 //! Wayland lets no program press keys or move the mouse on its own. The desktop does it for a program the user allowed
-//! to (xdg-desktop-portal, "remote desktop"): it asks once, and a token in the settings keeps the yes.
+//! to (xdg-desktop-portal, "remote desktop"): it asks once, and a token in the data folder keeps the yes.
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -29,9 +29,10 @@ type Answer = HashMap<String, OwnedValue>;
 pub struct Door {
     conn: zbus::Connection,
     session: OwnedObjectPath,
-    monitor: Option<Monitor>,
     /// None if the desktop does not share it
     board: Option<Arc<Board>>,
+    /// They end with it, and with the connection the desktop lets go of keys that are still down.
+    _tasks: tokio::task::JoinSet<()>,
 }
 
 /// The monitor the user shared: its number, and its place and size in the units the mouse is moved in.
@@ -77,6 +78,9 @@ async fn serve(conn: zbus::Connection, session: OwnedObjectPath, board: Arc<Boar
             Some("SelectionOwnerChanged") => {
                 let Ok((_, mut about)) = message.body().deserialize::<(OwnedObjectPath, Answer)>() else { continue };
                 if about.remove("session_is_owner").and_then(|o| bool::try_from(o).ok()) != Some(true) {
+                    // it is another app's now, or somebody has emptied it: what was there before must not come back
+                    lock(&board.ours).clear();
+                    lock(&board.before).0 = None;
                     let kinds = about.remove("mime_types").map(|k| k.try_clone().ok().and_then(|k| k.try_into().ok()).or_else(|| <(Vec<String>,)>::try_from(k).ok().map(|k| k.0)));
                     *lock(&board.theirs) = kinds.flatten().unwrap_or_default();
                 }
@@ -84,15 +88,19 @@ async fn serve(conn: zbus::Connection, session: OwnedObjectPath, board: Arc<Boar
             Some("SelectionTransfer") => {
                 let Ok((_, kind, serial)) = message.body().deserialize::<(OwnedObjectPath, String, u32)>() else { continue };
                 let content = lock(&board.ours).get(&kind).cloned();
-                let to = conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionWrite", &(&session, serial)).await;
-                let to = to.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok());
-                let mut done = false;
-                if let (Some(content), Some(to)) = (content, to) {
-                    let mut to = std::fs::File::from(std::os::fd::OwnedFd::from(to));
-                    done = tokio::task::spawn_blocking(move || std::io::Write::write_all(&mut to, &content).is_ok()).await.unwrap_or(false);
-                }
-                let _ = conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionWriteDone", &(&session, serial, done)).await;
-                board.fetched.fetch_add(done as u32, Ordering::SeqCst);
+                let (conn, session, board) = (conn.clone(), session.clone(), board.clone());
+                // on its own: an app that does not read to the end must not hold up the others
+                tokio::spawn(async move {
+                    let to = conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionWrite", &(&session, serial)).await;
+                    let to = to.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok());
+                    let mut done = false;
+                    if let (Some(content), Some(to)) = (content, to) {
+                        let mut to = std::fs::File::from(std::os::fd::OwnedFd::from(to));
+                        done = tokio::task::spawn_blocking(move || std::io::Write::write_all(&mut to, &content).is_ok()).await.unwrap_or(false);
+                    }
+                    let _ = conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionWriteDone", &(&session, serial, done)).await;
+                    board.fetched.fetch_add(done as u32, Ordering::SeqCst);
+                });
             }
             _ => {}
         }
@@ -154,30 +162,41 @@ async fn open(token: &str) -> Result<Door, String> {
     request(&conn, REMOTE, "SelectDevices", wanted, |o| (&session, o)).await?;
     // the mouse can only be put at a place of a monitor that is shared
     request(&conn, CAST, "SelectSources", Options::from([("types", 1u32.into())]), |o| (&session, o)).await?;
-    let board = async {
+    let signals = async {
         conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "RequestClipboard", &(&session, Options::new())).await.ok()?;
-        let signals = zbus::Proxy::new(&conn, NAME, PATH, CLIPBOARD).await.ok()?.receive_all_signals().await.ok()?;
-        let board = Arc::new(Board::default());
-        tokio::spawn(serve(conn.clone(), session.clone(), board.clone(), signals));
-        Some(board)
+        zbus::Proxy::new(&conn, NAME, PATH, CLIPBOARD).await.ok()?.receive_all_signals().await.ok()
     }
     .await;
     let mut got = request(&conn, REMOTE, "Start", Options::new(), |o| (&session, "", o)).await?;
     let devices = got.remove("devices").and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
     // each token works once, and one without the keyboard would keep the desktop from ever asking again
     let token = got.remove("restore_token").and_then(|t| String::try_from(t).ok()).filter(|_| devices & 1 != 0);
-    crate::settings::set("portal", token.unwrap_or_default().into());
+    let _ = crate::settings::write_private(&kept(), &token.unwrap_or_default());
     if devices & 1 == 0 {
         return Err(NO_KEYS.into());
     }
     let streams: Vec<(u32, Answer)> = got.remove("streams").and_then(|s| s.try_into().ok()).unwrap_or_default();
-    let monitor = streams.into_iter().next().and_then(|(stream, mut about)| {
+    *lock(&SHARED) = streams.into_iter().next().filter(|_| devices & 2 != 0).and_then(|(stream, mut about)| {
         let at = about.remove("position").and_then(|p| p.try_into().ok()).unwrap_or_default();
         Some(Monitor { stream, at, size: about.remove("size")?.try_into().ok()? })
     });
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(watch(conn.clone(), session.clone()));
     let shared = got.remove("clipboard_enabled").and_then(|b| bool::try_from(b).ok()).unwrap_or(false);
-    tokio::spawn(watch(conn.clone(), session.clone()));
-    Ok(Door { conn, session, monitor: monitor.filter(|_| devices & 2 != 0), board: board.filter(|_| shared) })
+    let board = signals.filter(|_| shared).map(|signals| {
+        let board = Arc::new(Board::default());
+        tasks.spawn(serve(conn.clone(), session.clone(), board.clone(), signals));
+        board
+    });
+    Ok(Door { conn, session, board, _tasks: tasks })
+}
+
+/// The permission from last time. In a file of its own: "vesper do" uses it up and leaves a new one while the app runs.
+fn kept() -> std::path::PathBuf {
+    super::data_dir().join("permission")
+}
+pub fn token() -> String {
+    std::fs::read_to_string(kept()).unwrap_or_default()
 }
 
 /// The desktop ends the permission when the user stops it in the top bar, and when the screen is locked.
@@ -195,9 +214,11 @@ fn ended() {
     set(State::Refused(Instant::now(), ENDED.into()));
 }
 
-/// The monitor that Vesper may use the mouse on.
+static SHARED: Mutex<Option<Monitor>> = Mutex::new(None);
+
+/// The monitor that Vesper may use the mouse on, or was the last one.
 pub fn monitor() -> Option<Monitor> {
-    if let State::Open(door) = &*state() { door.monitor } else { None }
+    *lock(&SHARED)
 }
 
 /// Asks for the permission in the background unless it is there; the dialog comes only the first time.
@@ -210,15 +231,26 @@ pub fn begin() {
     drop(now);
     let Some(bus) = super::bus() else { return set(State::Closed) };
     bus.rt.spawn(async {
-        let token = crate::settings::text("portal");
         let ask = async {
-            match open(&token).await {
-                // an old permission that no longer works must not stand in the way of a new one
-                Err(why) if !token.is_empty() && ![REFUSED, NO_KEYS].contains(&why.as_str()) => {
-                    crate::run::log(&format!("the desktop's old permission does not work: {why}"));
-                    open("").await
+            let mut tries = 0;
+            loop {
+                let token = token();
+                match open(&token).await {
+                    // for some seconds after the lock screen the desktop takes no sessions
+                    Err(why) if why.starts_with("CreateSession") => {
+                        tries += 1;
+                        if tries == 9 {
+                            return Err(why);
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    // an old permission that no longer works must not stand in the way of a new one
+                    Err(why) if !token.is_empty() && ![REFUSED, NO_KEYS].contains(&why.as_str()) => {
+                        crate::run::log(&format!("the desktop's old permission does not work: {why}"));
+                        return open("").await;
+                    }
+                    done => return done,
                 }
-                done => done,
             }
         };
         let door = tokio::time::timeout(Duration::from_secs(180), ask).await.unwrap_or_else(|_| Err(REFUSED.into()));
@@ -233,7 +265,8 @@ pub fn begin() {
     });
 }
 
-/// The permission, or in words for the user why there is none. Waits up to 3 s for it.
+/// The permission, or in words for the user why there is none. Waits up to 3 s for it, and longer when the desktop has
+/// nothing to ask.
 pub fn door() -> Result<Arc<Door>, String> {
     if !offered() {
         return Err(super::WAYLAND.into());
@@ -242,7 +275,8 @@ pub fn door() -> Result<Arc<Door>, String> {
     if !matches!(*state(), State::Refused(when, _) if when.elapsed() < Duration::from_secs(20)) {
         begin();
     }
-    let (now, _) = CHANGED.wait_timeout_while(state(), Duration::from_secs(3), |s| matches!(s, State::Asking(_))).unwrap_or_else(|e| e.into_inner());
+    let wait = Duration::from_secs(if token().is_empty() { 3 } else { 10 });
+    let (now, _) = CHANGED.wait_timeout_while(state(), wait, |s| matches!(s, State::Asking(_))).unwrap_or_else(|e| e.into_inner());
     match &*now {
         State::Open(door) => Ok(door.clone()),
         State::Asking(_) => Err(ASKING.into()),
@@ -348,8 +382,11 @@ async fn hold(keys: &str, tapped: impl Fn()) -> Result<(), String> {
 
 /// Before the program ends: gives the clipboard back first, and the desktop needs a moment to copy it.
 pub fn settle() {
-    if matches!(&*state(), State::Open(d) if d.board.as_ref().is_some_and(|b| lock(&b.before).0.is_some())) {
-        std::thread::sleep(Duration::from_millis(900));
+    let owes = || matches!(&*state(), State::Open(d) if d.board.as_ref().is_some_and(|b| lock(&b.before).0.is_some()));
+    for _ in 0..30 {
+        if owes() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
@@ -364,13 +401,15 @@ pub fn offered() -> bool {
     if known.is_none()
         && let Some(bus) = super::bus()
     {
-        *known = bus.rt.block_on(async {
-            let version = async {
-                let conn = zbus::Connection::session().await.ok()?;
-                zbus::Proxy::new(&conn, NAME, PATH, REMOTE).await.ok()?.get_property::<u32>("version").await.ok()
-            };
-            tokio::time::timeout(Duration::from_secs(5), version).await.ok().flatten().map(|v| v >= 2)
-        });
+        let version = async {
+            let conn = zbus::Connection::session().await.ok()?;
+            zbus::Proxy::new(&conn, NAME, PATH, REMOTE).await.ok()?.get_property::<u32>("version").await.ok()
+        };
+        match bus.rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), version).await }) {
+            Ok(Some(version)) => *known = Some(version >= 2),
+            Ok(None) => return false, // the files are there, but this desktop does not use them
+            Err(_) => {}
+        }
     }
     known.unwrap_or(true)
 }
@@ -395,17 +434,21 @@ impl Door {
     }
     fn run<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
         let bus = super::bus().ok_or(super::NO_A11Y)?;
-        bus.rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), work).await.unwrap_or_else(|_| Err("your desktop does not take keys at the moment".into())) })
+        bus.rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), work).await }).unwrap_or_else(|_| {
+            set(State::Closed);
+            Err("your desktop does not take keys at the moment".into())
+        })
     }
 
     /// Presses a key with these held; they are let go also after an error.
     pub fn stroke(&self, mods: &[u32], sym: u32) -> Result<(), String> {
         Self::run(async {
             let mut done = Ok(());
-            for m in mods {
-                done = done.and(self.key(*m, true).await);
+            for key in mods.iter().chain([&sym]) {
+                if done.is_ok() {
+                    done = self.key(*key, true).await;
+                }
             }
-            done = done.and(self.key(sym, true).await);
             done = self.key(sym, false).await.and(done);
             for m in mods.iter().rev() {
                 done = self.key(*m, false).await.and(done);
@@ -477,13 +520,14 @@ impl Door {
         let (door, board) = (self.clone(), board.clone());
         super::bus().ok_or(super::NO_A11Y)?.rt.spawn(async move {
             tokio::time::sleep(Duration::from_millis(600)).await;
-            let old = {
-                let mut before = lock(&board.before);
-                if before.1 == piece { before.0.take() } else { None }
-            };
-            // something new from another app stays
-            if let Some(old) = old.filter(|_| lock(&board.theirs).is_empty()) {
+            let old = Some(lock(&board.before)).filter(|b| b.1 == piece).and_then(|b| b.0.clone());
+            if let Some(old) = old {
                 let _ = door.put(&board, old).await;
+                tokio::time::sleep(Duration::from_millis(300)).await; // the desktop copies it, settle() waits for that
+                let mut before = lock(&board.before);
+                if before.1 == piece {
+                    before.0 = None;
+                }
             }
         });
         pressed?;
@@ -495,7 +539,7 @@ impl Door {
 
     /// x and y are parts of the shared monitor, 0 to 1.
     pub fn click(&self, x: f64, y: f64) -> Result<(), String> {
-        let Monitor { stream, size: (w, h), .. } = self.monitor.ok_or("I may not use the mouse: no monitor is shared with me.")?;
+        let Monitor { stream, size: (w, h), .. } = monitor().ok_or("I may not use the mouse: no monitor is shared with me.")?;
         Self::run(async {
             // Down first: a pointer that leaves GNOME's top corner slantwise presses against it, which opens the overview.
             self.send("NotifyPointerMotion", (&self.session, Options::new(), 0.0, 90.0)).await?;

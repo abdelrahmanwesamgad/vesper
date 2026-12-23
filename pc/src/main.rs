@@ -102,6 +102,8 @@ fn main() -> ExitCode {
     // without a command: the app itself
     if args.is_empty() || args == ["listen"] {
         let code = ui::open(!args.is_empty());
+        #[cfg(target_os = "linux")]
+        os::settle();
         update::start_again();
         return ExitCode::from(code as u8);
     }

@@ -1863,10 +1863,11 @@ pub fn open(listen: bool) -> i32 {
     if let Some(why) = &trouble {
         log(why);
     }
-    #[cfg(target_os = "linux")]
-    let trouble = trouble.or(os::ask_early());
     std::thread::spawn(|| guarded("loading the fonts", paint::warm));
     let ran = win::run(listen, move |w| {
+        // not in a second copy, which only wakes the first one: it would use up the permission
+        #[cfg(target_os = "linux")]
+        let trouble = trouble.or_else(os::ask_early);
         let mut app = App::new(w);
         app.begin(listen, trouble, w);
         log(&format!("ready after {:.1} s", started.elapsed().as_secs_f64()));

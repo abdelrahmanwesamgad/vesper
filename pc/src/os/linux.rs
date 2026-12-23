@@ -167,7 +167,7 @@ pub fn ask_early() -> Option<String> {
         return None;
     }
     portal::begin();
-    crate::settings::text("portal").is_empty().then(|| portal::ASKING.into())
+    portal::token().is_empty().then(|| portal::ASKING.into())
 }
 
 /// false when clicks and keys cannot reach other apps; the text says what the user must allow, and where.
@@ -1877,6 +1877,7 @@ fn start_app(e: &'static Entry) -> Result<(), String> {
     let gio = || launch("gio", &["launch", &e.path]).then_some(()).ok_or("open_app failed: gio is missing (sudo apt install libglib2.0-bin)".to_string());
     let Some(bus) = bus().filter(|_| e.dbus) else { return gio() };
     bus.rt.spawn(async move {
+        let asked = Instant::now();
         let path = format!("/{}", e.stem.replace('.', "/").replace('-', "_"));
         let sent = async {
             let conn = zbus::Connection::session().await?;
@@ -1884,8 +1885,11 @@ fn start_app(e: &'static Entry) -> Result<(), String> {
             conn.call_method(Some(e.stem.as_str()), path, Some("org.freedesktop.Application"), "Activate", &(about,)).await
         };
         if let Err(why) = sent.await {
-            crate::run::log(&format!("{} is started another way: {why}", e.stem));
-            let _ = gio();
+            crate::run::log(&format!("{} does not start: {why}", e.stem));
+            // later nobody waits for it any more
+            if asked.elapsed() < ms(5000) {
+                let _ = gio();
+            }
         }
     });
     Ok(())
@@ -1934,8 +1938,9 @@ pub fn open_app(app: &App) -> Result<String, String> {
         let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"));
         // it finds the program too, and an English keyboard has no letters for "Калькулятор"
         let word = if e.name.is_ascii() { &e.name } else { &e.program };
-        match portal::door() {
-            Ok(door) if gnome && word.is_ascii() && !word.is_empty() && open_apps().contains(&name) && overview(true) => {
+        let raise = gnome && word.is_ascii() && !word.is_empty() && open_apps().contains(&name);
+        match raise.then(portal::door) {
+            Some(Ok(door)) if overview(true) => {
                 if let Err(why) = search_for(&door, word) {
                     overview(false);
                     return Err(why);

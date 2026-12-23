@@ -34,8 +34,8 @@ dbus-monitor --session "interface='org.gnome.Mutter.RemoteDesktop.Session'" "typ
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look; }
 
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
-for _ in $(seq 60); do grep -q '"portal":"[^"]' "$DATA/settings.json" && break; sleep 0.5; done
-check "the desktop asks, and the yes is kept" 'grep -q "\"portal\":\"[^\"]" "$DATA/settings.json"'
+for _ in $(seq 60); do [ -s "$DATA/permission" ] && break; sleep 0.5; done
+check "the desktop asks, and the yes is kept" '[ -s "$DATA/permission" ]'
 sleep 1
 "$V" step '{"kind":"key","text":"esc"}' # GNOME starts with its overview, where such shortcuts do not count
 if grep -q GlobalShortcuts /usr/share/xdg-desktop-portal/portals/*.portal; then
