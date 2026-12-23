@@ -805,6 +805,11 @@ func focused() -> AXUIElement? {
     AXUIElementSetMessagingTimeout(app, 1)
     return attr(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
 }
+/// The space bar presses a button that has the keyboard, and a letter can choose "No" in a dialog: no words go there.
+/// Digits do (calculators).
+func pressedByWords(_ text: String, _ role: String) -> Bool {
+    ["AXButton", "AXMenuButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXLink"].contains(role) && text.contains { $0.isLetter || $0.isWhitespace }
+}
 let typeItYourself = "that is a password field: please type your password yourself"
 /// The keyboard is on a password field: only the user types there, also with bypass on.
 func inPassword() -> Bool { focused().flatMap { attr($0, kAXSubroleAttribute) as? String } == "AXSecureTextField" }
@@ -1045,6 +1050,13 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             usleep(60_000)
         }
         if inPassword() { return (false, typeItYourself) }
+        let moved = Date().addingTimeInterval(1.5) // after a click the keyboard may need a moment to get there
+        while true {
+            let f = focus()
+            if !pressedByWords(a.text, f.role) { break }
+            if cancel.isSet || Date() > moved { return (false, "nothing typed: the keyboard is on the \(f.role.dropFirst(2)) “\(f.label.prefix(80))”, not in a text field") }
+            usleep(40_000)
+        }
         guard typeText(a.text, cancel) else { return (false, "typing was interrupted, only the start of the text is there") }
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
@@ -3032,6 +3044,7 @@ func selftest() {
     // one gate decision, once: an early plan that failed or expired can never be approved
     let late = Gate("x"); precondition(!late.finish() && !late.accept() && late.dropped)
     let live = Gate("y"); precondition(live.accept() && live.finish() && !live.dropped)
+    precondition(pressedByWords("no", "AXButton") && pressedByWords(" ", "AXCheckBox") && !pressedByWords("5+5=", "AXButton") && !pressedByWords("no", "AXTextField") && !pressedByWords("no", "AXWebArea"))
     let cancel = Cancel(); precondition(!cancel.isSet); cancel.cancel(); precondition(cancel.isSet && !typeText("hi", cancel))
     let screenWords = ["draw an arrow to the save button", "Where is the printer?", "explain this page", "ارسم دائرة"]
     precondition(screenWords.allSatisfy { wantsPicture.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil })
