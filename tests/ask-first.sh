@@ -62,6 +62,9 @@ check "a link by its name" quiet '[{"kind":"click_link","text":"moon"}]'
 check "a risky link by its name" asks '[{"kind":"click_link","text":"unsubscribe"}]' "Unsubscribe"
 "$V" --screen | grep -q "result LEFT" && { echo "WRONG a risky link by its name: it was pressed"; bad=1; }
 
+out=$(FAKE_PLANS='[[{"kind":"click","at":"Secret word"},{"kind":"type","text":"abc"}]]' "$V" --do "test" 2>&1)
+grep -q "password field: please type" <<<"$out" && ! "$V" --screen | grep -q "result TYPED" && echo "ok    never types into a password field" || { echo "WRONG never types into a password field"; sed 's/^/        /' <<<"$out"; bad=1; }
+
 # a click planned for the window that was in front before another app opened
 open -a Safari "$PWD/page.html"; await "nothing yet"
 check "a click from the window before" quiet '[{"kind":"open_app","text":"Finder"},{"kind":"click","at":"Button Bold"}],[{"kind":"open_app","text":"Finder"}]'

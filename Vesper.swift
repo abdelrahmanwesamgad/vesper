@@ -805,6 +805,10 @@ func focused() -> AXUIElement? {
     AXUIElementSetMessagingTimeout(app, 1)
     return attr(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
 }
+let typeItYourself = "that is a password field: please type your password yourself"
+/// The keyboard is on a password field: only the user types there, also with bypass on.
+func inPassword() -> Bool { focused().flatMap { attr($0, kAXSubroleAttribute) as? String } == "AXSecureTextField" }
+
 /// Password managers: their texts are never read out of the window as a whole or as a selection.
 func holdsSecrets(_ bundle: String?) -> Bool {
     let b = (bundle ?? "").lowercased()
@@ -1040,13 +1044,14 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             if !focus().writing { return (false, "Finder has no text field open") }
             usleep(60_000)
         }
+        if inPassword() { return (false, typeItYourself) }
         guard typeText(a.text, cancel) else { return (false, "typing was interrupted, only the start of the text is there") }
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
     case "key":
         if let on = muteWord(a.text) { setMuted(on); return (true, "pressed \(a.text)") }
         if let media = mediaKey(a.text) { pressMedia(media); usleep(50_000); return (true, "pressed \(a.text)") }
-        if a.text.count == 1, parseKey(a.text) == nil { typeText(a.text, cancel); return (true, "typed \(a.text)") } // * ( ? ...
+        if a.text.count == 1, parseKey(a.text) == nil { if inPassword() { return (false, typeItYourself) }; typeText(a.text, cancel); return (true, "typed \(a.text)") } // * ( ? ...
         guard let (code, flags) = parseKey(a.text) else { return (false, "unknown key \(a.text)") }
         if flags == .maskCommand, code == 33 || code == 30, named(frontPlace().app, browsers), !canTurn(code == 33 ? "[" : "]") {
             return (false, "there is no page to go \(code == 33 ? "back" : "forward") to")

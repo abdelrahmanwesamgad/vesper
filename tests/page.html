@@ -6,6 +6,7 @@
 <p><a href="#1" onclick="done('moons')">Moons</a> <a href="#2" onclick="done('moon')">Moon</a> <a href="#3" onclick="done('LEFT')">Unsubscribe</a></p>
 <p id="out">nothing yet</p>
 <form onsubmit="done('POSTED'); return false"><textarea id="t" aria-label="Write something"></textarea></form>
+<p><input type="password" aria-label="Secret word" oninput="done('TYPED')"></p>
 <script>
   function done(w) { document.getElementById("out").textContent = "result " + w }
   document.getElementById("t").onkeydown = e => { if (e.key == "Enter") done("POSTED") }
