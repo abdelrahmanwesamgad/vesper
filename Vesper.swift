@@ -616,6 +616,19 @@ func passages(_ text: String, about words: String, limit: Int = 6000) -> String?
     return keep.isEmpty ? nil : keep.sorted().map { pieces[$0] }.joined(separator: " / ")
 }
 
+/// What to look for when a command speaks about the page in front, "" for its start; nil if it does not. Reading ahead saves a whole step.
+func aboutPage(_ command: String) -> String? {
+    let low = command.lowercased()
+    func has(_ pattern: String) -> Bool { low.range(of: pattern, options: .regularExpression) != nil }
+    if has("\\b(open|go to|visit|search|click)\\b|افتح|ابحث|اضغط") { return nil } // about a page that is not there yet
+    if !has("\\b(this|the) (web ?)?(page|article|site|website|post)\\b|(هذه|هذي|هاي|هال) ?ال?صفحة|الصفحة|المقال") { return nil }
+    if has("summar|\\babout\\?*$|tl;?dr|لخص|ملخص") { return "" }
+    let empty: Set<String> = ["this", "the", "page", "web", "webpage", "article", "site", "website", "post", "what", "does", "did", "say", "says", "about", "its", "it", "is", "are", "was", "were",
+                              "who", "when", "where", "why", "how", "many", "much", "which", "and", "for", "from", "of", "on", "in", "to", "a", "an", "me", "tell", "mention", "mentions", "there", "any",
+                              "or", "with", "write", "new", "document", "do", "has", "have", "that", "number", "according", "textedit", "list", "lists"]
+    return low.split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !empty.contains($0) && $0.count > 1 }.joined(separator: " ")
+}
+
 /// A page that was just opened. Only the next step waits for it, so a command that ends with opening a page answers at once.
 final class Opening {
     private var from: (url: String, to: String, browser: String, at: Date)?
@@ -1136,7 +1149,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     var command = command
     var history: [String] = [], read: [String] = []
     var released = gate == nil
-    var failures = 0
+    var failures = 0, begun = false
     let talk = Talk()
     /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
     func confirmed(_ what: String, _ place: pid_t) -> Bool {
@@ -1164,6 +1177,11 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     }
     // without this, clicks and keys are silently dropped and the model believes they worked
     if !AXIsProcessTrusted() { return go() ? noAccess : "" }
+    if let about = aboutPage(command), named(frontPlace().app, browsers), let text = pageText() {
+        let found = passages(text, about: about)
+        if let found { read.append(found) }
+        history.append(about.isEmpty ? "read the start of the page" : "searched the whole page for “\(oneLine(about))”: \(found == nil ? "not on it" : "see PAGE TEXT"); read_page finds other words")
+    }
     for _ in 1...15 {
         if systemPromptOpen() { return go() ? promptReply : "" }
         if released, cancel.isSet { return "Stopped." }
@@ -1187,7 +1205,8 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         SCREEN:
         \(screen.text)
         """
-        if released, history.isEmpty { status("thinking…") } // later lines were already shown
+        if released, !begun { status("thinking…") }
+        begun = true // later lines were already shown
         var announced: String?, cancelled = false, acted = false, opened = false, followed = false, failed: String?
         let plan: Plan?
         func ask() throws -> Plan? {
@@ -2165,6 +2184,7 @@ func selftest() {
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)
     precondition(passages("Intro\nKnown moons\n16\nOther", about: "moons satellites") == "Known moons / 16" && passages("One\n\nTwo", about: "") == "One / Two")
     precondition(passages("a\nb", about: "zebra") == nil && passages(String(repeating: "word ", count: 9000), about: "word")!.count <= 6000)
+    precondition(aboutPage("summarize this page") == "" && aboutPage("What does this page say about its rings?") == "rings" && aboutPage("open the page about Mars") == nil && aboutPage("make it bold") == nil)
     precondition(bestLink("C++", ["C programming language", "C++ (language)"]) == 1 && bestLink("C#", ["C"]) == nil)
     precondition(sameWords("Open Notes.", "open notes") && !sameWords("open notes", "open notes and type"))
     let dropped = Gate("x"); dropped.decide(false); dropped.decide(true)
