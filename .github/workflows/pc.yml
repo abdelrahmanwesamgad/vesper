@@ -206,8 +206,8 @@ jobs:
           - { wm: cinnamon, os: ubuntu-24.04, desk: X-Cinnamon, get: cinnamon muffin }
           - { wm: gnome, os: ubuntu-22.04, desk: "ubuntu:GNOME", get: gnome-shell gnome-settings-daemon }
           - { wm: gnome, os: ubuntu-24.04, desk: "ubuntu:GNOME", get: gnome-shell gnome-settings-daemon }
-          - { wm: mate, os: ubuntu-24.04, desk: MATE, get: marco mate-panel mate-settings-daemon }
-          - { wm: plasma, os: ubuntu-24.04, desk: KDE, get: kwin-x11 plasma-workspace plasma-desktop }
+          - { wm: mate, os: ubuntu-24.04, desk: MATE, get: marco mate-panel mate-settings-daemon, language: ar, cancelled: تم الإلغاء }
+          - { wm: plasma, os: ubuntu-24.04, desk: KDE, get: kwin-x11 plasma-workspace plasma-desktop, language: de, cancelled: Abgebrochen }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -216,6 +216,8 @@ jobs:
       DESK: ${{ matrix.desk }}
       BAT_Y: ${{ (matrix.wm == 'cinnamon' || matrix.wm == 'plasma') && '36' || '66' }}
       LIBGL_ALWAYS_SOFTWARE: 1
+      VESPER_LANGUAGE: ${{ matrix.language }}
+      VESPER_CANCELLED: ${{ matrix.cancelled }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5

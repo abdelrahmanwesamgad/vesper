@@ -13,7 +13,7 @@ esac
 [ "$(uname -s)" = Linux ] || pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()" # the machine's own window, for the pictures
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 mkdir -p "$DATA"
-echo '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","in_recordings":true}' > "$DATA/settings.json"
+echo '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","in_recordings":true,"language":"'"${VESPER_LANGUAGE:-}"'"}' > "$DATA/settings.json"
 $PY fake_ai.py 8765 "$EDITOR_NAME" > "$OUT/ai.txt" 2>&1 & AI=$!
 for _ in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:8765/ && break; sleep 0.2; done
 
@@ -55,7 +55,7 @@ say "please delete this"; sleep 3
 shot 7-question
 "$V" step '{"kind":"key","text":"esc"}' > /dev/null 2>&1; sleep 2
 shot 8-cancelled
-check "its question is answered with no by Esc" 'grep -q "please delete this -> Cancel" "$DATA/vesper.log" && ! grep -q "/delete" "$OUT/ai.txt"'
+check "its question is answered with no by Esc" 'grep -q "please delete this -> ${VESPER_CANCELLED:-Cancelled}" "$DATA/vesper.log" && ! grep -q "/delete" "$OUT/ai.txt"'
 check "is still open" 'kill -0 $APP'
 kill $APP $AI 2>/dev/null
 cp "$DATA/vesper.log" "$OUT/" 2>/dev/null
