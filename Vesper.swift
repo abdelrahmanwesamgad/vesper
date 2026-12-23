@@ -461,6 +461,11 @@ func clickAt(_ p: CGPoint) {
     defer { if s.contains("\n") { letGo() } } // a line break is sent with shift
     let place = keyboardPid()
     for (n, ch) in plainText(s).enumerated() {
+        if drafting.wait(cancel) { // the user types a correction: go on only if they changed their mind about it
+            let until = Date().addingTimeInterval(1.5)
+            while keyboardPid() != place, inbox.isEmpty, Date() < until { usleep(20_000) }
+            if !inbox.isEmpty || keyboardPid() != place { return false }
+        }
         if cancel.isSet || (n % 8 == 7 && keyboardPid() != place) { return false } // stopped, or another app took the keyboard
         var units = Array(String(ch).utf16)
         for down in [true, false] {
@@ -1152,7 +1157,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     let until = Date().addingTimeInterval(1.5)
                     while keyboardPid() != place, inbox.isEmpty, Date() < until { usleep(20_000) }
                 }
-                letThrough(true)
+                letThrough(a.kind != "type") // text does not land under the bat, and it can take long
                 defer { letThrough(false) }
                 if a.kind != "open_url", opening.wait(until: interrupted) { place = keyboardPid() }
                 if cancel.isSet || !inbox.isEmpty { return false }
