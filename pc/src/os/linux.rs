@@ -638,9 +638,9 @@ async fn item(conn: &zbus::Connection, node: &ObjectRefOwned, i: &Info, coords: 
 }
 
 /// Fast path: the app searches itself (GTK3, Firefox, Chrome, LibreOffice, new Qt).
-async fn matches(conn: &zbus::Connection, root: &ObjectRefOwned, states: StateSet, roles: &[Role], limit: i32) -> Option<Vec<ObjectRefOwned>> {
+async fn matches(conn: &zbus::Connection, root: &ObjectRefOwned, roles: &[Role], limit: i32) -> Option<Vec<ObjectRefOwned>> {
     let p: CollectionProxy = proxy(conn, root).await?;
-    let rule = ObjectMatchRule::builder().states(states, MatchType::All).roles(roles, MatchType::Any).build();
+    let rule = ObjectMatchRule::builder().states([State::Visible], MatchType::All).roles(roles, MatchType::Any).build();
     let hits = tokio::time::timeout(ms(200), p.get_matches(rule, SortOrder::Canonical, limit, true)).await.ok()?.ok()?;
     (!hits.is_empty()).then_some(hits)
 }
@@ -649,7 +649,7 @@ async fn matches(conn: &zbus::Connection, root: &ObjectRefOwned, states: StateSe
 async fn walk(conn: &zbus::Connection, top: &Top, deadline: tokio::time::Instant) -> Vec<(Item, String)> {
     let root = info(conn, &top.node).await;
     if root.has(Interface::Collection)
-        && let Some(hits) = matches(conn, &top.node, State::Visible.into(), WANTED, 600).await
+        && let Some(hits) = matches(conn, &top.node, WANTED, 600).await
     {
         let mut all = futures_util::stream::iter(&hits)
             .map(|n| async move { item(conn, n, &info(conn, n).await, top.coords).await })
@@ -947,7 +947,7 @@ pub fn links() -> Option<Vec<Element>> {
     ask(1500, async |conn| {
         let top = front_top(conn).await?;
         let page = document(conn, &top).await?;
-        let hits = matches(conn, &page, State::Visible.into(), &[Role::Link], 1000).await?;
+        let hits = matches(conn, &page, &[Role::Link], 1000).await?;
         let coords = top.coords;
         let mut all = futures_util::stream::iter(&hits)
             .map(|node| async move {
@@ -2034,17 +2034,36 @@ fn overview(open: bool) -> bool {
     bus().is_some_and(|bus| bus.rt.block_on(async { tokio::time::timeout(ms(2000), work).await.ok().flatten().is_some() }))
 }
 
+/// The field of GNOME's search: level by level through all that can be seen of the shell.
+async fn search_field(conn: &zbus::Connection) -> Option<ObjectRefOwned> {
+    let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
+    let apps = registry.get_children().await.ok()?;
+    let infos = join_all(apps.iter().map(|app| info(conn, app))).await;
+    let mut level = vec![apps.iter().zip(infos).find(|(_, i)| SHELLS.contains(&i.name.as_str()))?.0.clone()];
+    while !level.is_empty() {
+        let parts = join_all(level.iter().map(|n| children(conn, n, false))).await.concat();
+        let states = join_all(parts.iter().map(async |n| proxy::<AccessibleProxy>(conn, n).await?.get_state().await.ok())).await;
+        level.clear();
+        for (part, state) in parts.into_iter().zip(states) {
+            let is = |s: State| state.is_some_and(|all| all.contains(s));
+            if is(State::Showing) && is(State::Editable) {
+                return Some(part);
+            }
+            if is(State::Visible) {
+                level.push(part);
+            }
+        }
+    }
+    None
+}
+
 /// Finds an app by name in GNOME's search, and presses Return. false: the search did not take the name.
 fn search_for(door: &portal::Door, name: &str) -> Result<bool, String> {
     sleep(ms(600)); // it slides in
     // straight into its field: typed, the name would need a keyboard with its letters
     let put = async |conn: &zbus::Connection| {
-        let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
-        let apps = registry.get_children().await.ok()?;
-        let infos = join_all(apps.iter().map(|app| info(conn, app))).await;
-        let shell = apps.iter().zip(infos).find(|(_, i)| SHELLS.contains(&i.name.as_str()))?.0;
-        let field = matches(conn, shell, StateSet::new(State::Showing | State::Editable), &[Role::Text, Role::Entry], 1).await?.pop()?;
-        proxy::<EditableTextProxy>(conn, &field).await?.set_text_contents(name).await.ok()?;
+        let field = search_field(conn).await?;
+        proxy::<EditableTextProxy>(conn, &field).await?.set_text_contents(name).await.ok().filter(|done| *done)?;
         proxy::<ComponentProxy>(conn, &field).await?.grab_focus().await.ok()
     };
     if ask(1000, put) != Some(true) {
