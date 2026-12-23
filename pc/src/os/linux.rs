@@ -1672,6 +1672,11 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
 async fn insert(conn: &zbus::Connection, node: &ObjectRefOwned, text: &str) -> Option<bool> {
     let t: TextProxy = proxy(conn, node).await?;
     let edit: EditableTextProxy = proxy(conn, node).await?;
+    let app: ApplicationProxy = proxy_at(conn, node.name_as_str()?, ROOT).await?;
+    // Qt counts in UTF-16 and fills a text that is shorter than announced with what lies in its memory; the others want bytes
+    let qt = app.toolkit_name().await.ok()?.eq_ignore_ascii_case("qt");
+    let letters = if qt { text.encode_utf16().count() } else { text.chars().count() } as i32;
+    let length = if qt { letters } else { text.len() as i32 };
     let before = t.character_count().await.ok()?;
     let mut at = t.caret_offset().await.ok()?.max(0);
     let mut removed = 0;
@@ -1684,10 +1689,10 @@ async fn insert(conn: &zbus::Connection, node: &ObjectRefOwned, text: &str) -> O
         }
         (at, removed) = (from, to - from);
     }
-    if !edit.insert_text(at, text, text.len() as i32).await.unwrap_or(false) {
+    if !edit.insert_text(at, text, length).await.unwrap_or(false) {
         return Some(false);
     }
-    let _ = t.set_caret_offset(at + text.chars().count() as i32).await;
+    let _ = t.set_caret_offset(at + letters).await;
     // some apps say yes and do nothing
     Some(t.character_count().await.ok()? != before - removed)
 }
