@@ -64,7 +64,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 ## Status
 Young project. Typed commands, clicking, typing, drawing, stopping and confirmations have been tested by hand in Calculator, TextEdit and Safari. Voice and hands-free mode have had much less testing. After every change GitHub builds it on macOS 15 and 26 and tries risky commands in Terminal, Finder and Safari ([tests](tests)). Known gaps:
 - the "asks first" check goes by button names, keys and app names, so it can still miss something with a neutral name like OK or Continue
-- the rules for risky buttons know English and some Arabic; in an app whose menus are in another language every menu item asks, but its buttons do not
+- the rules for risky buttons know English, German, French, Spanish, Portuguese, Italian and some Arabic; other languages are not covered, except that in an app whose menus are not in English every menu item asks
 - one command works on one display: the one with the front window
 - at most 400 visible controls of a window are read
 - without an Apple Development certificate the build is signed ad hoc, and macOS asks for the permissions again after each rebuild
