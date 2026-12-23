@@ -313,9 +313,26 @@ pub fn settle() {
     }
 }
 
-/// Whether something on this computer can give the permission: GNOME and KDE bring it, some small desktops do not.
+/// Whether the user can give the permission for good: GNOME and KDE bring that, some small desktops do not, and older ones
+/// (Ubuntu 22.04, Debian 12) would ask at every start.
 pub fn offered() -> bool {
-    brings("RemoteDesktop")
+    static LASTS: Mutex<Option<bool>> = Mutex::new(None);
+    if !brings("RemoteDesktop") {
+        return false;
+    }
+    let mut known = lock(&LASTS);
+    if known.is_none()
+        && let Some(bus) = super::bus()
+    {
+        *known = bus.rt.block_on(async {
+            let version = async {
+                let conn = zbus::Connection::session().await.ok()?;
+                zbus::Proxy::new(&conn, NAME, PATH, REMOTE).await.ok()?.get_property::<u32>("version").await.ok()
+            };
+            tokio::time::timeout(Duration::from_secs(5), version).await.ok().flatten().map(|v| v >= 2)
+        });
+    }
+    known.unwrap_or(true)
 }
 
 fn brings(what: &str) -> bool {

@@ -78,7 +78,7 @@ check "puts a window on the left, and claims no places then" 'grep -q "Button \"
 step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
 step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 "$V" screen > "$OUT/editor.txt" 2>&1
-check "writes Arabic and a smiley" 'grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
+check "opens an app that the desktop starts, and writes Arabic and a smiley" 'grep -q "^front app: Text Editor" "$OUT/editor.txt" && grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
 step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised.txt" 2>&1
 check "brings an app that is open to the front" 'grep -q "^front app: Calculator" "$OUT/raised.txt"'
 "$V" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1

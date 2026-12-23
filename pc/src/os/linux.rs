@@ -1646,6 +1646,8 @@ struct Entry {
     wm_class: String,
     /// The program, if it is started without anything of its own: "steam steam://game" is not Steam.
     program: String,
+    /// started by a message to the name in `stem`
+    dbus: bool,
 }
 
 /// The language codes to try, the closest first: "de_DE.UTF-8" gives "de_DE", "de".
@@ -1688,6 +1690,7 @@ fn entry(text: &str, languages: &[String], desktops: &[&str], installed: &dyn Fn
         keywords: local("Keywords"),
         wm_class: get("StartupWMClass"),
         program: program.trim_matches('"').into(),
+        dbus: get("DBusActivatable") == "true",
         ..Entry::default()
     })
 }
@@ -1863,20 +1866,39 @@ fn wait_until(limit: u64, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// Many apps are started by a message on the bus. gio sends that too, but it may end before the message is out.
+fn start_app(e: &'static Entry) -> Result<(), String> {
+    let gio = || launch("gio", &["launch", &e.path]).then_some(()).ok_or("open_app failed: gio is missing (sudo apt install libglib2.0-bin)".to_string());
+    let Some(bus) = bus().filter(|_| e.dbus) else { return gio() };
+    bus.rt.spawn(async move {
+        let path = format!("/{}", e.stem.replace('.', "/").replace('-', "_"));
+        let sent = async {
+            let conn = zbus::Connection::session().await?;
+            let about = HashMap::<&str, zbus::zvariant::Value>::new();
+            conn.call_method(Some(e.stem.as_str()), path, Some("org.freedesktop.Application"), "Activate", &(about,)).await
+        };
+        if let Err(why) = sent.await {
+            crate::run::log(&format!("{} is started another way: {why}", e.stem));
+            let _ = gio();
+        }
+    });
+    Ok(())
+}
+
 /// Brings its window to the front, or starts it. Returns when it has the keyboard, after 12 s at the latest.
 pub fn open_app(app: &App) -> Result<String, String> {
     let all = entries();
     let found = all.iter().find(|e| e.path == app.id).or_else(|| find_entry(all, &app.name));
     let e = found.ok_or_else(|| format!("no app named {}", app.name))?;
-    let start = || launch("gio", &["launch", &e.path]).then_some(()).ok_or("open_app failed: gio is missing (sudo apt install libglib2.0-bin)".to_string());
     let opened = Ok(format!("opened {}", app.name));
     let behind = || Err(format!("{} did not come to the front", app.name));
     let Some(x) = x() else {
         let name = said_name(&e.name);
-        let there = || front().app == name;
-        if there() {
+        let before = front();
+        if before.app == name {
             return opened;
         }
+        let mut started = false;
         // only the desktop itself may raise a window of an app that is open: its search does
         let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"));
         match portal::door() {
@@ -1887,11 +1909,23 @@ pub fn open_app(app: &App) -> Result<String, String> {
                 sleep(ms(700));
                 door.stroke(&[], RETURN)?;
             }
-            _ => start()?,
+            _ => {
+                start_app(e)?;
+                started = true;
+            }
         }
-        let came = wait_until(8000, there);
-        // an app that tells nothing cannot be seen coming
-        return if came || !open_apps().contains(&name) { opened } else { behind() };
+        // some apps tell nothing or call themselves something else: then another window than before is in front, and stays
+        let other = |now: &Front| (now.id, &now.app) != (before.id, &before.app);
+        let mut since = None;
+        let came = wait_until(8000, || {
+            let now = front();
+            if !started || !other(&now) {
+                since = None;
+            }
+            now.app == name || (started && other(&now) && since.get_or_insert_with(Instant::now).elapsed() > ms(600))
+        });
+        let still = before.app != UNKNOWN && !other(&front());
+        return if came || !(still || open_apps().contains(&name)) { opened } else { behind() };
     };
     let in_front = || active(x).is_some_and(|w| owns(e, &w.class));
     if in_front() {
@@ -1902,7 +1936,7 @@ pub fn open_app(app: &App) -> Result<String, String> {
     let raise = |id| root_message(x, id, x.atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]);
     match own() {
         Some(id) => raise(id)?,
-        None => start()?,
+        None => start_app(e)?,
     }
     // a class that fits no name: a window that is new and has the keyboard is it
     let new = || !before.contains(&active_id(x)) && active(x).is_some_and(|w| w.pid != std::process::id());
@@ -2503,6 +2537,7 @@ mod tests {
         let read = |text: &str, desktop| entry(text, &languages("de_DE.UTF-8"), &[desktop], &|p| p == "there");
         let e = read(file, "GNOME").unwrap();
         assert_eq!((e.name.as_str(), e.english.as_str()), ("Rechner", "Calculator"));
+        assert!(!e.dbus && read(&file.replace("Keywords", "DBusActivatable=true\nKeywords"), "GNOME").unwrap().dbus);
         assert!(read(file, "KDE").is_none());
         for hidden in ["NoDisplay=true", "Hidden=true", "TryExec=gone", "OnlyShowIn=XFCE;"] {
             assert!(read(&format!("[Desktop Entry]\nType=Application\nName=A\n{hidden}\n"), "GNOME").is_none(), "{hidden}");

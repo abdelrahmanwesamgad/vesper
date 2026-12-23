@@ -44,7 +44,7 @@ Atspi.init()
 told = set()
 while True:
     time.sleep(0.5)
-    if os.path.exists(sys.argv[1]):  # asked to press the talk shortcut
+    if len(sys.argv) > 1 and os.path.exists(sys.argv[1]):  # asked to press the talk shortcut
         os.remove(sys.argv[1])
         key(0xFFE3, 0xFFE9, 0x20)
         print("presses ctrl+alt+space", flush=True)
