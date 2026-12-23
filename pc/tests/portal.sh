@@ -19,7 +19,7 @@ XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export XAU
 dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR LIBGL_ALWAYS_SOFTWARE
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 python3 person.py > "$OUT/person.txt" 2>&1 &
-for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do G_MESSAGES_DEBUG=all /usr/libexec/$p -v > "$OUT/$p.txt" 2>&1 & sleep 1; done
+for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do /usr/libexec/$p --replace -v > "$OUT/$p.txt" 2>&1 & sleep 1; done
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; }
 
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
@@ -31,7 +31,7 @@ kill $APP; sleep 0.5
 step '{"kind":"key","text":"esc"}' # GNOME starts with its overview
 sleep 1
 printf 'what was there' | xclip -selection clipboard -i
-xterm -u8 -xrm 'XTerm*VT100.translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)' -e "cat > '$OUT/typed.txt'" & sleep 4
+foot sh -c "cat > '$OUT/typed.txt'" 2> "$OUT/foot.txt" & sleep 4
 RETURN='{"kind":"key","text":"return"}'; PASTE='{"kind":"key","text":"ctrl+shift+v"}'; WAIT='{"kind":"wait"}'
 step '{"kind":"type","text":"Hello, World! (2 + 2 = 4)\nsecond line"}' "$RETURN" '{"kind":"scroll","text":"down"}' "$RETURN"
 "$V" screen > "$OUT/unread.txt" 2>&1
@@ -43,6 +43,9 @@ check "types into an app that it cannot read" 'grep -qxF "Hello, World! (2 + 2 =
 check "scrolls" 'grep -q $(printf "\033")"\[6~" "$OUT/typed.txt"'
 check "types letters that the keyboard does not have" 'grep -qxF "مرحبا بالعالم، هذا نص أطول من قطعة واحدة 😀 é" "$OUT/typed.txt"'
 check "gives the clipboard back" 'grep -qxF "what was there" "$OUT/typed.txt"'
+xterm & sleep 3; "$V" screen > "$OUT/older.txt" 2>&1
+check "knows an X11 app by its name" 'grep -qix "front app: xterm" "$OUT/older.txt"'
+step '{"kind":"key","text":"ctrl+d"}'; sleep 1
 step '{"kind":"open_app","text":"Calculator"}'; sleep 4
 step '{"kind":"window","text":"maximize"}'; sleep 1
 "$V" screen > "$OUT/large.txt" 2>&1
@@ -65,7 +68,7 @@ check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{unread,large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,older,large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

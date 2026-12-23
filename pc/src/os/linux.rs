@@ -160,11 +160,13 @@ pub fn start() -> Result<(), String> {
 }
 
 /// Only for the app itself: on Wayland the desktop asks for the keyboard and the mouse now, not in the middle of the first
-/// command. A program that ends while this is going on would lose the permission.
-pub fn ask_early() {
-    if wayland() && portal::offered() {
-        portal::begin();
+/// command. A program that ends while this is going on would lose the permission. Returns what to tell the user about it.
+pub fn ask_early() -> Option<String> {
+    if !wayland() || !portal::offered() {
+        return None;
     }
+    portal::begin();
+    crate::settings::text("portal").is_empty().then(|| portal::ASKING.into())
 }
 
 /// false when clicks and keys cannot reach other apps; the text says what the user must allow, and where.
@@ -431,6 +433,8 @@ struct Top {
 
 /// GNOME and Cinnamon themselves: their screen always says that it is active.
 const SHELLS: [&str; 2] = ["gnome-shell", "cinnamon"];
+/// Draws the frames around X11 windows on GNOME's Wayland desktop: never the app itself.
+const FRAMES: &str = "mutter-x11-frames";
 
 /// Whether something in the desktop's own screen has the keyboard, for example its search.
 async fn shell_focused(conn: &zbus::Connection, shell: &ObjectRefOwned) -> bool {
@@ -449,8 +453,11 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
         let dbus = &dbus;
         async move {
             let work = async {
-                if front.is_none() && SHELLS.contains(&info(conn, app).await.name.as_str()) && !shell_focused(conn, app).await {
-                    return None;
+                if front.is_none() {
+                    let name = info(conn, app).await.name;
+                    if name == FRAMES || SHELLS.contains(&name.as_str()) && !shell_focused(conn, app).await {
+                        return None;
+                    }
                 }
                 let owner = zbus::names::BusName::try_from(app.name_as_str()?).ok()?;
                 let pid = dbus.get_connection_unix_process_id(owner).await.unwrap_or(0);
@@ -513,15 +520,20 @@ pub fn front() -> Front {
         let Some(w) = active(x) else { return Front::default() };
         return Front { app: app_name(&w.class, w.pid), window: w.title, id: w.id as u64, area: w.area };
     }
-    ask(500, async |conn| {
+    let read = ask(500, async |conn| {
         let t = front_top(conn).await?;
         let area = extents(conn, &t.node, t.coords).await.filter(|_| t.coords.placed).unwrap_or_default();
         let mut hash = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&(t.node.name_as_str(), t.node.path_as_str()), &mut hash);
         let id = std::hash::Hasher::finish(&hash).max(1);
         Some(Front { app: known_name(&t.app_name), window: t.title, id, area })
-    })
-    .unwrap_or_else(|| Front { app: UNKNOWN.into(), ..Default::default() })
+    });
+    // X11 apps run on a Wayland desktop too, and their X server knows which of them is in front
+    match (server().and_then(active), read) {
+        (Some(w), read) => Front { app: said_name(&app_name(&w.class, w.pid)), window: w.title, id: w.id as u64, area: read.map(|f| f.area).unwrap_or_default() },
+        (None, Some(read)) => read,
+        (None, None) => Front { app: UNKNOWN.into(), ..Default::default() },
+    }
 }
 
 // ---------------------------------------------------------------- reading the screen
@@ -1802,7 +1814,7 @@ fn program(pid: u32) -> String {
 
 /// Names of the apps that have a window open.
 pub fn open_apps() -> Vec<String> {
-    let names: Vec<String> = match x() {
+    let mut names: Vec<String> = match server() {
         Some(x) => clients(x)
             .into_iter()
             .filter(|w| !prop(x, *w, x.atoms._NET_WM_STATE).contains(&x.atoms._NET_WM_STATE_SKIP_TASKBAR))
@@ -1810,14 +1822,18 @@ pub fn open_apps() -> Vec<String> {
             .filter(|w| w.pid != std::process::id())
             .map(|w| app_name(&w.class, w.pid))
             .collect(),
-        None => ask(700, async |conn| {
+        None => vec![],
+    };
+    if wayland() {
+        let read = ask(700, async |conn| {
             let registry: AccessibleProxy = proxy_at(conn, REGISTRY, ROOT).await?;
             let apps = registry.get_children().await.ok()?;
             let infos = join_all(apps.iter().map(|app| async move { (info(conn, app).await.name, children(conn, app, false).await) })).await;
-            Some(infos.into_iter().filter(|(name, windows)| !windows.is_empty() && !SHELLS.contains(&name.as_str())).map(|(name, _)| known_name(&name)).collect())
-        })
-        .unwrap_or_default(),
-    };
+            let apps = infos.into_iter().filter(|(name, windows)| !windows.is_empty() && name != FRAMES && !SHELLS.contains(&name.as_str()));
+            Some(apps.map(|(name, _)| known_name(&name)).collect::<Vec<_>>())
+        });
+        names.extend(read.unwrap_or_default());
+    }
     let mut seen = HashSet::new();
     names.iter().map(|n| said_name(n)).filter(|n| !n.is_empty() && seen.insert(n.clone())).collect()
 }

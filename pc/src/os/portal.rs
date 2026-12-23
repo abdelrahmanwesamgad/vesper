@@ -15,7 +15,8 @@ const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
 /// The kinds under which apps ask for a text.
 const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
 
-const ASKING: &str = "Your desktop is asking whether Vesper may use the keyboard and the mouse. Answer it, then ask me again.";
+pub const ASKING: &str = "Your desktop is asking whether Vesper may use the keyboard and the mouse. Turn on “Allow Remote Interaction” if it is there, press “Share”, then ask me again.";
+const NO_KEYS: &str = "I may not use the keyboard and the mouse yet: your desktop's question has a switch “Allow Remote Interaction”, turn it on before you press “Share”. Ask me again and the question comes back.";
 const REFUSED: &str = "I may not use the keyboard and the mouse: your desktop asked, and the answer was no. Ask me again and it will ask once more.";
 const ENDED: &str = "Your desktop took the keyboard and the mouse away from me. Ask me again to give them back.";
 
@@ -141,12 +142,12 @@ async fn open(token: &str) -> Result<Door, String> {
     }
     .await;
     let mut got = request(&conn, REMOTE, "Start", Options::new(), |o| (&session, "", o)).await?;
-    // each token works once
-    let token = got.remove("restore_token").and_then(|t| String::try_from(t).ok()).unwrap_or_default();
-    crate::settings::set("portal", token.into());
     let devices = got.remove("devices").and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
+    // each token works once, and one without the keyboard would keep the desktop from ever asking again
+    let token = got.remove("restore_token").and_then(|t| String::try_from(t).ok()).filter(|_| devices & 1 != 0);
+    crate::settings::set("portal", token.unwrap_or_default().into());
     if devices & 1 == 0 {
-        return Err(REFUSED.into());
+        return Err(NO_KEYS.into());
     }
     let streams: Vec<(u32, Answer)> = got.remove("streams").and_then(|s| s.try_into().ok()).unwrap_or_default();
     let monitor = streams.into_iter().next().and_then(|(n, mut about)| Some((n, about.remove("size")?.try_into().ok()?)));
@@ -168,7 +169,7 @@ pub fn begin() {
         let ask = async {
             match open(&token).await {
                 // an old permission that no longer works must not stand in the way of a new one
-                Err(why) if !token.is_empty() && why != REFUSED => {
+                Err(why) if !token.is_empty() && ![REFUSED, NO_KEYS].contains(&why.as_str()) => {
                     crate::run::log(&format!("the desktop's old permission does not work: {why}"));
                     open("").await
                 }
@@ -179,7 +180,7 @@ pub fn begin() {
         set(door.map_or_else(
             |why| {
                 crate::run::log(&format!("no permission for the keyboard and the mouse: {why}"));
-                let text = if why == REFUSED { why } else { format!("Your desktop does not give me the keyboard and the mouse ({why}).") };
+                let text = if [REFUSED, NO_KEYS].contains(&why.as_str()) { why } else { format!("Your desktop does not give me the keyboard and the mouse ({why}).") };
                 State::Refused(Instant::now(), text)
             },
             |d| State::Open(Arc::new(d)),

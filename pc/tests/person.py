@@ -26,18 +26,22 @@ def below(x, depth=0):
             yield from below(c, depth + 1)
 
 Atspi.init()
+told = set()
 while True:
     time.sleep(0.5)
     for app in children(Atspi.get_desktop(0)):
-        try:
-            shell = app.get_name() == "gnome-shell"  # some questions are its own
-            if not shell and "portal" not in (app.get_name() or ""):
-                continue
-            for window in children(app):
+        shell = app.get_name() == "gnome-shell"  # some questions are its own
+        if not shell and "portal" not in (app.get_name() or ""):
+            continue
+        for window in children(app):
+            try:
                 parts = [(x, x.get_role_name(), x.get_name() or "", x.get_state_set()) for x in below(window)]
+                if not shell and window.get_name() not in told:
+                    told.add(window.get_name())
+                    print("sees", window.get_name(), [(role, name) for _, role, name, _ in parts if name], flush=True)
                 for x, role, name, state in parts:
                     on = state.contains(Atspi.StateType.CHECKED) or state.contains(Atspi.StateType.PRESSED)
-                    if not shell and not on and x.get_n_actions() and (role == "check box" and "Interaction" in name or role == "toggle button"):
+                    if not shell and not on and x.get_n_actions() and ("Interaction" in name or role == "toggle button"):
                         print("switches on", role, name, x.do_action(0), flush=True)
                 for x, role, name, state in parts:
                     if "button" not in role or name not in ("Share", "Allow") or not state.contains(Atspi.StateType.SHOWING):
@@ -54,5 +58,7 @@ while True:
                         print("presses", name, x.get_state_set().contains(Atspi.StateType.FOCUSED), flush=True)
                         key(0xFF0D)
                     time.sleep(1)
-        except Exception as e:  # a window that is closing
-            print("error", e, flush=True)
+            except Exception as e:  # a window that is closing
+                if str(e) not in told:
+                    told.add(str(e))
+                    print("error", e, flush=True)

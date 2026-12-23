@@ -1851,11 +1851,11 @@ pub fn open(listen: bool) -> i32 {
     }));
     log(&format!("launched {}", env!("CARGO_PKG_VERSION")));
     let trouble = os::start().err();
-    #[cfg(target_os = "linux")]
-    os::ask_early();
     if let Some(why) = &trouble {
         log(why);
     }
+    #[cfg(target_os = "linux")]
+    let trouble = trouble.or(os::ask_early());
     std::thread::spawn(|| guarded("loading the fonts", paint::warm));
     let ran = win::run(listen, move |w| {
         let mut app = App::new(w);
