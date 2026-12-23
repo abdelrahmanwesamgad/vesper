@@ -982,6 +982,22 @@ final class Inbox {
     var isEmpty: Bool { lock.lock(); defer { lock.unlock() }; return items.isEmpty }
 }
 let inbox = Inbox()
+
+/// While the user types a correction, Vesper keeps its hands still.
+final class Drafting {
+    private var open = false
+    private let lock = NSLock()
+    func set(_ on: Bool) { lock.lock(); open = on; lock.unlock() }
+    private var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return open }
+    /// true if there was something to wait for.
+    func wait(_ cancel: Cancel) -> Bool {
+        if !isOpen { return false }
+        while isOpen, !cancel.isSet { usleep(30_000) }
+        return true
+    }
+}
+let drafting = Drafting()
+var letThrough: (Bool) -> Void = { _ in } // set by the app: the bat is not in the way of our own clicks
 var highlight: (CGRect, String, CGRect?) -> Void = { _, _, _ in }
 var showLabel: (CGPoint, String) -> Void = { _, _ in }
 var showDraw: (Bool, [CGPoint], String) -> Void = { _, _, _ in }
@@ -1107,6 +1123,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if systemPromptOpen() { return go() ? promptReply : "" }
         if released, cancel.isSet { return "Stopped." }
         if gate?.dropped == true { return "" }
+        _ = drafting.wait(cancel)
         for more in inbox.take() { command += " Then the user said: \(more)" }
         func interrupted() -> Bool { cancel.isSet || !inbox.isEmpty || gate?.dropped == true }
         _ = opening.wait(until: interrupted)
@@ -1131,6 +1148,12 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
             try Codex.shared.plan(prompt, image: image, talk: talk, abandoned: { gate?.dropped == true || cancel.isSet }) { a in
                 var a = a, elements = screen.elements
                 if !go() { return false }
+                if drafting.wait(cancel) { // the keyboard goes back to where it was
+                    let until = Date().addingTimeInterval(1.5)
+                    while keyboardPid() != place, inbox.isEmpty, Date() < until { usleep(20_000) }
+                }
+                letThrough(true)
+                defer { letThrough(false) }
                 if a.kind != "open_url", opening.wait(until: interrupted) { place = keyboardPid() }
                 if cancel.isSet || !inbox.isEmpty { return false }
                 if (opened && ["click", "click_xy", "highlight"].contains(a.kind)) || (a.kind == "click_link" && (followed || (opened && opening.stale))) { // that place is from the page or app before
@@ -1507,7 +1530,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         pet.contentView = bat
         if let s = NSScreen.main?.visibleFrame { pet.setFrameOrigin(NSPoint(x: s.midX - 32, y: s.maxY - 68)) }
         if !UserDefaults.standard.bool(forKey: "hideBat") { pet.orderFrontRegardless() }
-        bat.tap = { [weak self] in if let self, !self.busy { self.openBar() } }
+        bat.tap = { [weak self] in self?.openBar() }
+        letThrough = { on in DispatchQueue.main.sync { self.pet.ignoresMouseEvents = on } }
         bat.onMove = { [weak self] in self?.layout() }
         bat.animate()
 
@@ -1637,12 +1661,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         if !busy { canvas.clear() } // the last answer sits where the bar opens
         field.stringValue = ""
         syncAction()
+        drafting.set(busy)
         panel.typing = true // only now may it take the keyboard
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
     }
 
     func closeBar() {
+        defer { drafting.set(false) }
         panel.typing = false
         panel.orderOut(nil)
     }
@@ -1654,8 +1680,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func controlTextDidChange(_ n: Notification) { syncAction() }
 
     func submit(_ text: String) {
-        closeBar()
-        if busy { inbox.add(text); showPill("got it: " + text) } else { start(text) }
+        if busy { inbox.add(text); closeBar(); showPill("got it: " + text) } else { closeBar(); start(text) } // in the inbox before Vesper goes on
     }
 
     @objc func micClicked() {
@@ -1906,7 +1931,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func takeOver() {
         busy = true
         bat.mood = .thinking
-        pet.ignoresMouseEvents = true // never in the way of Vesper's own clicks
         canvas.clear()
         showPill("Working")
         if let m = escMonitor { NSEvent.removeMonitor(m) }
@@ -1931,7 +1955,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             DispatchQueue.main.async {
                 if let m = self.escMonitor { NSEvent.removeMonitor(m); self.escMonitor = nil }
                 self.busy = false
-                self.pet.ignoresMouseEvents = false
                 if cancel.isSet { self.bat.mood = .idle; self.showPill("Stopped"); self.hidePill(after: 1.5); return }
                 self.bat.mood = .happy
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if self.bat.mood == .happy { self.bat.mood = .idle } }

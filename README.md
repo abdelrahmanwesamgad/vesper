@@ -13,6 +13,7 @@
 - **Writes and draws on your screen**: labels, arrows and sketches when you ask it to point, show or explain.
 - **Asks first** before sending, deleting, buying or overwriting.
 - **Stop any time**: press Esc twice, or tap ⌥Space.
+- **Change your mind midway**: click the bat while it works and type what you want instead. It waits while you type.
 - English and Arabic speech.
 
 | Point and explain | Asks before it deletes |
