@@ -1234,7 +1234,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     let voice = AVSpeechSynthesizer()
     var request: SFSpeechAudioBufferRecognitionRequest?
     var task: SFSpeechRecognitionTask?
-    var heard = "", pressed = Date.distantPast, busy = false
+    var heard = "", pressed = -TimeInterval.infinity, busy = false
     var current = Cancel() // the command that is running now
     var listenStart = Date.distantPast, quickErrors = 0
     var waiting = false
@@ -1363,7 +1363,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetApplicationEventTarget(), { _, event, ptr in
             let app = Unmanaged<App>.fromOpaque(ptr!).takeUnretainedValue()
-            app.hotkey(down: GetEventKind(event) == UInt32(kEventHotKeyPressed))
+            app.hotkey(down: GetEventKind(event) == UInt32(kEventHotKeyPressed), at: GetEventTime(event))
             return noErr
         }, 2, &types, Unmanaged.passUnretained(self).toOpaque(), nil)
         registerHotkey()
@@ -1458,7 +1458,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     @objc func micClicked() {
-        if engine.isRunning { pressed = .distantPast; hotkey(down: false) } else { hotkey(down: true) }
+        if engine.isRunning { pressed = -.infinity; hotkey(down: false) } else { hotkey(down: true) }
     }
     @objc func actionClicked() {
         let text = field.stringValue.trimmingCharacters(in: .whitespaces)
@@ -1546,18 +1546,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     // MARK: voice
 
-    func hotkey(down: Bool) {
+    /// at: when the key really moved. Starting the microphone can hold this thread up, and a tap would then pass for a long press.
+    func hotkey(down: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if down, !busy { comeHere() }
         if down {
             if session { endSession() }
             closeBar()
             voice.stopSpeaking(at: .immediate)
             ahead?.decide(false); ahead = nil
-            pressed = Date(); heard = ""
+            pressed = time; heard = ""
             listen(); showPill("Listening"); bat.mood = .listening
         } else {
             bat.mood = busy ? .working : .idle
-            let held = Date().timeIntervalSince(pressed)
+            let held = time - pressed
             stopListening()
             aheadWork?.cancel()
             if held < 0.35 { // a tap
