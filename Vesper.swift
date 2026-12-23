@@ -1416,7 +1416,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     func showPill(_ text: String) {
         pillText.stringValue = text
-        let w = min(340, max(120, pillText.attributedStringValue.size().width + 64))
+        let w = min(360, max(120, pillText.attributedStringValue.size().width + 64))
         pill.setContentSize(NSSize(width: w, height: 30))
         pillText.frame = NSRect(x: 14, y: 6, width: w - 54, height: 18)
         stopButton.frame = NSRect(x: w - 34, y: 3, width: 24, height: 24)
@@ -1458,6 +1458,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     @objc func micClicked() {
+        if sayDeaf() { return }
         if engine.isRunning { pressed = -.infinity; hotkey(down: false) } else { hotkey(down: true) }
     }
     @objc func actionClicked() {
@@ -1509,6 +1510,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     @objc func arabic() { UserDefaults.standard.set("ar-SA", forKey: "locale") }
 
     func startSession() {
+        if sayDeaf() { return }
         session = true
         quickErrors = 0
         sessionItem?.state = .on
@@ -1589,7 +1591,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 if sameWords(self.heard, "stop listening") { self.endSession() } else if !self.heard.isEmpty { self.begin() }
             }
             else if self.busy { if !self.heard.isEmpty { inbox.add(self.heard); self.showPill("got it: " + self.heard) } }
-            else if self.heard.isEmpty { self.showPill("I heard nothing. Tap \(self.shortcut.name) to type."); self.hidePill(after: 3) }
+            else if self.heard.isEmpty {
+                if !self.sayDeaf() { self.showPill("I heard nothing. Tap \(self.shortcut.name) to type."); self.hidePill(after: 3) }
+            }
             else { self.begin() }
             self.ahead = nil
         }
@@ -1611,10 +1615,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    /// What stops Vesper from hearing, or nil. Not decided yet counts as fine: macOS is asking then.
+    var deaf: String? {
+        let refused: [Int] = [1, 2] // denied, restricted: the same numbers for speech and microphone, in another order
+        if refused.contains(SFSpeechRecognizer.authorizationStatus().rawValue) { return "Speech Recognition" }
+        if refused.contains(AVCaptureDevice.authorizationStatus(for: .audio).rawValue) { return "Microphone" }
+        return nil
+    }
+
+    func sayDeaf() -> Bool {
+        guard let deaf else { return false }
+        showPill("Allow \(deaf) in System Settings"); hidePill(after: 6)
+        return true
+    }
+
     func listen() {
         waiting = false
         task?.cancel()
         request = nil // whatever the old recognition still says is ignored
+        guard deaf == nil else { return }
         guard let rec = SFSpeechRecognizer(locale: Locale(identifier: locale)), rec.isAvailable else { return }
         let req = SFSpeechAudioBufferRecognitionRequest() // on-device only when the system decides; forcing it fails without the offline model
         request = req
@@ -1623,8 +1642,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         guard format.sampleRate > 0 else { return }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buf, _ in req.append(buf) }
+        let asked = Date()
         try? engine.start()
         listenStart = Date()
+        if listenStart.timeIntervalSince(asked) > 0.2 { log(String(format: "the microphone took %.1f s to start", listenStart.timeIntervalSince(asked))) }
         task = rec.recognitionTask(with: req) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self, self.request === req else { return } // a newer listening has begun
