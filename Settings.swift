@@ -8,7 +8,7 @@ enum SettingsWindow {
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsPage(app: app)))
             w.title = "Vesper Settings"
-            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.isReleasedWhenClosed = false
             w.center()
             window = w
@@ -29,7 +29,13 @@ enum SettingsWindow {
 
 /// One avatar in one mood, as a picture.
 func avatarPicture(_ avatar: Avatar, _ size: Double, mood: Mood = .idle) -> NSImage {
-    NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
+    if avatar == .picture, Look.picture == nil, let add = NSImage(systemSymbolName: "photo.badge.plus", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size * 0.4, weight: .light)) {
+        return NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
+            add.draw(in: NSRect(x: r.midX - add.size.width / 2, y: r.midY - add.size.height / 2, width: add.size.width, height: add.size.height))
+            return true
+        }
+    }
+    return NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
         let v = Bat(frame: r)
         v.avatar = avatar
         v.mood = mood
@@ -105,7 +111,7 @@ struct SettingsPage: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 640)
+        .frame(width: 480).frame(minHeight: 420, idealHeight: 640, maxHeight: .infinity)
         .onAppear { ai = AI.chosen; key = WebAI.key }
     }
     private func choose() {

@@ -1,6 +1,7 @@
 // Being called by name, knowing when a sentence or the talk is over, and the pointer that shows where Vesper works.
 import Cocoa
 import CoreAudio
+import Speech
 
 func spokenWords(_ text: String) -> [String] {
     text.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
@@ -9,7 +10,11 @@ func spokenWords(_ text: String) -> [String] {
 /// How many words there are up to and with the name; nil = not called. The recognizer often writes the name as a word it knows better.
 func nameEnd(_ text: String) -> Int? {
     let names: Set = ["vesper", "vespers", "vesper's", "vespa", "vespar", "فيسبر", "فسبر", "ڤيسبر"]
-    return text.split(separator: " ").firstIndex { spokenWords(String($0)).contains(where: names.contains) }.map { $0 + 1 } // counted as they are cut off later
+    let alike: Set = ["vista", "vesta", "vester", "wesper", "jesper", "casper", "whisper"], hello: Set = ["hey", "hi", "ok", "okay", "hello"] // only right after a greeting
+    let words = text.split(separator: " ").map { spokenWords(String($0)) }
+    return words.indices.first { i in
+        words[i].contains(where: names.contains) || (i > 0 && words[i].contains(where: alike.contains) && words[i - 1].contains(where: hello.contains))
+    }.map { $0 + 1 } // counted as they are cut off later
 }
 
 /// After a pause macOS starts its text over. The pieces are put together, or the name and the first half of a sentence would be gone.
@@ -21,6 +26,88 @@ struct Transcript {
         if !new.isEmpty { now = text }
         return before + now
     }
+}
+
+/// Tells when a voice begins that is clearly louder than the sound before it.
+struct Loudness {
+    private var usual: Float = 0, fast: Float = 0, since = 0.0
+    /// level = loudness of the next piece of sound, seconds = its length
+    mutating func freshStart(_ level: Float, _ seconds: Double) -> Bool {
+        since += seconds
+        fast += (level - fast) * Float(min(1, seconds / 0.06))
+        defer { usual += (fast - usual) * Float(min(1, seconds / 0.8)) }
+        // also now and then while people go on talking: the recognizer holds on to what it heard first
+        guard fast > 0.004, since > 1.5 && fast > usual * 2 || since > 4 && fast > usual * 1.2 else { return false }
+        usual = max(usual, fast); since = 0
+        return true
+    }
+}
+
+/// Names on the screen at the last look, so that a name is not heard as a common word.
+final class Hints {
+    private let lock = NSLock()
+    private var names: [String] = []
+    func set(_ labels: [String]) {
+        var seen = Set<String>()
+        let good = labels.compactMap { label -> String? in
+            let name = label.components(separatedBy: CharacterSet(charactersIn: "|,:(“”\"")).lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+            let words = name.split(separator: " ")
+            guard (1...3).contains(words.count), (3...30).contains(name.count), name.first!.isUppercase || isArabic(name), !name.contains(where: \.isNumber), seen.insert(name).inserted else { return nil }
+            return name
+        }
+        lock.lock(); names = Array(good.prefix(80)); lock.unlock()
+    }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return names }
+}
+let hints = Hints()
+
+/// One listening: sound in, text out. People may be talking in the room while it waits for the name, and the recognizer keeps to the voice it began with.
+/// So a louder voice gets a fresh recognition that begins with the last moment of sound.
+final class Ear {
+    private let recognizer: SFSpeechRecognizer, forName: Bool, heard: (String?, Bool, Error?) -> Void
+    private let lock = NSLock() // the sound comes on another thread
+    private var request: SFSpeechAudioBufferRecognitionRequest?, recent: [AVAudioPCMBuffer] = [], loudness = Loudness()
+    private var task: SFSpeechRecognitionTask?, transcript = Transcript()
+    var called = false // the name was heard: what follows belongs to the same sentence
+
+    init(_ recognizer: SFSpeechRecognizer, forName: Bool, heard: @escaping (String?, Bool, Error?) -> Void) {
+        (self.recognizer, self.forName, self.heard) = (recognizer, forName, heard)
+        begin()
+    }
+    private func begin() {
+        let req = SFSpeechAudioBufferRecognitionRequest() // on-device only when the system decides; forcing it fails without the offline model
+        req.contextualStrings = ["Vesper"] + hints.all
+        if forName {
+            req.contextualStrings = ["Vesper", "Hey Vesper", "Hi Vesper", "OK Vesper", "Vesper stop", "Vesper open"]
+            req.taskHint = .search // finds the name far more often
+            req.requiresOnDeviceRecognition = true // the sound of the room never leaves this Mac
+        }
+        transcript = Transcript()
+        let old = task
+        lock.lock(); recent.forEach(req.append); request = req; lock.unlock()
+        old?.cancel()
+        task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+            DispatchQueue.main.async {
+                guard let self, self.request === req else { return } // a fresh one has begun
+                self.heard(result.map { self.transcript.add($0.bestTranscription.formattedString) }, result?.isFinal == true, error)
+            }
+        }
+    }
+    func add(_ sound: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        request?.append(sound)
+        guard forName, !called, let copy = sound.copy() as? AVAudioPCMBuffer, let samples = sound.floatChannelData?[0], sound.frameLength > 0 else { return }
+        recent.append(copy)
+        while recent.dropFirst().reduce(0, { $0 + Double($1.frameLength) }) > sound.format.sampleRate * 0.8 { recent.removeFirst() }
+        var sum: Float = 0
+        for i in 0..<Int(sound.frameLength) { sum += samples[i] * samples[i] }
+        if loudness.freshStart((sum / Float(sound.frameLength)).squareRoot(), Double(sound.frameLength) / sound.format.sampleRate) {
+            DispatchQueue.main.async { [weak self] in if let self, !self.called, self.request != nil { self.begin() } }
+        }
+    }
+    /// No more sound comes; the last words may still.
+    func close() { lock.lock(); request?.endAudio(); lock.unlock() }
+    func cancel() { lock.lock(); request = nil; lock.unlock(); task?.cancel() }
 }
 
 /// "OK bye bye", "see you later Vesper": nothing but a goodbye.
@@ -155,6 +242,13 @@ func actionSpot(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> CGPoin
 }
 
 func hearingSelftest() {
+    var l = Loudness()
+    func starts(_ level: Float, _ seconds: Double) -> Int { (0..<Int(seconds / 0.02)).filter { _ in l.freshStart(level, 0.02) }.count }
+    precondition(starts(0.001, 3) == 0 && starts(0.05, 1) == 1 && starts(0.05, 2) == 0 && starts(0.2, 1) == 1 && starts(0.001, 5) == 0)
+    hints.set(["Amelia, see you tomorrow, 12:45", "Send", "12:45", "a long line of text that is no name at all", "Amelia"])
+    precondition(hints.all == ["Amelia", "Send"], "\(hints.all)")
+    hints.set([])
+    precondition(nameEnd("hi vista open Safari") == 2 && nameEnd("I like this vista") == nil)
     var t = Transcript()
     precondition(["Hey", "Hey Vesper", "Open", "Open Safari"].map { t.add($0) }.last == "Hey Vesper Open Safari")
     var u = Transcript()
