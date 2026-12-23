@@ -1,0 +1,121 @@
+// Uses the running app like a person: shortcut, typed command, Allow and Cancel, the ✕ on a drawing.
+// It takes over mouse and keyboard and answers permission questions, so only on GitHub's throwaway Macs.
+import Cocoa
+
+guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else { print("only for GitHub's Macs"); exit(2) }
+var bad = false
+func expect(_ ok: Bool, _ what: String) { print(ok ? "ok    \(what)" : "WRONG \(what)"); if !ok { bad = true } }
+
+func at(_ e: AXUIElement, _ n: String) -> CFTypeRef? { var v: CFTypeRef?; AXUIElementCopyAttributeValue(e, n as CFString, &v); return v }
+func text(_ e: AXUIElement, _ n: String) -> String { at(e, n) as? String ?? "" }
+func all(_ e: AXUIElement) -> [AXUIElement] { [e] + (at(e, "AXChildren") as? [AXUIElement] ?? []).flatMap(all) }
+func inside(_ app: String) -> [AXUIElement] {
+    NSWorkspace.shared.runningApplications.filter { $0.localizedName == app || $0.bundleURL?.lastPathComponent == app + ".app" }.flatMap { a in
+        (at(AXUIElementCreateApplication(a.processIdentifier), "AXWindows") as? [AXUIElement] ?? []).flatMap(all)
+    }
+}
+func frame(_ e: AXUIElement) -> CGRect {
+    var p = CGPoint.zero, s = CGSize.zero
+    if let v = at(e, "AXPosition") { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
+    if let v = at(e, "AXSize") { AXValueGetValue(v as! AXValue, .cgSize, &s) }
+    return CGRect(origin: p, size: s)
+}
+func wait<T>(_ seconds: Double, _ look: () -> T?) -> T? {
+    let end = Date().addingTimeInterval(seconds)
+    repeat { if let found = look() { return found }; usleep(100_000) } while Date() < end
+    return nil
+}
+
+func key(_ code: CGKeyCode, _ flags: CGEventFlags = [], _ typed: String = "") {
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+        e.flags = flags
+        if !typed.isEmpty { let u = Array(typed.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u) }
+        e.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
+}
+func mouse(_ type: CGEventType, _ p: CGPoint) {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap)
+    usleep(60_000)
+}
+func command(_ words: String) {
+    key(49, .maskAlternate)
+    usleep(900_000)
+    for c in words { key(0, [], String(c)) }
+    usleep(300_000)
+    key(36)
+}
+/// Presses the button in Vesper's question; the question's words, or nil if none came.
+func answer(_ title: String) -> String? {
+    wait(15) {
+        let e = inside("Vesper")
+        guard let b = e.first(where: { text($0, "AXRole") == "AXButton" && text($0, "AXTitle") == title }) else { return nil }
+        let words = e.map { text($0, "AXValue") }.first { $0.contains("Vesper wants") } ?? ""
+        usleep(500_000)
+        AXUIElementPerformAction(b, "AXPress" as CFString)
+        return words
+    }
+}
+func page(_ words: String) -> Bool { inside("Safari").contains { text($0, "AXValue").contains(words) } }
+/// The window of the ✕.
+func cross() -> CGRect? {
+    let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    return windows.lazy.filter { $0[kCGWindowOwnerName as String] as? String == "Vesper" }
+        .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }.first { $0.width == 22 && $0.height == 22 }
+}
+
+// macOS asks about the microphone and so on: refuse until it is quiet
+var quiet = Date()
+while Date().timeIntervalSince(quiet) < 4 {
+    for owner in ["UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent"] {
+        let buttons = inside(owner).filter { text($0, "AXRole") == "AXButton" }
+        guard !buttons.isEmpty else { continue }
+        print("macOS asks:", inside(owner).map { text($0, "AXValue") }.first { !$0.isEmpty } ?? "?")
+        (buttons.first { text($0, "AXTitle").hasPrefix("Don") || text($0, "AXTitle").hasPrefix("Deny") } ?? buttons[0]).press()
+        quiet = Date()
+    }
+    usleep(300_000)
+}
+extension AXUIElement { func press() { AXUIElementPerformAction(self, "AXPress" as CFString) } }
+NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.Safari" }?.activate()
+sleep(1)
+
+command("pay")
+let first = answer("Allow")
+expect(first?.contains("Pay now") == true, "asks before Pay now: \(first ?? "no question")")
+expect(wait(6) { page("result PAID") ? true : nil } == true, "Allow goes ahead")
+
+sleep(2)
+command("delete")
+let second = answer("Cancel")
+expect(second?.contains("Delete account") == true, "asks before Delete account: \(second ?? "no question")")
+sleep(3)
+expect(page("result PAID") && !page("result DELETED"), "Cancel does nothing")
+
+command("show me")
+sleep(6)
+if let bold = inside("Safari").first(where: { text($0, "AXRole") == "AXButton" && (text($0, "AXTitle") == "Bold" || text($0, "AXDescription") == "Bold") }) {
+    let r = frame(bold).insetBy(dx: -8, dy: -8), edge = CGPoint(x: r.midX, y: r.maxY)
+    mouse(.mouseMoved, CGPoint(x: r.midX, y: r.midY))
+    usleep(600_000)
+    expect(cross() == nil, "no ✕ inside the circle")
+    mouse(.mouseMoved, edge)
+    let x = wait(2, cross)
+    expect(x != nil, "✕ appears on the line: \(x.map { "\($0)" } ?? "none"), circle \(r)")
+    if let x {
+        for k in 1...10 { // walk over to it
+            mouse(.mouseMoved, CGPoint(x: edge.x + (x.midX - edge.x) * CGFloat(k) / 10, y: edge.y + (x.midY - edge.y) * CGFloat(k) / 10))
+        }
+        usleep(400_000)
+        expect(cross() != nil, "✕ stays on the way")
+        mouse(.leftMouseDown, CGPoint(x: x.midX, y: x.midY))
+        mouse(.leftMouseUp, CGPoint(x: x.midX, y: x.midY))
+        expect(wait(2) { cross() == nil ? true : nil } == true, "✕ goes after the click")
+        mouse(.mouseMoved, edge)
+        usleep(600_000)
+        expect(cross() == nil, "the drawing is gone")
+    }
+} else { expect(false, "found the Bold button") }
+print(bad ? "" : "all as expected")
+exit(bad ? 1 : 0)

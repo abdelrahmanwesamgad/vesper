@@ -18,6 +18,9 @@ jobs:
       - run: ./build.sh # compiles, runs the self-check, installs
       - name: Risky plans are stopped in real apps
         run: tests/ask-first.sh # before the app starts: its permission questions would block the test
+      - name: Allow, Cancel and the drawings in the running app
+        if: success() || failure()
+        run: tests/app.sh
       - name: The app starts and stays up
         run: |
           open /Applications/Vesper.app
@@ -27,7 +30,9 @@ jobs:
         if: failure()
         run: screencapture -x screen.png
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: screen-${{ matrix.os }}
-          path: screen.png
+          path: |
+            screen.png
+            ${{ runner.temp }}/app.png
