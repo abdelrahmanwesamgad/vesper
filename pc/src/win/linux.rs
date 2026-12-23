@@ -903,7 +903,10 @@ impl Windows {
     /// "ctrl+alt+space". The error says that another program has it.
     pub fn shortcut(&mut self, keys: &str) -> Result<(), String> {
         if is_wayland_session() {
-            return Err("Set a shortcut for \"vesper listen\" in the keyboard settings.".into());
+            let tx = self.cover_state.wake_tx.try_clone().map_err(|e| e.to_string())?;
+            let moved = move |down| _ = (&tx).write(&[if down { 3u8 } else { 4 }]);
+            let given = crate::os::shortcut(keys, moved);
+            return given.then_some(()).ok_or_else(|| "Set a shortcut for \"vesper listen\" in the keyboard settings.".into());
         }
         let (mods, keysym) = parse_shortcut(keys)?;
         let keycode = self
@@ -1805,8 +1808,12 @@ fn run_loop(
                 match (&*wake_rx).read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if buf[..n].contains(&1u8) {
-                            user_wake = true;
+                        for b in &buf[..n] {
+                            match b {
+                                1 => user_wake = true,
+                                3 | 4 => app_events.push_back(Event::Shortcut { down: *b == 3, at: Instant::now() }),
+                                _ => {} // 2: events that another thread has read
+                            }
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,

@@ -39,6 +39,7 @@ struct Coords {
 }
 
 mod portal;
+pub use portal::shortcut;
 
 const WAYLAND: &str = "This is a Wayland session, and this desktop lets no program press keys or click: Vesper can open apps, read windows and press their buttons. For the rest, log out and choose an “X11” or “Xorg” session on the login screen.";
 const NO_A11Y: &str = "I can't read or click: accessibility is not available. Install at-spi2-core (sudo apt install at-spi2-core), then log out and in again.";
@@ -528,8 +529,9 @@ pub fn front() -> Front {
         let id = std::hash::Hasher::finish(&hash).max(1);
         Some(Front { app: known_name(&t.app_name), window: t.title, id, area })
     });
-    // X11 apps run on a Wayland desktop too, and their X server knows which of them is in front
-    match (server().and_then(active), read) {
+    // X11 apps run on a Wayland desktop too, and their X server knows which of them is in front. A window without a class is
+    // the desktop's own: GNOME 50 calls it active while a Wayland app is in front.
+    match (server().and_then(active).filter(|w| !w.class.1.is_empty()), read) {
         (Some(w), read) => Front { app: said_name(&app_name(&w.class, w.pid)), window: w.title, id: w.id as u64, area: read.map(|f| f.area).unwrap_or_default() },
         (None, Some(read)) => read,
         (None, None) => Front { app: UNKNOWN.into(), ..Default::default() },
@@ -1386,9 +1388,13 @@ fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
 /// The same on Wayland. What an English keyboard does not have goes in as a whole, through the clipboard.
 fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool, String> {
     let now = front();
-    if !text.is_ascii() {
-        let terminal = crate::risk::is_terminal(&now.app);
-        return door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }).map(|()| true);
+    let terminal = crate::risk::is_terminal(&now.app);
+    // in a terminal every line would run on its own, and some terminals take shift+return for something else
+    if !text.is_ascii() || (terminal && text.contains('\n')) {
+        let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] });
+        if pasted.is_ok() || !text.is_ascii() {
+            return pasted.map(|()| true);
+        }
     }
     let place = now.id;
     for (n, c) in text.chars().enumerate() {
@@ -1790,7 +1796,7 @@ fn said_name(app: &str) -> String {
 /// The name people know for the app of a window.
 fn app_name(class: &(String, String), pid: u32) -> String {
     let all = entries();
-    let found = all.iter().find(|e| e.wm_class.eq_ignore_ascii_case(&class.1)).or_else(|| all.iter().find(|e| owns(e, class)));
+    let found = all.iter().find(|e| !e.wm_class.is_empty() && e.wm_class.eq_ignore_ascii_case(&class.1)).or_else(|| all.iter().find(|e| owns(e, class)));
     if let Some(e) = found {
         return e.name.clone();
     }
@@ -2512,6 +2518,7 @@ mod tests {
         assert!(owns(&run("/usr/bin/gnome-calculator %U"), &class) && !owns(&run("gnome-calculator --solve 1+1"), &class));
         assert_eq!(languages("C.UTF-8"), Vec::<String>::new());
         assert_eq!((said_name("Google Chrome"), said_name("Google")), ("Chrome".into(), "Google".into()));
+        assert_eq!(app_name(&Default::default(), 0), "", "a window without a class is no app");
     }
 
     #[test]

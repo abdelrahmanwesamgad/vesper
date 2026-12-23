@@ -11,21 +11,32 @@ fi
 V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper; mkdir -p "$DATA"
+mkdir -p "$XDG_DATA_HOME/applications"; sed "s|^Exec=.*|Exec=$V|" ../package/vesper.desktop > "$XDG_DATA_HOME/applications/vesper.desktop"
 echo '{"ai":"web","web_address":"http://127.0.0.1:9/v1","web_model":"none","never_ask":true}' > "$DATA/settings.json"
 pipewire > /dev/null 2>&1 & wireplumber > /dev/null 2>&1 & sleep 1
-gnome-shell --headless --wayland --virtual-monitor 1280x800 > "$OUT/shell.txt" 2>&1 &
+gnome-shell --headless --wayland --unsafe-mode --virtual-monitor 1280x800 > "$OUT/shell.txt" 2>&1 &
 for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.5; done; sleep 4
 XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export XAUTHORITY WAYLAND_DISPLAY=wayland-0 DISPLAY=:0
-dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR LIBGL_ALWAYS_SOFTWARE
+dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR XDG_DATA_HOME LIBGL_ALWAYS_SOFTWARE
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
-python3 person.py > "$OUT/person.txt" 2>&1 &
+python3 person.py "$OUT/talk" > "$OUT/person.txt" 2>&1 &
 for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do /usr/libexec/$p --replace -v > "$OUT/$p.txt" 2>&1 & sleep 1; done
-step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; }
+SEEN=0
+look() { # a picture for the person who reads the results
+  SEEN=$((SEEN + 1))
+  gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell/Screenshot -m org.gnome.Shell.Screenshot.Screenshot false false "$OUT/seen-$SEEN.png" > /dev/null 2>> "$OUT/look.txt"
+}
+step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look; }
 
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
 for _ in $(seq 60); do grep -q '"portal":"[^"]' "$DATA/settings.json" && break; sleep 0.5; done
 check "the desktop asks, and the yes is kept" 'grep -q "\"portal\":\"[^\"]" "$DATA/settings.json"'
 sleep 1
+if grep -q GlobalShortcuts /usr/share/xdg-desktop-portal/portals/*.portal; then
+  for _ in $(seq 60); do grep -q "the desktop has the shortcut" "$DATA/vesper.log" && break; sleep 0.5; done; look
+  touch "$OUT/talk"; for _ in $(seq 20); do grep -q "voice session on" "$DATA/vesper.log" && break; sleep 0.5; done; look
+  check "the shortcut to talk works" 'grep -q "voice session on" "$DATA/vesper.log"'
+fi
 check "the app itself stays open" 'kill -0 $APP'
 kill $APP; sleep 0.5
 step '{"kind":"key","text":"esc"}' # GNOME starts with its overview
@@ -68,7 +79,7 @@ check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,older,large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,older,large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD

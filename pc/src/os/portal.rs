@@ -12,6 +12,7 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 const REMOTE: &str = "org.freedesktop.portal.RemoteDesktop";
 const CAST: &str = "org.freedesktop.portal.ScreenCast";
 const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
+const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 /// The kinds under which apps ask for a text.
 const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
 
@@ -119,12 +120,16 @@ async fn request<B: serde::Serialize + DynamicType>(conn: &zbus::Connection, int
     }
 }
 
+async fn create(conn: &zbus::Connection, interface: &str) -> Result<OwnedObjectPath, String> {
+    let mut made = request(conn, interface, "CreateSession", Options::from([("session_handle_token", "vesper".into())]), |o| (o,)).await?;
+    let session = made.remove("session_handle").and_then(|s| String::try_from(s).ok()).and_then(|s| OwnedObjectPath::try_from(s).ok());
+    session.ok_or_else(|| "CreateSession: no session".into())
+}
+
 /// `token`: the permission from last time; with an empty one the desktop asks.
 async fn open(token: &str) -> Result<Door, String> {
     let conn = zbus::Connection::session().await.map_err(|e| e.to_string())?;
-    let mut made = request(&conn, REMOTE, "CreateSession", Options::from([("session_handle_token", "vesper".into())]), |o| (o,)).await?;
-    let session = made.remove("session_handle").and_then(|s| String::try_from(s).ok()).and_then(|s| OwnedObjectPath::try_from(s).ok());
-    let session = session.ok_or("CreateSession: no session")?;
+    let session = create(&conn, REMOTE).await?;
     // 3: the keyboard and the mouse, 2: until the user takes it back
     let mut wanted = Options::from([("types", 3u32.into()), ("persist_mode", 2u32.into())]);
     if !token.is_empty() {
@@ -246,11 +251,65 @@ fn path(uri: &str) -> Option<std::path::PathBuf> {
     Some(std::os::unix::ffi::OsStringExt::from_vec(out)).map(|s: std::ffi::OsString| s.into())
 }
 
+/// The shortcut to talk. The desktop asks the user once and lists it in its keyboard settings; a new call replaces the
+/// last one. `moved` gets true when the keys go down, false when they come up. false: this desktop cannot do that.
+pub fn shortcut(keys: &str, moved: impl Fn(bool) + Send + Sync + 'static) -> bool {
+    static HELD: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+    let Some(bus) = super::bus().filter(|_| brings("GlobalShortcuts")) else { return false };
+    if crate::settings::text("no_shortcut") == keys {
+        return true; // the user said no: not again at every start
+    }
+    let keys = keys.to_owned();
+    let new = bus.rt.spawn(async move {
+        while matches!(*state(), State::Asking(_)) {
+            tokio::time::sleep(Duration::from_millis(300)).await; // one question at a time
+        }
+        if let Err(why) = hold(&keys, moved).await {
+            crate::run::log(&format!("no shortcut: {why}"));
+            if why == REFUSED {
+                crate::settings::set("no_shortcut", keys.into());
+            }
+        }
+    });
+    if let Some(old) = lock(&HELD).replace(new) {
+        old.abort(); // its connection closes, and the desktop lets the old shortcut go
+    }
+    true
+}
+
+async fn hold(keys: &str, moved: impl Fn(bool)) -> Result<(), String> {
+    let conn = zbus::Connection::session().await.map_err(|e| e.to_string())?;
+    // shortcuts belong to an app, and the desktop knows only those by name that were started from its menu
+    let _ = conn.call_method(Some(NAME), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &("vesper", Options::new())).await;
+    let session = create(&conn, SHORTCUTS).await?;
+    let portal = zbus::Proxy::new(&conn, NAME, PATH, SHORTCUTS).await.map_err(|e| e.to_string())?;
+    let mut signals = portal.receive_all_signals().await.map_err(|e| e.to_string())?;
+    let names = keys.replace("ctrl", "CTRL").replace("alt", "ALT").replace("shift", "SHIFT").replace("super", "LOGO");
+    let about = Options::from([("description", "Talk to Vesper".into()), ("preferred_trigger", names.into())]);
+    // the desktop keeps what the user chose under this id: with the keys in it, a new choice in Vesper's menu counts
+    request(&conn, SHORTCUTS, "BindShortcuts", Options::new(), |o| (&session, vec![(keys, about)], "", o)).await?;
+    crate::run::log(&format!("the desktop has the shortcut {keys}"));
+    crate::settings::set("no_shortcut", "".into());
+    while let Some(signal) = signals.next().await {
+        match signal.header().member().map(|m| m.as_str()) {
+            Some("Activated") => moved(true),
+            Some("Deactivated") => moved(false),
+            _ => {}
+        }
+    }
+    Err("the desktop ended it".into())
+}
+
 /// Whether something on this computer can give the permission: GNOME and KDE bring it, some small desktops do not.
 pub fn offered() -> bool {
+    brings("RemoteDesktop")
+}
+
+fn brings(what: &str) -> bool {
+    let name = format!("org.freedesktop.impl.portal.{what}");
     let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     let files = dirs.split(':').filter_map(|d| std::fs::read_dir(std::path::Path::new(d).join("xdg-desktop-portal/portals")).ok()).flatten().flatten();
-    files.filter_map(|f| std::fs::read_to_string(f.path()).ok()).any(|text| text.contains("org.freedesktop.impl.portal.RemoteDesktop"))
+    files.filter_map(|f| std::fs::read_to_string(f.path()).ok()).any(|text| text.contains(&name))
 }
 
 impl Door {
