@@ -143,20 +143,27 @@ func isGoodbye(_ text: String) -> Bool {
     return said.range(of: "^\(polite)\(bye)(?: \(bye))*(?: vesper)?$", options: .regularExpression) != nil
 }
 
+/// Sentences that can be whole although their last word looks open.
+private let wholeEnd = ["\\b(the|this|that) .*(?<!\\b(?:can|could|would) )\\b(i|you|he|she|we|they)('\\w+)? ", // "the file I was looking for"
+                        "(show|tell) me \\S+$", "\\b(button|link|one|\\w*thing) to click on$", "\\b(now|so|then|or) what$",
+                        "\\bdon't know (how|what|who|where|when|which)$", "\\bif you (want|need|have) to$"].joined(separator: "|")
+
 /// How long to wait for more words: a goodbye goes at once, a sentence that cannot end here ("could you just") gets the longest.
 func pauseAfter(_ text: String) -> TimeInterval {
     if isGoodbye(text) { return 0.4 }
     let words = spokenWords(plainArabic(text)), said = words.joined(separator: " ")
     func ends(_ list: String) -> Bool { list.components(separatedBy: ", ").contains { said == $0 || said.hasSuffix(" " + $0) } }
-    // "what is this for", "the file I was looking for" and "show me how" can be whole, "a summary of" cannot
-    let whole = words.dropLast().contains { ["what", "what's", "which", "who", "how", "when", "where"].contains($0) }
-        || said.range(of: "\\b(the|this|that) .*\\b(i|you|he|she|we|they) |(show|tell) me \\S+$", options: .regularExpression) != nil
-    if ends("and, or, but, the, an, my, your, because, just, um, uh, gonna, wanna, and then, can you, could you, would you, want you, do you, can you please, could you please, what about, how about, "
-          + "how to, how to do, what does, how does, difference between, tell me about, more about, something about, you know about, و, على, الى, عن, بين, مع, ان, او, اللي, "
-          + "ممكن تفتح, افتح لي, تفتح لي, ابغى افتح, عايز افتح, لو سمحت افتح") { return 3.5 }
-    if !whole, ends("can you open, could you open, would you open, just open, maybe open, want to open, like to open, you to open, please open, and open, then open, click on, i would like, i'd like, "
-          + "email about, message about, summary about, post about, can you show me, could you show me, can you tell me, could you tell me, explain to me") { return 3.5 }
-    if ["tell me", "show me", "ابغى", "انا ابغى", "اريد", "انا اريد", "اشرح لي", "ممكن تشرح لي", "اشرح لي كيف", "اكتب لي", "ارسم لي", "ما هو", "ما هي", "وش هو"].contains(said) { return 3.5 }
+    // "what is this for" can be whole, "a summary of" cannot
+    let whole = words.dropLast().contains { ["what", "what's", "which", "who", "how", "when", "where", "وش", "ايش", "ايه"].contains($0) }
+        || words.suffix(12).joined(separator: " ").range(of: wholeEnd, options: .regularExpression) != nil
+    if ["tell me", "show me", "please open", "can you please", "could you please", "can you show me", "could you show me", "can you tell me", "could you tell me",
+        "ابغى", "انا ابغى", "اريد", "انا اريد", "اشرح لي", "ممكن تشرح لي", "اشرح لي كيف", "اكتب لي", "ارسم لي", "ما هو", "ما هي", "وش هو"].contains(said) { return 3.5 }
+    if ends("and, or, but, the, an, my, your, because, just, um, uh, gonna, wanna, and then, can you, could you, would you, want you, do you, what about, how about, how to, how to do, "
+          + "what does, how does, difference between, tell me about, more about, something about, you know about, و, على, الى, عن, بين, مع, ان, او, اللي, "
+          + "افتح لي, تفتح لي, ابغى افتح, عايز افتح, لو سمحت افتح") { return 3.5 }
+    if !whole, ends("can you open, could you open, would you open, just open, maybe open, want to open, like to open, you to open, you please open, and open, then open, click on, "
+          + "i would like, i'd like, email about, message about, summary about, post about, and can you show me, and could you show me, and can you tell me, and could you tell me, "
+          + "explain to me, ممكن تفتح") { return 3.5 }
     if ends("to, of, for, with, from, into, tell you, i, i'm, you're, i'd, i'll, what, what's, which, who, how, when, where, if, called") { return whole ? 2.5 : 3.5 }
     if ends("a, is, are, so, then, need, want, hey, في, من, ممكن, عايز") { return 2.5 }
     return words.count == 1 && instant(text) == nil ? 1.5 : 0.9
@@ -297,10 +304,12 @@ func hearingSelftest() {
     for s in ["Bye bye", "bye", "OK, bye-bye!", "See you later", "see ya", "Thanks, see you later Vesper", "OK great goodbye", "stop listening", "مع السلامة", "باي باي"] { precondition(isGoodbye(s), s) }
     for s in ["say bye to Sara", "write see you later", "type goodbye", "see you later alligator", "thank you", "open Goodbye", "stop"] { precondition(!isGoodbye(s), s) }
     for s in ["Could you just", "You're", "And I'm gonna tell you what's", "yeah it's called skydive and", "can you", "It's like can you open", "a summary of", "OK what about",
-              "Could you open PowerPoint and explain to me how", "explain how to", "what is the", "write an email about", "can you show me", "قارن بين", "أريد أن"] { precondition(pauseAfter(s) > 3, s) }
-    for s in ["what is this button for", "show me how", "the file I was looking for", "delete the ones I don't want", "press command A"] { precondition(pauseAfter(s) == 2.5, s) }
+              "Could you open PowerPoint and explain to me how", "explain how to", "what is the", "write an email about", "can you show me", "please open",
+              "close this window and can you open", "read this email and can you tell me", "قارن بين", "أريد أن", "ممكن تفتح"] { precondition(pauseAfter(s) > 3, s) }
+    for s in ["what is this button for", "show me how", "the file I was looking for", "find the file I'm looking for", "delete the ones I don't want", "now what", "zoom in if you need to", "press command A"] { precondition(pauseAfter(s) == 2.5, s) }
     for s in ["open Safari", "turn it on", "is it open", "is this file safe to open", "what can you open", "what is this email about", "open the file I told you about", "which button do I click on",
-              "open Safari please"] { precondition(pauseAfter(s) < 1, s) }
+              "open Safari please", "open Chrome can you please", "I can't find it can you show me", "show me the button to click on", "ايش ممكن تفتح"] { precondition(pauseAfter(s) < 1, s) }
+    let long = String(repeating: "the cat ", count: 2500), begun = Date(); _ = pauseAfter(long); precondition(Date().timeIntervalSince(begun) < 1) // it runs with every new word
     precondition(pauseAfter("see you later") < 0.5)
     precondition(saidName("Microsoft PowerPoint") == "PowerPoint" && saidName("Google Chrome") == "Chrome" && saidName("Google") == "Google")
 }

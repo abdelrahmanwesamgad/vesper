@@ -287,7 +287,7 @@ screen to continue or to answer. say = the reply for the user in the language CO
 Before any action that sends, posts, buys, pays, deletes or overwrites, add an action of kind confirm (text = short
 description) right before it: the app asks the user first.
 COMMAND was usually spoken, so words can be misheard: read it as what sounds alike and makes sense with EARLIER and the names in SCREEN ("not much" may be
-"not Amelia"). The microphone stays open: when COMMAND is a scrap of talk between other people, no request, no correction and no answer to your last question,
+"not Amelia"). Words that make no sense are often the name of an app ("how bad point works": how PowerPoint works). The microphone stays open: when COMMAND is a scrap of talk between other people, no request, no correction and no answer to your last question,
 do nothing at all: no actions, done true, say exactly "…". Never ask about such a scrap and never offer to send it to someone.
 When the user is annoyed or says something is wrong, that is a correction for you, never text to send: see in EARLIER and SCREEN what went wrong and put it right.
 Before writing to a person make sure the open chat is theirs; if not, find them with the search of that app. When they say what to write, write that and not the request itself.
@@ -1102,10 +1102,8 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         else { highlight(CGRect(x: spot.x - 30, y: spot.y - 30, width: 60, height: 60), a.text, nil) }
         return (true, "pointed at it")
     case "label":
-        var pt = spot, thing = a.target
-        if a.x == 0, a.y == 0, elements.indices.contains(a.target), let f = frame(elements[a.target].ax) { pt = CGPoint(x: f.midX, y: f.maxY + 8); thing = 0 }
         guard !a.text.isEmpty else { return (false, "label without text") }
-        showLabel(pt, a.text, thing)
+        showLabel(spot, a.text, a.target)
         return (true, "wrote \(a.text.prefix(40)) on screen")
     case "draw":
         let d = parseDraw(a.text)
@@ -1684,7 +1682,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     return false
                 }
                 if a.kind == "click_xy", !onScreen(CGPoint(x: CGFloat(a.x) + area.origin.x, y: CGFloat(a.y) + area.origin.y)) {
-                    failed = "\(a.x),\(a.y) is on no screen"
+                    failed = "\(a.x),\(a.y) is on no screen"; announced = nil
                     history.append("FAILED: \(failed!)")
                     return false
                 }
@@ -1915,7 +1913,8 @@ final class Canvas {
         let item = Item(text: text, at: p, reply: false), b = box(items.filter { $0.group == n && $0.lines.isEmpty })
         if !item.lines.isEmpty, let all = displays.first(where: { $0.contains(p) && $0.minY == p.y }) {
             let size = item.bounds.size
-            let wish = b.isNull ? CGPoint(x: p.x, y: p.y + 44) : CGPoint(x: p.x > all.minX ? p.x : b.midX - size.width / 2, y: b.midY - size.height / 2)
+            let x = b.isNull || p.x > all.minX ? p.x : b.midX - size.width / 2, y = b.isNull ? p.y : b.midY - size.height / 2
+            let wish = CGPoint(x: max(all.minX + 16, min(x, all.maxX - size.width - 16)), y: max(all.minY + 44, min(y, all.maxY - size.height - 16)))
             let to = freeSpot(size, wish, all, items.map(\.bounds))
             item.move(to.x - p.x, to.y - p.y)
         }
@@ -1979,6 +1978,7 @@ final class Canvas {
         default: return "change knows size, color, text and erase"
         }
         old = false
+        if n != nil, parts.contains(where: \.reply) { aside = false } // an answer somebody works with stays
         let now = items.filter { i in n == nil ? !i.reply : i.group == n }, b = box(now)
         var to = spot ?? b.origin
         if let all = displays.map({ $0.insetBy(dx: 8, dy: 8) }).first(where: { $0.intersects(CGRect(origin: to, size: b.size)) }) { // whole on the screen
@@ -2007,7 +2007,7 @@ final class Canvas {
         let g = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 8 + Double(text.count) / 15) {
             guard self.generation == g else { return }
-            if !self.items.contains(where: { !$0.reply }) { self.clear() } else if self.aside { self.dropAnswer(under: .infinite) }
+            if !self.items.contains(where: { !$0.reply }) { self.clear() } else if self.aside, !self.old { self.dropAnswer(under: .infinite) } // old: the next command is counting on it
         }
     }
 
@@ -2994,8 +2994,11 @@ func selftest() {
     let spots = heart.items.dropFirst().map(\.bounds)
     precondition(spots[0].minX > 500 && spots[1].maxX < 300 && spots[0...1].allSatisfy { abs($0.midY - 310) < 40 }) // each on its side
     precondition(spots[2].minY == 44 && spots[3].origin == CGPoint(x: 20, y: 50))
+    heart.stroke([CGPoint(x: 700, y: 900), CGPoint(x: 990, y: 1200)], arrow: false, color: "red", thing: 3); heart.label("Roots", at: CGPoint(x: 990, y: 0), thing: 3)
+    precondition(CGRect(x: 0, y: 0, width: 1000, height: 800).contains(heart.items.last!.bounds)) // whole on the screen, although its thing is not
     heart.reply("It pumps", at: .zero); precondition(!heart.aside)
     heart.old = true; heart.reply("It is 3:45", at: .zero); precondition(heart.aside)
+    precondition(heart.change(heart.items.last!.group, "text Quarter to four", to: nil) == nil && !heart.aside)
     heart.old = true; heart.stroke([.zero, CGPoint(x: 9, y: 9)], arrow: false, color: ""); heart.reply("Look", at: .zero); precondition(!heart.aside)
     let paperArea = CGRect(x: 0, y: 0, width: 1000, height: 800), note = CGSize(width: 300, height: 100), sketch = CGRect(x: 300, y: 100, width: 400, height: 500)
     precondition(freeSpot(note, CGPoint(x: 350, y: 130), paperArea, []) == CGPoint(x: 350, y: 130))
