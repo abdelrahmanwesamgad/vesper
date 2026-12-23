@@ -1,0 +1,31 @@
+//! settings.json in the data folder. Everything is optional; a missing or broken file means the defaults.
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+static NOW: Mutex<Option<Value>> = Mutex::new(None);
+
+fn file() -> std::path::PathBuf {
+    crate::os::data_dir().join("settings.json")
+}
+fn with<T>(f: impl FnOnce(&mut Value) -> T) -> T {
+    let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
+    f(now.get_or_insert_with(|| std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))))
+}
+/// Keys: ai, web_address, web_model, web_key, stand_in, by_name, never_ask, look, color, belly, language, hide, shortcut, learned.
+pub fn text(key: &str) -> String {
+    with(|v| v[key].as_str().unwrap_or("").to_string())
+}
+pub fn on(key: &str) -> bool {
+    with(|v| v[key].as_bool().unwrap_or(false))
+}
+pub fn list(key: &str) -> Vec<String> {
+    with(|v| v[key].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect())
+}
+/// Written next to the old file first, so a crash cannot leave half a file.
+pub fn set(key: &str, value: Value) {
+    with(|v| {
+        v[key] = value;
+        let (to, temp) = (file(), file().with_extension("tmp"));
+        let _ = std::fs::write(&temp, v.to_string()).and_then(|_| std::fs::rename(&temp, to));
+    })
+}
