@@ -132,7 +132,7 @@ func streamedActions(_ text: String) -> [Action] {
 let schema = """
 {"type":"object","additionalProperties":false,"required":["actions","done","say"],"properties":{
 "actions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","target","text","x","y"],"properties":{
-"kind":{"type":"string","enum":["open_app","open_url","click","click_link","read_page","click_xy","type","key","wait","highlight","label","draw","confirm","scroll","window"]},
+"kind":{"type":"string","enum":["open_app","open_url","click","click_link","read_page","click_xy","type","key","wait","highlight","label","draw","confirm","scroll","window","menu"]},
 "target":{"anyOf":[{"type":"integer"},{"type":"string"}]},"text":{"type":"string"},"x":{"type":"integer"},"y":{"type":"integer"}}}},
 "done":{"type":"boolean"},"say":{"type":"string"}}}
 """
@@ -158,6 +158,9 @@ Actions run in order, then you see the new screen; ids from an earlier SCREEN ar
   "volumeup", "volumedown", "mute", "unmute", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack".
 - wait: give an app time to react. open_url needs none: the next step waits for the page by itself.
 - scroll: text = "down" or "up", one screenful of the window in front.
+- menu: chooses an item of the menu bar of the app in front, without opening the menu; text = its path, "Format > Make Rich Text" or
+  "Edit > Transformations > Make Upper Case". Use it for whatever has no shortcut you are sure of; if the path is wrong you get the
+  names that exist. Never open menus with keys and never type into them.
 - window: moves or sizes the window in front; text = "left", "right", "top" or "bottom" (that half of the screen), "maximize" (fills the
   screen, stays a normal window), "center", "bigger", "smaller", "fullscreen", "exit fullscreen" or "minimize". Never use keys or menus for these.
 - highlight: circle an element (target) or point (x,y, else 0,0) WITHOUT clicking, with an arrow and a label (text = 1 to 5
@@ -308,6 +311,7 @@ func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> String {
         let label = labelAt(CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y))
         return label.isEmpty ? "click at \(a.x), \(a.y)" : "click “\(label)”"
     case "key": return "press \(a.text)"
+    case "menu": let found = findMenu(a.text); return "choose " + (found.item == nil ? a.text : found.note)
     case "type": return "type “\(a.text.prefix(200))”"
     default: return "\(a.kind) \(a.text.prefix(200))"
     }
@@ -315,7 +319,7 @@ func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> String {
 
 /// Why this action needs the user's yes; nil if it does not.
 func stepRisk(_ a: Action, _ step: String, _ app: String, _ window: String) -> String? {
-    if ["click", "click_xy", "key", "type"].contains(a.kind), guardsPrivacy(app: app, window: window) { return "\(step) in \(window)" }
+    if ["click", "click_xy", "key", "type", "menu"].contains(a.kind), guardsPrivacy(app: app, window: window) { return "\(step) in \(window)" }
     switch a.kind {
     case "click": return isRisky(step) ? step : nil
     case "click_xy": return isRisky(step) || step.hasPrefix("click at ") ? step + (step.hasPrefix("click at ") ? " (this app does not say what is there)" : "") : nil
@@ -325,6 +329,9 @@ func stepRisk(_ a: Action, _ step: String, _ app: String, _ window: String) -> S
         let search = ["google.", "bing.", "duckduckgo.", "youtube.", "wikipedia."].contains { host.contains($0) }
         let local = ["localhost", "127.0.0.1", "0.0.0.0", "::1"].contains(host) || host.hasSuffix(".local") || host.hasPrefix("192.168.") || host.hasPrefix("10.")
         return local || (!search && isRisky(a.text.removingPercentEncoding ?? a.text)) ? "open \(a.text.prefix(300))" : nil
+    case "menu": // the first name is the menu itself, and one is called Format
+        let names = step.components(separatedBy: " > ")
+        return names.first == "choose Apple" || isRisky(names.dropFirst().joined(separator: " > ")) ? step : nil
     case "key": return keyRisk(a.text, app: app, window: window, focus())
     case "type":
         let f = focus(), line = plainText(a.text).contains("\n")
@@ -560,6 +567,35 @@ func webArea(_ pid: pid_t = keyboardPid()) -> AXUIElement? {
     }
     return nil
 }
+/// Which of these menu names is meant: the same name without its dots, else the only one that begins with it.
+func bestMenu(_ name: String, _ titles: [String]) -> Int? {
+    func plain(_ s: String) -> String { oneLine(s).lowercased().replacingOccurrences(of: "[.…“”\"]", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
+    let want = plain(name), have = titles.map(plain)
+    if want.isEmpty { return nil }
+    let near = have.indices.filter { have[$0].hasPrefix(want) }
+    return have.firstIndex(of: want) ?? (near.count == 1 ? near[0] : nil)
+}
+/// An item of the menu bar by its path; note is the path as the app writes it, or what went wrong.
+func findMenu(_ path: String) -> (item: AXUIElement?, note: String) {
+    func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+    func title(_ e: AXUIElement) -> String { oneLine(attr(e, kAXTitleAttribute) as? String ?? "") }
+    guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return (nil, "this app has no menu bar") }
+    let names = path.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    if names.count < 2 { return (nil, "menu needs a path like “Format > Font”") }
+    var level = children(bar as! AXUIElement), chosen: AXUIElement?, taken: [String] = []
+    for name in names {
+        let titles = level.map(title)
+        guard let i = bestMenu(name, titles) else {
+            // those menus are lists of pages the user visited
+            let secret = taken.contains { ["History", "Bookmarks"].contains($0) }
+            return (nil, "no “\(name)” in \(taken.isEmpty ? "the menu bar" : taken.joined(separator: " > "))" + (secret ? "" : "; there is: \(titles.filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"))
+        }
+        chosen = level[i]
+        taken.append(titles[i])
+        level = children(level[i]).flatMap(children) // an item holds a menu, that holds the items
+    }
+    return level.isEmpty ? (chosen, taken.joined(separator: " > ")) : (nil, "“\(taken.joined(separator: " > "))” is a menu with: \(level.map(title).filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))")
+}
 /// Whether the browser in front has a page to go back ("[") or forward ("]") to; its menu knows. True if it does not say.
 func canTurn(_ way: String) -> Bool {
     func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
@@ -748,7 +784,7 @@ let opening = Opening()
 /// ok = false means it did not work; note goes to the history and the status line.
 func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ corner: CGPoint = .zero) -> (ok: Bool, note: String) {
     let spot = CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)
-    if ["click", "click_xy", "type", "key"].contains(a.kind), systemPromptOpen() { return (false, "macOS is asking the user something") }
+    if ["click", "click_xy", "type", "key", "menu"].contains(a.kind), systemPromptOpen() { return (false, "macOS is asking the user something") }
     switch a.kind {
     case "open_app":
         if a.text.contains("/") { return (false, "open_app needs an app name, not a path") }
@@ -819,6 +855,14 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         while webPage()?.loaded == false, !cancel.isSet, Date() < until { usleep(100_000) }
         return (true, "waited")
     case "window": return changeWindow(a.text)
+    case "menu":
+        let found = findMenu(a.text)
+        guard let item = found.item else { return (false, found.note) }
+        if attr(item, kAXEnabledAttribute) as? Bool == false { return (false, "“\(found.note)” is greyed out now") }
+        let done = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        usleep(120_000)
+        // an item that opens a dialog answers only when the dialog closes
+        return done == .success || done == .cannotComplete ? (true, "chose \(found.note)") : (false, "could not choose \(found.note)")
     case "scroll":
         let down = a.text.lowercased() != "up"
         // the wheel goes to whatever is under the pointer, so aim at the front window
@@ -1433,7 +1477,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if announced != nil { history.append("NOT asked: confirm must be followed by its action in the same plan") }
         if let failed {
             if inbox.isEmpty { failures += 1 } // a correction is no failure
-            if failures >= 2 { return "I couldn't do that: \(failed)." }
+            if failures >= 2 { return "I couldn't do that: \(failed.components(separatedBy: "; there is:")[0])." }
             continue // let the model see the new screen and try another way
         }
         guard let plan, inbox.isEmpty else { continue } // taken over, or the user said more: check and plan again
@@ -2330,6 +2374,9 @@ func selftest() {
     precondition(ready("http://b.co", true, 0.3) && !ready("http://b.co", false, 2) && ready("http://b.co", false, 7) && ready("http://b.co", nil, 1))
     precondition(!ready("http://a.co/x", true, 2.5) && ready("http://a.co/x", true, 4) && ready("http://a.co/x", true, 1, to: "https://www.a.co/x/#top"))
     precondition(!ready(nil, nil, 2.5) && !ready("", true, 2.5) && !ready("about:blank", true, 2.5) && ready(nil, nil, 4))
+    precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
+    let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
+    precondition(stepRisk(pick, "choose Format > Wrap to Page", "TextEdit", "") == nil && stepRisk(pick, "choose File > Move to Trash", "Finder", "") != nil && stepRisk(pick, "choose Apple > Restart…", "Finder", "") != nil)
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")

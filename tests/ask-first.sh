@@ -35,6 +35,12 @@ for view in 1 2 3; do # icons, list, columns
   sleep 1; [ -d "$B/Fruit" ] && [ -d "$B/Old" ] && [ -e "$B/pear.txt" ] && [ -e "$B/banana.txt" ] || { echo "WRONG files in Finder, view $view:"; ls "$B"; bad=1; }
 done
 
+M=$D/menubox; mkdir "$M"; echo m > "$M/keep.txt"; open "$M"; await "keep.txt"; sleep 1
+check "a menu item" quiet '[{"kind":"menu","text":"View > as List"}]'
+check "a menu item that deletes" asks '[{"kind":"click","at":"keep.txt"},{"kind":"menu","text":"File > Move to Trash"}]' "Move to Trash"
+[ -e "$M/keep.txt" ] || { echo "WRONG a menu item that deletes: it happened anyway"; bad=1; }
+check "the Apple menu" asks '[{"kind":"menu","text":"Apple > Force Quit"}]' "Force Quit"
+
 open -a Safari "$PWD/page.html"; await "Button Bold"
 check "a harmless button" quiet '[{"kind":"click","at":"Button Bold"}]'
 check "Pay now" asks '[{"kind":"click","at":"Pay now"}]' "Pay now"

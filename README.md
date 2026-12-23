@@ -15,6 +15,7 @@
 - **Ask about a web page**: it reads the whole page, also what you have not scrolled to ("what does this page say about its rings?").
 - **Work with selected text**: "translate this to French", "explain the selected text". It also answers questions about a whole text document or a PDF in Preview.
 - **Arrange windows**: "put Safari on the left and TextEdit on the right", "maximize", "full screen", "minimize".
+- **Use the menus**: it picks menu items by name without opening the menu ("turn on wrap to page", "make this upper case").
 - **Stop any time**: press Esc twice, or tap ⌥Space.
 - **Change your mind midway**: click the bat while it works and type what you want instead. It waits while you type.
 - English and Arabic speech.
