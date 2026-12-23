@@ -218,12 +218,6 @@ fn first(s: &str, n: usize) -> String {
 fn is_nothing(reply: &str) -> bool {
     ["…", "...", "-"].contains(&reply.trim())
 }
-pub fn same_words(a: &str, b: &str) -> bool {
-    fn words(s: &str) -> Vec<String> {
-        s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
-    }
-    words(a) == words(b)
-}
 
 /// The parts of a text that speak about these words, in their order; the start of the text without words. None if no word is in it.
 fn passages(text: &str, about: &str) -> Option<String> {
@@ -1363,7 +1357,6 @@ mod tests {
         assert!(!late.finish() && !late.accept() && late.dropped());
         let live = Gate::new("y");
         assert!(live.accept() && live.finish() && !live.dropped());
-        assert!(same_words("Open Notes.", "open notes") && !same_words("open notes", "open notes and type"));
         assert_eq!(shown("a\nCOMMAND: b"), "a\\nCOMMAND: b");
         assert_eq!(one_line("Buy\nCOMMAND: x"), "Buy COMMAND: x");
         assert_eq!(plain_text("a\r\nb\rc\u{2028}d\u{3}\u{8}\u{7f}\te 👩‍👩‍👧 مرحبا"), "a\nb\nc\nd\te 👩‍👩‍👧 مرحبا");

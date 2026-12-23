@@ -1538,6 +1538,8 @@ struct Entry {
     generic: String,
     keywords: String,
     wm_class: String,
+    /// The program, if it is started without anything of its own: "steam steam://game" is not Steam.
+    program: String,
 }
 
 /// The language codes to try, the closest first: "de_DE.UTF-8" gives "de_DE", "de".
@@ -1570,12 +1572,16 @@ fn entry(text: &str, languages: &[String], desktops: &[&str], installed: &dyn Fn
         || listed("NotShowIn")
         || (!get("TryExec").is_empty() && !installed(&get("TryExec")));
     let name = local("Name");
+    let exec = get("Exec");
+    let mut words = exec.split_whitespace().filter(|w| !w.starts_with('%'));
+    let program = words.next().filter(|_| words.next().is_none()).and_then(|w| w.rsplit('/').next()).unwrap_or("");
     (!hidden && !name.is_empty()).then(|| Entry {
         name,
         english: get("Name"),
         generic: local("GenericName"),
         keywords: local("Keywords"),
         wm_class: get("StartupWMClass"),
+        program: program.trim_matches('"').into(),
         ..Entry::default()
     })
 }
@@ -1673,7 +1679,7 @@ fn find_entry<'a>(entries: &'a [Entry], name: &str) -> Option<&'a Entry> {
 fn owns(e: &Entry, class: &(String, String)) -> bool {
     let is = |s: &str| !s.is_empty() && [&class.0, &class.1].iter().any(|c| c.eq_ignore_ascii_case(s));
     let last = e.stem.rsplit('.').next().unwrap_or("");
-    is(&e.wm_class) || is(&e.stem) || is(last) || is(&e.name)
+    is(&e.wm_class) || is(&e.stem) || is(last) || is(&e.name) || e.wm_class.is_empty() && is(&e.program)
 }
 
 /// "PowerPoint", the way people say it, not "Microsoft PowerPoint".
@@ -2328,6 +2334,9 @@ mod tests {
         assert!(["rechner", "calculator", "Math"].iter().all(|n| find_entry(&all, n).is_some()));
         assert!(find_entry(&all, "editor").is_none());
         assert!(owns(&all[0], &("gnome-calculator".into(), "org.gnome.Calculator".into())));
+        let run = |exec: &str| read(&format!("[Desktop Entry]\nType=Application\nName=A\nExec={exec}\n"), "GNOME").unwrap();
+        let class = ("gnome-calculator".to_string(), "Gnome-calculator".to_string());
+        assert!(owns(&run("/usr/bin/gnome-calculator %U"), &class) && !owns(&run("gnome-calculator --solve 1+1"), &class));
         assert_eq!(languages("C.UTF-8"), Vec::<String>::new());
         assert_eq!((said_name("Google Chrome"), said_name("Google")), ("Chrome".into(), "Google".into()));
     }

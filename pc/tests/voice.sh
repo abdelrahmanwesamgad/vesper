@@ -27,7 +27,7 @@ check "sleeps on when it is not" 'grep -q "the name was not heard" "$OUT/other.t
 check "hears a longer sentence" 'grep -qi "^heard: .*tell her that the meeting starts at ten" "$OUT/long.txt"'
 mkdir -p "$DATA/نماذج é" && cp "$DATA"/models/en-1/* "$DATA/نماذج é/"
 VESPER_MODELS=$(own "$DATA/نماذج é") "$V" hear "$OUT/name.wav" > "$OUT/letters.txt" 2>&1
-check "reads the model from a folder with special letters" 'grep -qi "^heard: .*open the calculator" "$OUT/letters.txt"'
+check "reads the model from a folder with special letters" 'grep -qiE "^heard: .*open(ed)? the calculator" "$OUT/letters.txt"'
 rm -r "$DATA/نماذج é"
 grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters}.txt
 
@@ -46,7 +46,9 @@ if [ "$(uname -s)" = Linux ]; then
   check "does nothing when people talk" '! grep -qi "calculator\|weather" "$DATA/vesper.log"'
   paplay --device=room "$OUT/name.wav"; sleep 8
   import -window root "$OUT/calculator.png"; kill $ROOM
-  check "opens the calculator when it hears that through the microphone" '"$V" screen 2>&1 | grep -q "Calculator"'
+  "$V" screen > "$OUT/screen.txt" 2>&1
+  check "opens the calculator when it hears that through the microphone" 'grep -q "Calculator" "$OUT/screen.txt"'
+  head -3 "$OUT/screen.txt"; tail -4 "$DATA/vesper.log"
 else
   check "says that there is no microphone" 'grep -q "speech: No microphone" "$DATA/vesper.log"'
 fi

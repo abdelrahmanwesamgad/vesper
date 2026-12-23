@@ -624,15 +624,7 @@ fn pointer_on(picture: &mut Pixmap, tip: f32, click: f32, scale: f32) {
     }
 }
 
-/// Vesper's own pointer, its tip at the top left; `click`: the ring of a click, 0 to 1.
-pub fn pointer(click: f32, scale: f32) -> Pixmap {
-    let mut picture = Pixmap::new((80.0 * scale).ceil().max(1.0) as u32, (50.0 * scale).ceil().max(1.0) as u32).expect("a pointer of a sensible size");
-    // 2 points in, or the white edge of the tip is cut off
-    pointer_on(&mut picture, 2.0, click, scale);
-    picture
-}
-
-/// The same with room for the whole click ring, as on the Mac: also returns where the tip is, in pixels from the top left.
+/// Vesper's own pointer; `click`: the ring of a click, 0 to 1. Also returns where the tip is, in pixels from the top left.
 pub fn pointer_with_ring(click: f32, scale: f32) -> (Pixmap, f32) {
     let mut picture = Pixmap::new((110.0 * scale).ceil().max(1.0) as u32, (80.0 * scale).ceil().max(1.0) as u32).expect("a pointer of a sensible size");
     pointer_on(&mut picture, 30.0, click, scale);
