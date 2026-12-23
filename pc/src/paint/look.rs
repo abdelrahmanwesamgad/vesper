@@ -37,18 +37,31 @@ fn end_that_fits(f: &mut Fonts, text: &str, size: f32, weight: Weight, room: f32
     shape(f, &format!("…{rest}"), size, weight)
 }
 
-/// The words under the bat, 30 points high; the last 34 points are the ■ that stops everything.
-pub fn pill(text: &str, scale: f32) -> Pixmap {
+/// The words under the bat, one line is 30 points high; the last 34 points are the ■ that stops everything.
+/// Of a text that needs more than `most` lines the end is shown.
+pub fn pill(text: &str, most: usize, scale: f32) -> Pixmap {
     let f = &mut *fonts();
-    let words = end_that_fits(f, text, 13.0, Weight::MEDIUM, 360.0 - 58.0);
-    let w = (words.width + 58.0).clamp(120.0, 360.0);
-    let mut picture = picture(w, 30.0, scale);
+    let (size, weight, room) = (13.0, Weight::MEDIUM, 360.0 - 58.0);
+    let mut lines = if most > 1 { wrapped(f, text, size, weight, room) } else { vec![] };
+    if lines.len() > most {
+        lines.drain(..lines.len() - most);
+        lines[0].insert(0, '…');
+    }
+    let lines = match lines.len() {
+        0 | 1 => vec![end_that_fits(f, text, size, weight, room)],
+        _ => lines.iter().map(|l| shape(f, l, size, weight)).collect(),
+    };
+    let w = (lines.iter().fold(0.0, |w: f32, l| w.max(l.width)) + 58.0).clamp(120.0, 360.0);
+    let h = 12.0 + 18.0 * lines.len() as f32;
+    let mut picture = picture(w, h, scale);
     let mut s = sheet(&mut picture, scale);
-    s.fill(rounded(0.0, 0.0, w, 30.0, 15.0), Color::from_rgba8(BACK.0, BACK.1, BACK.2, BACK.3));
-    let left = if right_to_left(&[text.to_string()]) { w - 40.0 - words.width } else { 14.0 };
-    s.text(f, &words, (left, 5.0), WHITE);
-    s.fill(circle(w - 20.0, 15.0, 10.0), Color::WHITE);
-    s.fill(rounded(w - 23.5, 11.5, 7.0, 7.0, 1.5), Color::from_rgba8(BACK.0, BACK.1, BACK.2, 255));
+    s.fill(rounded(0.0, 0.0, w, h, 15.0), Color::from_rgba8(BACK.0, BACK.1, BACK.2, BACK.3));
+    let right = right_to_left(&[text.to_string()]);
+    for (n, l) in lines.iter().enumerate() {
+        s.text(f, l, (if right { w - 40.0 - l.width } else { 14.0 }, 5.0 + 18.0 * n as f32), WHITE);
+    }
+    s.fill(circle(w - 20.0, h / 2.0, 10.0), Color::WHITE);
+    s.fill(rounded(w - 23.5, h / 2.0 - 3.5, 7.0, 7.0, 1.5), Color::from_rgba8(BACK.0, BACK.1, BACK.2, 255));
     picture
 }
 
@@ -69,13 +82,13 @@ pub fn closer(scale: f32) -> Pixmap {
     picture
 }
 
-fn wrapped(f: &mut Fonts, text: &str, size: f32, room: f32) -> Vec<String> {
+fn wrapped(f: &mut Fonts, text: &str, size: f32, weight: Weight, room: f32) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for paragraph in text.lines().filter(|l| !l.trim().is_empty()) {
         let mut now = String::new();
         for word in paragraph.split_whitespace() {
             let longer = if now.is_empty() { word.to_string() } else { format!("{now} {word}") };
-            if shape(f, &longer, size, Weight::NORMAL).width <= room {
+            if shape(f, &longer, size, weight).width <= room {
                 now = longer;
                 continue;
             }
@@ -85,7 +98,7 @@ fn wrapped(f: &mut Fonts, text: &str, size: f32, room: f32) -> Vec<String> {
             for c in word.chars() {
                 // an address without spaces is cut where it ends
                 now.push(c);
-                if now.chars().count() > 20 && shape(f, &now, size, Weight::NORMAL).width > room {
+                if now.chars().count() > 20 && shape(f, &now, size, weight).width > room {
                     now.pop();
                     lines.push(std::mem::replace(&mut now, c.into()));
                 }
@@ -101,7 +114,7 @@ pub fn question(what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
     let short: String = what.chars().take(400).collect();
     let f = &mut *fonts();
     let (w, room) = (420.0, 372.0);
-    let lines = wrapped(f, &short, 14.0, room);
+    let lines = wrapped(f, &short, 14.0, Weight::NORMAL, room);
     let bottom = 58.0 + lines.len() as f32 * 20.0;
     let h = bottom + 62.0;
     let buttons = [(w - 24.0 - 200.0, bottom + 14.0, 96.0, 32.0), (w - 24.0 - 96.0, bottom + 14.0, 96.0, 32.0)];
@@ -131,10 +144,10 @@ mod tests {
 
     #[test]
     fn boxes_fit_their_words() {
-        let short = pill("thinking…", 1.0);
-        let long = pill(&"opened a very long name of an app ".repeat(9), 2.0);
-        assert_eq!((short.width(), short.height(), long.height()), (120, 30, 60));
-        assert!((640..=720).contains(&long.width()), "{}", long.width());
+        let short = pill("thinking…", 4, 1.0);
+        let long = |most| pill(&"opened a very long name of an app ".repeat(20), most, 2.0);
+        assert_eq!((short.width(), short.height(), long(1).height(), long(4).height()), (120, 30, 60, 168));
+        assert!((640..=720).contains(&long(1).width()) && (600..=720).contains(&long(4).width()), "{} {}", long(1).width(), long(4).width());
         let (one, b) = question("click “Send”", 1.0);
         let (many, m) = question(&"delete the selection in the folder ".repeat(20), 1.0);
         assert!(many.height() > one.height() + 60 && many.height() < 420, "{} {}", one.height(), many.height());
@@ -142,10 +155,10 @@ mod tests {
             assert!(x > 0.0 && y > 0.0 && x + w < of.width() as f32 && y + h < of.height() as f32);
         }
         let f = &mut *fonts();
-        for l in wrapped(f, &format!("https://example.com/{} and so on", "a".repeat(300)), 14.0, 372.0) {
+        for l in wrapped(f, &format!("https://example.com/{} and so on", "a".repeat(300)), 14.0, Weight::NORMAL, 372.0) {
             assert!(shape(f, &l, 14.0, Weight::NORMAL).width <= 373.0, "{l}");
         }
-        assert_eq!(wrapped(f, "one\n\ntwo", 14.0, 372.0), ["one", "two"]);
+        assert_eq!(wrapped(f, "one\n\ntwo", 14.0, Weight::NORMAL, 372.0), ["one", "two"]);
     }
 
     /// VESPER_PICTURES=<folder> cargo test looks -- --ignored, then look at them.
@@ -154,9 +167,10 @@ mod tests {
     fn looks() {
         let to = std::path::PathBuf::from(std::env::var("VESPER_PICTURES").expect("a folder"));
         for (name, p) in [
-            ("pill", pill("opened Notepad", 2.0)),
-            ("pill-long", pill("typed a sentence that is much too long to be shown as a whole in here", 2.0)),
-            ("pill-arabic", pill("جارٍ التفكير في الأمر", 2.0)),
+            ("pill", pill("opened Notepad", 1, 2.0)),
+            ("pill-long", pill("typed a sentence that is much too long to be shown as a whole in here", 1, 2.0)),
+            ("pill-lines", pill("The desktop now asks for the mouse and the keyboard: turn on “Allow Remote Interaction” if it is there, press “Share”, then ask me again.", 4, 2.0)),
+            ("pill-arabic", pill("لم أجد أي ميكروفون. وصّل واحدًا بالكمبيوتر ثم حاول مرة أخرى، أو اضغط على الخفاش واكتب ما تريد", 4, 2.0)),
             ("closer", closer(2.0)),
             ("question", question("click “Send” in WhatsApp\n\nNext step: press Return", 2.0).0),
             ("question-arabic", question("إرسال هذه الرسالة إلى سارة: سأتأخر عشر دقائق عن الموعد اليوم", 2.0).0),

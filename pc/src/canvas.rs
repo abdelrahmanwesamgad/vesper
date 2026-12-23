@@ -462,7 +462,8 @@ impl Canvas {
         let all = self.display();
         if all.contains(usual.0, usual.1) {
             let mut taken: Vec<Rect> = self.items.iter().map(Item::bounds).collect();
-            taken.push(Rect::new(usual.0 + 60.0, usual.1 - 34.0, 320.0, 20.0)); // there the avatar says what it does
+            taken.push(Rect::new(usual.0 + 188.0, usual.1 - 100.0, 64.0, 64.0)); // the avatar
+            taken.push(Rect::new(usual.0 + 60.0, usual.1 - 34.0, 320.0, 20.0)); // there it says what it does
             item.origin = free_spot(item.size, usual, all, &taken);
         }
         self.add(item, None, 0);
@@ -916,6 +917,11 @@ mod tests {
         assert!(!intersects(c.items()[2].bounds(), c.items()[5].bounds()));
         c.highlight((10.0, 10.0, 40.0, 40.0), "", (0.0, 0.0, 0.0, 0.0));
         assert_eq!(c.items().len(), 7);
+        // the avatar is at the top, a drawing below it
+        c.draw("200,120 800,120 800,700 200,700 200,120", "", 1);
+        c.reply("Warm water rises and becomes rain.", (280.0, 132.0));
+        let answer = c.items().last().unwrap();
+        assert!(answer.reply && !intersects(answer.bounds(), Rect::new(468.0, 32.0, 64.0, 64.0)), "{:?}", answer.bounds());
     }
 
     #[test]

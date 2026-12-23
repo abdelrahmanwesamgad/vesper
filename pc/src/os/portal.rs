@@ -425,7 +425,10 @@ impl Door {
     pub fn click(&self, x: f64, y: f64) -> Result<(), String> {
         let (n, (w, h)) = self.monitor.ok_or("I may not use the mouse: no monitor is shared with me.")?;
         Self::run(async {
-            self.send("NotifyPointerMotionAbsolute", (&self.session, Options::new(), n, x * w as f64, y * h as f64)).await?;
+            // twice: out of the top corner GNOME lets the first move go only along the edge
+            for _ in 0..2 {
+                self.send("NotifyPointerMotionAbsolute", (&self.session, Options::new(), n, x * w as f64, y * h as f64)).await?;
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
             // the left button, as the kernel counts them
             let down = self.send("NotifyPointerButton", (&self.session, Options::new(), 272i32, 1u32)).await;

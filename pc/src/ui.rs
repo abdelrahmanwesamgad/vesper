@@ -1144,7 +1144,7 @@ impl App {
         }
         if let Some(words) = words {
             self.brain.show(words);
-            self.brain.hide_after(10.0, now);
+            self.brain.hide_after(20.0, now);
         }
         if listen {
             self.brain.start_session(now);
@@ -1361,9 +1361,11 @@ impl App {
         }
     }
 
+    /// Below the pill, also when that has several lines.
     fn bar_area(&self) -> Rect {
         let s = self.scale;
-        Rect::new(self.place.mid().0 - 230.0 * s, self.place.y + self.place.h + 40.0 * s, 460.0 * s, 48.0 * s)
+        let pill = self.pill.as_ref().filter(|p| p.1.is_some()).map_or(0.0, |p| p.2.h + 10.0 * s);
+        Rect::new(self.place.mid().0 - 230.0 * s, self.place.y + self.place.h + pill.max(40.0 * s), 460.0 * s, 48.0 * s)
     }
 
     fn mouse(&mut self, layer: Layer, what: Mouse, x: f64, y: f64, now: Instant, w: &mut Windows) {
@@ -1559,7 +1561,9 @@ impl App {
         match &text {
             None => w.hide(layer),
             Some(t) => {
-                let picture = paint::pill(t, self.scale as f32);
+                // one line while the text bar is below it, and where it must not cover what is being clicked
+                let most = if self.brain.bar || self.brain.busy() { 1 } else { 4 };
+                let picture = paint::pill(t, most, self.scale as f32);
                 area = Rect::new(0.0, self.place.y + self.place.h + 2.0 * self.scale, picture.width() as f64, picture.height() as f64);
                 area.x = self.place.mid().0 - area.w / 2.0;
                 w.show(layer, area.x as i32, area.y as i32, &picture, None);
