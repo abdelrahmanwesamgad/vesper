@@ -76,6 +76,11 @@ while True:
                 if not shell and window.get_name() not in told:
                     told.add(window.get_name())
                     print("sees", window.get_name(), [(role, name) for _, role, name, _ in parts if name], flush=True)
+                if "shortcut" in called.lower() and os.path.exists(sys.argv[1] + ".no"):
+                    time.sleep(1)  # reads it
+                    key(0xFF1B)  # Esc
+                    print("closes", window.get_name(), flush=True)
+                    continue
                 for x, role, name, state in parts:
                     on = state.contains(Atspi.StateType.CHECKED) or state.contains(Atspi.StateType.PRESSED)
                     if not shell and not on and actions(x) and ("Interaction" in name or role == "toggle button"):

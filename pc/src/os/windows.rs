@@ -1054,6 +1054,11 @@ pub fn piece() -> usize {
 /// Any Unicode text into what has the keyboard; line breaks are Return only in a field with several lines.
 pub fn type_text(text: &str) -> Result<String, String> {
     allowed()?;
+    // a key pressed just before may still move the keyboard to another field: ctrl+f, ctrl+n
+    let field = focus_window();
+    if class_of(field) == NOTEPAD_FIELD {
+        keys_taken(field);
+    }
     let (mut focus, mut one) = focus_now();
     // the box for a name takes a moment to open; without one, letters select files and Return opens them
     if front().app == "File Explorer" && !focus.writing {
@@ -1078,7 +1083,6 @@ pub fn type_text(text: &str) -> Result<String, String> {
     let done = || Ok(format!("typed {}", text.chars().take(60).collect::<String>()));
     let field = focus_window();
     if class_of(field) == NOTEPAD_FIELD {
-        keys_taken(field);
         return if foreground() == start && put_into(field, &plain) { done() } else { Err(INTERRUPTED.into()) };
     }
     for some in plain.chars().collect::<Vec<_>>().chunks(8) {
@@ -1380,6 +1384,7 @@ pub fn leave_panel() {
     let open = || [CORE, "ControlCenterWindow", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame"].contains(&front().as_str());
     // a click elsewhere closes them too, a moment later: Esc would then reach the window behind
     if open() && !wait(250, || !open()) {
+        let_go(); // with Ctrl or Alt still held, Esc means something else
         // one that is still sliding in does not hear it
         for _ in 0..3 {
             chord(&[], 0x1B);

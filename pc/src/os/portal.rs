@@ -412,7 +412,10 @@ async fn hold(keys: &str, tapped: impl Fn()) -> Result<(), String> {
     let names = keys.replace("ctrl", "CTRL").replace("alt", "ALT").replace("shift", "SHIFT").replace("super", "LOGO");
     let about = Options::from([("description", "Talk to Vesper".into()), ("preferred_trigger", names.into())]);
     // the desktop keeps what the user chose under this id: with the keys in it, a new choice in Vesper's menu counts
-    request(&conn, SHORTCUTS, "BindShortcuts", Options::new(), |o| (&session, vec![(keys, about)], "", o)).await?;
+    let asked = Instant::now();
+    let answer = request(&conn, SHORTCUTS, "BindShortcuts", Options::new(), |o| (&session, vec![(keys, about)], "", o)).await;
+    // GNOME calls it an error too when the user closes the question; one that it cannot even show comes at once
+    answer.map_err(|why| if asked.elapsed() > Duration::from_secs(1) { REFUSED.into() } else { why })?;
     crate::run::log(&format!("the desktop has the shortcut {keys}"));
     crate::settings::set("no_shortcut", "".into());
     // Only taps: GNOME does not tell of the release when ctrl or alt come up before the last key, and it repeats held keys.
@@ -601,7 +604,7 @@ impl Door {
             let (x, y) = (x * w as f64, y * h as f64);
             // The portal ends the permission over a place beyond the size it tells of, which on an enlarged screen may be less
             // than the pixels: the rest of the way is a move, and those count like that size.
-            let near = (x.min(size.0 as f64 - 1.0), y.min(size.1 as f64 - 1.0));
+            let near = (x.clamp(0.0, size.0 as f64 - 1.0), y.clamp(0.0, size.1 as f64 - 1.0));
             let rest = ((x - near.0) * size.0 as f64 / w as f64, (y - near.1) * size.1 as f64 / h as f64);
             // Down first: a pointer that leaves GNOME's top corner slantwise presses against it, which opens the overview.
             self.send("NotifyPointerMotion", (&self.session, Options::new(), 0.0, 90.0)).await?;

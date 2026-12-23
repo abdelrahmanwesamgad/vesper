@@ -505,7 +505,9 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
             let size = extents(conn, &node, inside).await.unwrap_or_default();
             // the app counts in points of the enlarged screen; larger text only makes the scale a broken number
             let same = |a: f64, b: f64, scale: f64| (a - b * scale).abs() < 2.0 * scale;
-            let mut areas = displays().into_iter().flat_map(|d| [d.work, d.area].map(|a| (a, d.scale.floor())));
+            // and an old one, for X11, in pixels
+            let kinds = |d: Display| [d.work, d.area].into_iter().flat_map(move |a| [(a, d.scale.floor()), (a, 1.0)]);
+            let mut areas = displays().into_iter().flat_map(kinds);
             let full = areas.find(|(a, scale)| same(a.w, size.w, *scale) && same(a.h, size.h, *scale));
             full.map_or(inside, |(a, scale)| Coords { scale, shift: (a.x, a.y), placed: true, ..inside })
         }
@@ -1431,9 +1433,12 @@ fn layout_in(settings: &str, ibus: bool, pastes: bool) -> Layout {
     let all = list("sources");
     let english = |s: &&(String, String)| s.0 == "xkb" && !letter_places(&s.1).is_empty();
     let last: Vec<_> = list("mru-sources").into_iter().filter(|s| all.contains(s)).collect();
+    let mut places = all.iter().filter(english).map(|s| letter_places(&s.1));
+    let first = places.next();
+    let alike = places.all(|p| Some(p) == first); // a wrong guess between QWERTY and AZERTY makes ctrl+q of ctrl+a
     let other = || Layout::Other(last.iter().chain(&all).find(english).map_or("us".into(), |s| s.1.clone()));
     match last.first().or(all.first()) {
-        _ if pastes && (!ibus || read("per-window") == "true") && all.len() > 1 && !all.iter().all(|s| english(&s)) => other(),
+        _ if pastes && alike && (!ibus || read("per-window") == "true") && all.len() > 1 && !all.iter().all(|s| english(&s)) => other(),
         Some((kind, _)) if kind == "ibus" => Layout::Method,
         Some(s) if !english(&s) => other(),
         _ => Layout::Latin,
@@ -2678,6 +2683,8 @@ mod tests {
         // nobody has written it down: it may be the Arabic one, and what works with both is right if there is a clipboard
         let unsure = |own: bool, ibus: bool, pastes: bool| layout_in(&settings(two, two, own), ibus, pastes);
         assert_eq!((unsure(true, true, true), unsure(false, false, true), unsure(true, false, false)), (other("us"), other("us"), Layout::Latin));
+        let three = |second: &str| layout_in(&settings(&format!("[('xkb', 'us'), ('xkb', '{second}'), ('xkb', 'ara')]"), none, true), true, true);
+        assert_eq!((three("gb"), three("fr")), (other("us"), Layout::Latin)); // letters in the same places, and in others
 
         assert_eq!(places_in("<AC01> = 38; <AD01> = 24; key <AC01> { [ q, Q ] }; key <AD01> { type= \"X\", symbols[Group1]= [ a, A ] };"), [('q', 30), ('a', 16)]);
         assert!(places_in("<AC01> = 38; key <AC01> { [ Arabic_sheen, backslash, a ] };").is_empty());

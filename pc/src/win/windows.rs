@@ -705,7 +705,11 @@ impl Windows {
         let w = w.max(40) as i32;
         let h = h.max(24) as i32;
 
+        // it presses Esc, and the watch over that key waits for this very thread
+        let watched = self.esc_hook.is_some();
+        self.watch_escape(false);
         crate::os::leave_panel();
+        self.watch_escape(watched);
         if !self.bar_open {
             let fg = unsafe { GetForegroundWindow() };
             if !fg.is_invalid() && !is_own_window(fg) {

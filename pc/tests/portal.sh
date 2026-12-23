@@ -23,8 +23,9 @@ gsettings set org.gnome.desktop.interface toolkit-accessibility true
 [ -z "${SCALE:-}" ] || python3 scale.py "$SCALE"
 /usr/libexec/gsd-xsettings > /dev/null 2>&1 & # tells X11 apps, and so Vesper, how much is enlarged
 python3 person.py "$OUT/talk" > "$OUT/person.txt" 2>&1 &
-for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do /usr/libexec/$p --replace -v > "$OUT/$p.txt" 2>&1 & PORTALS+=" $!"; sleep 1; done
-pkill -f global-shortcuts-provider # one that the portal before these had started obeys only that one
+portals() { PORTALS=; for p in xdg-desktop-portal-gtk xdg-desktop-portal-gnome xdg-desktop-portal; do /usr/libexec/$p --replace -v >> "$OUT/$p.txt" 2>&1 & PORTALS+=" $!"; sleep 1; done; }
+gone() { for p in $PORTALS; do kill -0 "$p" 2> /dev/null || return 0; done; return 1; }
+portals
 SEEN=0
 look() { # a picture for the person who reads the results
   SEEN=$((SEEN + 1))
@@ -36,14 +37,23 @@ end_it() { # what GNOME does when the screen is locked
 }
 dbus-monitor --session "interface='org.gnome.Mutter.RemoteDesktop.Session'" "type='error'" > "$OUT/bus.txt" 2>&1 &
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look; }
+start() { "$V" >> "$OUT/app.txt" 2>&1 & APP=$!; }
+logged() { for _ in $(seq 60); do grep -q "$1" "$DATA/vesper.log" && break; sleep 0.5; done; }
 
-"$V" > "$OUT/app.txt" 2>&1 & APP=$!
-for _ in $(seq 60); do [ -s "$DATA/permission" ] && break; sleep 0.5; done
+GLOBAL=$(grep -l GlobalShortcuts /usr/share/xdg-desktop-portal/portals/*.portal)
+touch "$OUT/talk.no" # the person closes the question about the shortcut
+start; for _ in $(seq 60); do [ -s "$DATA/permission" ] && break; sleep 0.5; done
 check "the desktop asks, and the yes is kept" '[ -s "$DATA/permission" ]'
+if [ -n "$GLOBAL" ]; then
+  logged "no shortcut"; rm "$OUT/talk.no"
+  kill $APP; sleep 0.5; start; sleep 5; kill $APP; sleep 0.5
+  check "asks for the shortcut only once after a no" 'grep -q "no shortcut" "$DATA/vesper.log" && ! grep -q "has the shortcut" "$DATA/vesper.log"'
+  sed -i 's/"no_shortcut": *"[^"]*"/"no_shortcut":""/' "$DATA/settings.json" # as if chosen in the menu
+  start; logged "has the shortcut"
+fi
 sleep 1
 "$V" step '{"kind":"key","text":"esc"}' # GNOME starts with its overview, where such shortcuts do not count
-if grep -q GlobalShortcuts /usr/share/xdg-desktop-portal/portals/*.portal; then
-  for _ in $(seq 60); do grep -q "the desktop has the shortcut" "$DATA/vesper.log" && break; sleep 0.5; done; look
+if [ -n "$GLOBAL" ]; then look
   # without a microphone Vesper says so instead
   touch "$OUT/talk"; for _ in $(seq 20); do grep -q "voice session on\|No microphone was found" "$DATA/vesper.log" && break; sleep 0.5; done; look
   check "the shortcut to talk works" 'grep -q "voice session on\|No microphone was found" "$DATA/vesper.log"'
@@ -75,7 +85,7 @@ foot sh -c "cat > '$OUT/frozen.txt'" 2>> "$OUT/foot.txt" & sleep 3
 printf 'from an app that froze' | xclip -selection clipboard -i; sleep 0.5; pkill -STOP xclip
 "$V" step '{"kind":"type","text":"one line\nand another"}' > "$OUT/kept.txt" 2>&1; pkill -CONT xclip; look
 check "types nothing when the clipboard cannot be saved" 'grep -q "I typed nothing" "$OUT/kept.txt" && [ ! -s "$OUT/frozen.txt" ]'
-sleep 2; check "the desktop's own services do not crash over that" '! for p in $PORTALS; do kill -0 $p 2> /dev/null || echo gone; done | grep -q gone'
+sleep 2; check "the desktop's own services do not crash over that" '! gone'
 pkill foot; sleep 1
 foot sh -c "cat > '$OUT/long.txt'" 2>> "$OUT/foot.txt" & sleep 3
 LETTERS=$(printf 'Typed letter by letter, until somebody says stop. %.0s' 1 2 3 4 5 6 7 8)
@@ -83,6 +93,9 @@ for text in x "$LETTERS"; do T=$(date +%s%N); "$V" step "{\"kind\":\"type\",\"te
 "$V" step "{\"kind\":\"type\",\"text\":\"$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS\"}" > "$OUT/ended.txt" 2>&1 & TYPES=$!
 sleep 1.5; end_it; wait $TYPES; look
 check "stops when the desktop takes the keyboard away" 'grep -q "took the keyboard and the mouse away" "$OUT/ended.txt"'
+# GNOME's portal falls over a key that is on its way while it ends the permission; until the next login the one above it then
+# gives nobody the clipboard
+if gone; then echo "note: GNOME's portal has crashed"; portals; fi
 pkill foot; sleep 1
 xterm & sleep 3; "$V" screen > "$OUT/older.txt" 2>&1
 check "knows an X11 app by its name" 'grep -qix "front app: xterm" "$OUT/older.txt"'

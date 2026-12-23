@@ -108,6 +108,18 @@ fn notepad_gets_every_letter() {
         });
         assert_eq!(got.trim_end(), text);
     }
+    // what a shortcut opens gets the letters, not the field that had the keyboard before
+    press("ctrl+f").unwrap();
+    type_text("second").unwrap();
+    press("esc").unwrap();
+    press("ctrl+a").unwrap();
+    let kept = selected_text();
+    assert!(kept.starts_with("11 Vesper") && kept.trim_end().ends_with("a second line of 11"), "{kept}");
+    press("delete").unwrap();
+    press("ctrl+n").unwrap();
+    type_text("on a new page").unwrap();
+    press("ctrl+a").unwrap();
+    assert_eq!(selected_text().trim_end(), "on a new page");
     press("delete").unwrap();
     press("alt+f4").unwrap();
 }
@@ -118,9 +130,10 @@ fn calculator_is_pressed_by_its_buttons() {
     open("Calculator");
     let mut screen = read();
     // the calculator of Windows 11, and the old one of the server edition
-    let old = screen.text.contains("Button \"7\"");
+    let mut old = false;
     // its content comes some time after its window
     wait(8000, || {
+        old = screen.text.contains("Button \"7\"");
         let ready = old || screen.text.contains("Button \"Seven\"");
         if !ready {
             screen = read();
