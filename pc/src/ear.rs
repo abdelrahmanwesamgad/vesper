@@ -323,7 +323,11 @@ const NAME: [File; 4] = [
 ];
 
 /// For all other languages.
-const MANY: [File; 0] = [
+const MANY: [File; 4] = [
+    ("encoder.int8.onnx", 653312901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"),
+    ("decoder.int8.onnx", 11845274, "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
+    ("joiner.int8.onnx", 6355277, "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
+    ("tokens.txt", 93939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
 ];
 
 struct Folder {
@@ -533,7 +537,8 @@ impl Models {
                 }
                 *read = sound.len();
                 let s = r.create_stream();
-                let quiet = hush(rate as usize / 2);
+                // measured: half a second of quiet on both sides loses words in a noisy room
+                let quiet = hush(rate as usize / 5);
                 s.accept_waveform(rate, &[&quiet, sound.as_slice(), &quiet].concat());
                 r.decode(&s);
                 Some(s.get_result().map(|r| r.text).unwrap_or_default())
@@ -574,6 +579,13 @@ impl Models {
             c.model_config.tokens = file("tokens.txt");
             c.model_config.num_threads = THREADS;
             c.model_config.model_type = Some("nemo_transducer".into());
+            c.decoding_method = Some("modified_beam_search".into());
+            c.max_active_paths = PATHS;
+            // up to 250 MB less memory in the same time; the library may not find a file with other letters in its path
+            let lean = crate::os::data_dir().join("models").join("lean.cfg");
+            if lean.to_str().is_some_and(str::is_ascii) && std::fs::write(&lean, "EnableCpuMemArena=0\nEnableMemPattern=0\n").is_ok() {
+                c.model_config.provider = Some(format!("cpu:{}", lean.display()));
+            }
             Recognizer::Many(OfflineRecognizer::create(&c)?)
         };
         let file = |f: &str| Some(name.join(f).to_string_lossy().into_owned());
@@ -889,10 +901,10 @@ impl Session {
         let rate = self.rate;
         let Mode::Listen { said, .. } = &mut self.mode else { return };
         if let Said::Whole(sound, read) = said {
-            // nobody has spoken yet: a second before the voice is enough
+            // nobody has spoken yet: half a second before the voice is enough
             if self.voice.soft.is_none() && !end {
                 if *read == 0 {
-                    sound.drain(..sound.len().saturating_sub(rate as usize));
+                    sound.drain(..sound.len().saturating_sub(rate as usize / 2));
                 }
                 return;
             }
