@@ -32,6 +32,11 @@ SEEN=0
 look() { SEEN=$((SEEN + 1)); echo "$SEEN: $*" >> "$OUT/look.txt"; python3 kde-shot.py "$OUT/seen-$SEEN.jpg" >> "$OUT/look.txt" 2>&1; } # a picture for the person who reads the results
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look "$@"; }
 screen() { "$V" screen > "$OUT/$1.txt" 2>&1; }
+# These do not know KWin's clipboard protocol and open a window that takes the focus for a moment. About 1 of 30 times Qt 6.10
+# then does not notice that its window has the focus again, and drops every key until the next such moment.
+steady() { for _ in $(seq 10); do sleep 0.3; python3 kde-focus.py > /dev/null 2>&1 && return; command wl-paste -l > /dev/null 2>&1; done; }
+wl-copy() { command wl-copy "$@"; steady; }
+wl-paste() { command wl-paste "$@"; local code=$?; steady; return $code; }
 kwin() { gdbus call --session -d org.kde.KWin -o "$1" -m "org.kde.$2" "${@:3}" 2>&1; }
 window() { kwin /KWin KWin.getWindowInfo "$(kwin /WindowsRunner krunner1.Match "$1" | grep -oE "\{[0-9a-f-]{36}\}" | head -1)"; } # what KWin says about it
 same_panel() { # the start button and the open apps, left in the panel, look alike in both pictures
