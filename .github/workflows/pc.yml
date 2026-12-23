@@ -1,0 +1,76 @@
+name: windows and linux
+on:
+  push:
+    branches: [main, pc]
+    paths: ["pc/**", ".github/workflows/pc.yml"]
+  pull_request:
+    paths: ["pc/**", ".github/workflows/pc.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: pc-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+    working-directory: pc
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            pc/target
+          key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - name: On the real desktop, each part
+        if: success() || failure()
+        run: cargo test --release --locked desktop -- --ignored --test-threads=1
+      - name: The whole of it with a pretend AI
+        if: success() || failure()
+        run: bash tests/whole.sh "$PWD/target/release/vesper.exe" "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            ${{ runner.temp }}/pictures
+            pc/target/release/vesper.exe
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04] # the program for everyone is built on the older one
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            pc/target
+          key: pc-${{ matrix.os }}-${{ hashFiles('pc/Cargo.lock') }}
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xfwm4 mousepad at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - name: On a desktop, each part
+        if: success() || failure()
+        run: bash tests/desktop.sh cargo test --release --locked desktop -- --ignored --test-threads=1
+      - name: The whole of it with a pretend AI
+        if: success() || failure()
+        run: bash tests/desktop.sh bash tests/whole.sh "$PWD/target/release/vesper" "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/pictures
+            pc/target/release/vesper
