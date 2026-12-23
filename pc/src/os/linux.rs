@@ -112,19 +112,25 @@ fn seen() -> std::sync::MutexGuard<'static, Seen> {
     SEEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// While the computer is still starting the first try can fail: there is another one ten seconds later.
+/// While the computer is still starting the first try can fail: there is another one ten seconds later, and nobody waits for that.
 fn bus() -> Option<&'static Bus> {
     static BUS: OnceLock<Bus> = OnceLock::new();
-    static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
-    if BUS.get().is_none() {
-        let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
-        if BUS.get().is_none() && failed.is_none_or(|at| at.elapsed() > ms(10_000)) {
-            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().ok()?;
-            match rt.block_on(async { tokio::time::timeout(ms(3000), connect()).await.ok().flatten() }) {
-                Some(a11y) => drop(BUS.set(Bus { rt, a11y })),
-                None => *failed = Some(Instant::now()),
-            }
+    static TRIED: Mutex<Option<Instant>> = Mutex::new(None);
+    fn attempt() {
+        let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else { return };
+        match rt.block_on(async { tokio::time::timeout(ms(3000), connect()).await.ok().flatten() }) {
+            Some(a11y) => drop(BUS.set(Bus { rt, a11y })),
+            None => rt.shutdown_background(),
         }
+    }
+    if BUS.get().is_none() {
+        let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+        match *tried {
+            None => attempt(),
+            Some(at) if at.elapsed() > ms(10_000) => drop(std::thread::spawn(attempt)),
+            Some(_) => return BUS.get(),
+        }
+        *tried = Some(Instant::now());
     }
     BUS.get()
 }
