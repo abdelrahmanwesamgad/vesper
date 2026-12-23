@@ -1,8 +1,9 @@
 //! Wayland lets no program press keys or move the mouse on its own. The desktop does it for a program the user allowed
 //! to (xdg-desktop-portal, "remote desktop"): it asks once, and a token in the data folder keeps the yes.
+use super::clip::{self, Clip};
 use futures_util::StreamExt;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use zbus::zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Value};
@@ -15,8 +16,6 @@ const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 /// The kinds under which apps ask for a text.
 const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
-/// What may be on the clipboard before the permission is there: KDE tells only of what is new.
-const EARLIER: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "text/html", "text/uri-list", "image/png"];
 
 const NO_KEYS: &str = "I may not use the keyboard and the mouse yet: your desktop's question has a switch “Allow Remote Interaction”, turn it on before you press “Share”. Ask me again and the question comes back.";
 const REFUSED: &str = "I may not use the keyboard and the mouse: your desktop asked, and the answer was no. Ask me again and it will ask once more.";
@@ -79,7 +78,7 @@ pub enum Key {
 }
 
 /// What lies on a clipboard: the same thing in several kinds.
-type Content = HashMap<String, Arc<[u8]>>;
+pub type Content = HashMap<String, Arc<[u8]>>;
 
 /// The clipboard, for letters that the keyboard does not have.
 #[derive(Default)]
@@ -90,6 +89,8 @@ struct Board {
     before: Mutex<(Option<Content>, u32)>,
     /// the kinds that another app has put there
     theirs: Mutex<Vec<String>>,
+    /// that is on its way back, and the desktop copies it
+    returning: AtomicBool,
     /// how often an app has fetched ours
     fetched: AtomicU32,
 }
@@ -99,7 +100,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// GNOME hands out pipes that do not wait: a read before the app has answered would be an error, and what the user has copied lost.
-fn waiting(pipe: zbus::zvariant::OwnedFd) -> std::fs::File {
+pub fn waiting(pipe: zbus::zvariant::OwnedFd) -> std::fs::File {
     let pipe = std::os::fd::OwnedFd::from(pipe);
     let _ = rustix::io::ioctl_fionbio(&pipe, false);
     pipe.into()
@@ -238,7 +239,7 @@ async fn open(token: &str) -> Result<Door, String> {
     let board = signals.filter(|_| shared).map(|signals| {
         let board = Arc::new(Board::default());
         if super::kde() {
-            *lock(&board.theirs) = EARLIER.map(str::to_owned).to_vec();
+            *lock(&board.theirs) = vec![String::new()]; // it does not tell what is there already
         }
         tasks.spawn(serve(conn.clone(), session.clone(), board.clone(), signals));
         board
@@ -446,7 +447,7 @@ async fn hold(keys: &str, tapped: impl Fn()) -> Result<(), String> {
 
 /// Before the program ends: gives the clipboard back first, and the desktop needs a moment to copy it.
 pub fn settle() {
-    let owes = || matches!(&*state(), State::Open(d) if d.board.as_ref().is_some_and(|b| lock(&b.before).0.is_some()));
+    let owes = || matches!(&*state(), State::Open(d) if d.board.as_ref().is_some_and(|b| b.returning.load(Ordering::SeqCst) || lock(&b.before).0.is_some()));
     for _ in 0..30 {
         if owes() {
             std::thread::sleep(Duration::from_millis(50));
@@ -542,22 +543,25 @@ impl Door {
 
     /// What another app has put on the clipboard, so that it can be put back; None if it cannot be read.
     async fn theirs(&self, board: &Board) -> Option<Content> {
-        let kinds = lock(&board.theirs).clone();
-        let guessed = kinds == EARLIER;
+        let own = if super::kde() { Some(Clip::open()?) } else { None };
+        let kinds = own.as_ref().map_or_else(|| lock(&board.theirs).clone(), |c| c.kinds.clone());
         let (mut all, until) = (Content::new(), Instant::now() + Duration::from_secs(4));
-        for kind in kinds {
+        for kind in &kinds {
             if Instant::now() > until {
                 break;
             }
-            let from = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionRead", &(&self.session, &kind)).await;
-            let Some(from) = from.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok()) else { continue };
-            if let Ok(Some(content)) = tokio::task::spawn_blocking(move || read_all(waiting(from))).await
-                && !(guessed && content.is_empty())
-            {
-                all.insert(kind, content.into());
+            let from = if let Some(clip) = &own {
+                clip.read(kind)
+            } else {
+                let from = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionRead", &(&self.session, kind)).await;
+                from.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok()).map(waiting)
+            };
+            let Some(from) = from else { continue };
+            if let Ok(Some(content)) = tokio::task::spawn_blocking(move || read_all(from)).await {
+                all.insert(kind.clone(), content.into());
             }
         }
-        if all.is_empty() && !guessed {
+        if all.is_empty() && !kinds.is_empty() {
             return None;
         }
         lock(&board.theirs).clear();
@@ -600,12 +604,16 @@ impl Door {
             tokio::time::sleep(Duration::from_millis(600)).await;
             let old = Some(lock(&board.before)).filter(|b| b.1 == piece).and_then(|b| b.0.clone());
             if let Some(old) = old {
-                let _ = door.put(&board, old).await;
+                board.returning.store(true, Ordering::SeqCst);
+                if !super::kde() || clip::offer(old.clone()).is_none() {
+                    let _ = door.put(&board, old).await;
+                }
                 tokio::time::sleep(Duration::from_millis(300)).await; // the desktop copies it, settle() waits for that
                 let mut before = lock(&board.before);
                 if before.1 == piece {
                     before.0 = None;
                 }
+                board.returning.store(false, Ordering::SeqCst);
             }
         });
         pressed?;

@@ -38,6 +38,7 @@ struct Coords {
     placed: bool,
 }
 
+mod clip;
 mod portal;
 use portal::Key;
 pub use portal::{settle, shortcut};

@@ -143,6 +143,30 @@ check "draws after a click on the bat and a typed command" 'grep -q "draw how ra
 check "the panel stays visible" 'same_panel "$PLAIN" "$OUT/seen-$SEEN.jpg"'
 step '{"kind":"click_xy","x":300,"y":400}'; step '{"kind":"type","text":"through the drawing"}'; sleep 1; screen through
 check "clicks go through the drawing" 'grep -q "through the drawing" "$OUT/through.txt"'
+
+# what lies on the clipboard survives a long text that has to go through it
+konsole -e bash -c "cat > '$OUT/letter.txt'" >> "$OUT/konsole.txt" 2>&1 & sleep 5
+letter() { : > "$OUT/letter.txt"; tell "write a long letter" 6; [ "$(grep -c "long letter, مرحبا" "$OUT/letter.txt")" -ge 39 ]; }
+same() { wl-paste -l >> "$OUT/kinds.txt" 2>&1; wl-paste -n --type "$1" 2>> "$OUT/kinds.txt" | cmp - "$2" >> "$OUT/kinds.txt" 2>&1; }
+python3 -c '
+import os, sys
+from PIL import Image
+i = Image.frombytes("RGB", (1280, 800), os.urandom(3 * 1280 * 800))
+i.save(sys.argv[1] + "/copied.png"); i.save(sys.argv[1] + "/copied.jpg")' "$OUT"
+printf 'file://%s/note.txt\r\nfile:///etc/hostname\r\n' "$OUT" > "$OUT/copied.uri"; printf 'from an app that is closed' > "$OUT/copied.txt"
+wl-copy --type image/png < "$OUT/copied.png"; sleep 1
+check "a copied picture survives a long text" 'letter && same image/png "$OUT/copied.png"'
+wl-copy --type text/uri-list < "$OUT/copied.uri"; sleep 1
+check "copied files survive a long text" 'letter && same text/uri-list "$OUT/copied.uri"'
+wl-copy < "$OUT/copied.txt"; sleep 1; pkill -x wl-copy; sleep 1
+check "what an app had copied that is closed survives a long text" 'letter && same text/plain "$OUT/copied.txt"'
+wl-copy < "$OUT/copied.txt"; sleep 1; pkill -STOP -x wl-copy
+check "types nothing over what an app holds that hangs" '! letter && [ ! -s "$OUT/letter.txt" ]'; sleep 9; pkill -CONT -x wl-copy; sleep 1
+check "and says so" 'same text/plain "$OUT/copied.txt" && grep -q "write a long letter -> .*cannot be saved" "$DATA/vesper.log"'
+kill $APP; sleep 1; wl-copy --type image/jpeg < "$OUT/copied.jpg"
+"$V" >> "$OUT/app.txt" 2>&1 & APP=$!; sleep 9
+check "what was copied before the start survives too, whatever kind it is" 'letter && same image/jpeg "$OUT/copied.jpg"'
+
 TRAY=$(gdbus call --session -d org.kde.StatusNotifierWatcher -o /StatusNotifierWatcher -m org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems | grep -oE ":[0-9]+\.[0-9]+" | head -1)
 gdbus call --session -d "$TRAY" -o /MenuBar -m com.canonical.dbusmenu.Event 1 clicked "<0>" 0 > "$OUT/tray.txt" 2>&1; sleep 2 # "End" in the menu of KDE's icon for it
 tell "go through the arrows" 4; look ended
@@ -151,7 +175,7 @@ sleep 18; tell "go through the arrows" 5
 check "and a later command works again" 'grep -q "go through the arrows -> Went through them" "$DATA/vesper.log"'
 kill $APP; sleep 1
 check "the desktop asked only once for each" '[ "$(grep -c "presses Approve" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses OK" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-for f in monitors asks no person look steps ai app picture editor note-1 clip-1 clip-2 note-2 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows behind note-3 through tray; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
+for f in monitors asks no person look steps ai app picture editor note-1 clip-1 clip-2 note-2 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows behind note-3 through kinds tray; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
 echo "=== log"; cat "$DATA/vesper.log"; echo "=== kwin"; tail -n 60 "$OUT/kwin.txt"
 kill $(jobs -p) 2> /dev/null; pkill -x "kcalc|kwrite|konsole"
 exit $BAD
