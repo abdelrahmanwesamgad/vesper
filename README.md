@@ -20,7 +20,7 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 - **Ignores talk that is not for it**: the AI is told to do nothing when it picks up other people's conversation.
 - **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up".
 
-Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac you can speak every language of Apple's speech recognition; on Windows and Linux it understands spoken English, and typed commands in any language your AI knows.
+Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac you can speak every language of Apple's speech recognition; on Windows and Linux English, German, Spanish, French, Italian, Portuguese and Russian (menu **I speak**). Typed commands can be in any language your AI knows.
 
 <p align="center"><img src="docs/languages.png" width="760" alt="The question before a risky step in nine languages"></p>
 
@@ -121,7 +121,7 @@ The Windows and Linux version is new. After every change GitHub runs it on Windo
 
 - **Risky steps can slip through.** The check goes by button names, keys and app names, so it can miss a neutral button such as OK or Continue.
 - That check knows English, German, French, Spanish, Portuguese, Italian, Russian, Turkish and Arabic, English best. Other languages are not covered, except that every menu item asks in an app whose menus are not in English.
-- On Windows and Linux it understands spoken English, German, Spanish, French, Italian, Portuguese and Russian; choose yours in the menu **I speak**. The first time it downloads a speech model for it (about 670 MB). Typed commands can be in any language your AI knows.
+- On Windows and Linux it does not understand spoken Arabic and Turkish yet. The six languages other than English need one more download (about 670 MB) and about 1 GB of memory, and write your words when you stop talking, not while you talk. In a noisy room about one command in four is misheard.
 - The name can be missed, above all "Vesper" without "Hey". Teaching it your voice should help, but this is new and little tested. On the Mac, starting by name does not work with a Bluetooth microphone.
 - Talk that is not for Vesper is ignored by the AI's judgement, so it can get that wrong.
 - On Windows 10, screen recordings and shared screens always show Vesper's drawings, also with "Show drawings in recordings" off.
