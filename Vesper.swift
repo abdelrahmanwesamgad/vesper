@@ -197,6 +197,14 @@ func isRisky(_ label: String) -> Bool {
     let words = seen.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
     return [seen, words].contains { riskyLabel.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
 }
+/// Menu items that share, fill in saved passwords, record, print at once or run other programs, on top of isRisky.
+let riskyMenu = "\\b(clear|revert|share|autofill|eject|force quit|services|scripts?|install|update|restart|shut down|burn|import|record|dictation|cast|always open with|connect to server|export browsing data|close all)\\b|print$|print one copy"
+/// The rules above read English; in another language every menu item asks.
+func englishMenus() -> Bool {
+    guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return true }
+    let titles = (attr(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []).map { attr($0, kAXTitleAttribute) as? String ?? "" }
+    return titles.count < 3 || !["File", "Edit", "Help"].allSatisfy { !titles.contains($0) }
+}
 /// Labels come from web pages; a line break in one could pass for a line of the prompt.
 /// The same for text whose line breaks matter: they are written as \n.
 func shown(_ s: String) -> String { s.components(separatedBy: .newlines).joined(separator: "\\n") }
@@ -358,7 +366,8 @@ func stepRisk(_ a: Action, _ step: String, _ app: String, _ window: String) -> S
         return local || (!search && isRisky(a.text.removingPercentEncoding ?? a.text)) ? "open \(a.text.prefix(300))" : nil
     case "menu": // the first name is the menu itself, and one is called Format
         let names = step.components(separatedBy: " > ")
-        return names.first == "choose Apple" || isRisky(names.dropFirst().joined(separator: " > ")) ? step : nil
+        let risky = names.first == "choose Apple" || isRisky(names.dropFirst().joined(separator: " > ")) || step.range(of: riskyMenu, options: [.regularExpression, .caseInsensitive]) != nil
+        return risky || !englishMenus() ? step : nil
     case "key": return keyRisk(a.text, app: app, window: window, focus())
     case "type":
         let f = focus(), line = plainText(a.text).contains("\n")
@@ -613,15 +622,18 @@ func findMenu(_ path: String) -> (item: AXUIElement?, note: String) {
     for name in names {
         let titles = level.map(title)
         guard let i = bestMenu(name, titles) else {
-            // those menus are lists of pages the user visited
-            let secret = taken.contains { ["History", "Bookmarks"].contains($0) }
+                        let secret = isPrivate(taken)
             return (nil, "no “\(name)” in \(taken.isEmpty ? "the menu bar" : taken.joined(separator: " > "))" + (secret ? "" : "; there is: \(titles.filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"))
         }
         chosen = level[i]
         taken.append(titles[i])
         level = children(level[i]).flatMap(children) // an item holds a menu, that holds the items
     }
-    return level.isEmpty ? (chosen, taken.joined(separator: " > ")) : (nil, "“\(taken.joined(separator: " > "))” is a menu with: \(level.map(title).filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))")
+    return level.isEmpty ? (chosen, taken.joined(separator: " > ")) : (nil, "“\(taken.joined(separator: " > "))” is a menu" + (isPrivate(taken) ? "" : " with: \(level.map(title).filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"))
+}
+/// Menus that list the user's own pages, windows, files or contacts: their names stay on this Mac.
+func isPrivate(_ path: [String]) -> Bool {
+    path.contains { name in ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To"].contains { name.hasPrefix($0) } }
 }
 /// Whether the browser in front has a page to go back ("[") or forward ("]") to; its menu knows. True if it does not say.
 func canTurn(_ way: String) -> Bool {
@@ -2434,6 +2446,10 @@ func selftest() {
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(stepRisk(pick, "choose Format > Wrap to Page", "TextEdit", "") == nil && stepRisk(pick, "choose File > Move to Trash", "Finder", "") != nil && stepRisk(pick, "choose Apple > Restart…", "Finder", "") != nil)
     precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
+    for item in ["choose Safari > Clear History…", "choose File > Share > Messages", "choose Edit > AutoFill > Passwords…", "choose File > Print", "choose TextEdit > Services > Run"] {
+        precondition(stepRisk(pick, item, "Safari", "") != nil, item)
+    }
+    precondition(stepRisk(pick, "choose File > Print…", "Safari", "") == nil && stepRisk(pick, "choose View > as List", "Finder", "") == nil && isPrivate(["File", "Open Recent"]) && !isPrivate(["Format", "Font"]))
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
