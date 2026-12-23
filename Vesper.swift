@@ -606,7 +606,7 @@ func noTools(_ codex: String, _ environment: [String: String]) -> [String] {
     let features = ["shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "goals", "image_generation", "browser_use",
                     "computer_use", "code_mode_host", "tool_suggest", "sleep_tool", "view_image", "hooks"].filter(listed.contains)
     let servers = (try? JSONSerialization.jsonObject(with: ask(["-c", "features.plugins=false", "mcp", "list", "--json"]))) as? [[String: Any]] ?? []
-    let settings = ["web_search=\"disabled\""] + features.map { "features.\($0)=false" }
+    let settings = ["web_search=\"disabled\"", "skills.include_instructions=false"] + features.map { "features.\($0)=false" }
         + servers.filter { $0["enabled"] as? Bool == true }.compactMap { $0["name"] as? String }.map { "mcp_servers.\($0).enabled=false" }
     return settings.flatMap { ["-c", $0] }
 }
