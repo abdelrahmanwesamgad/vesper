@@ -1,0 +1,59 @@
+#!/bin/bash
+# Keys, clicks and windows in a Wayland session: GNOME without a monitor, its portal, and a person who says yes once.
+# bash tests/portal.sh <vesper> <folder>
+cd "$(dirname "$0")" || exit 1
+if [ -z "${VESPER_INSIDE:-}" ]; then
+  export VESPER_INSIDE=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1
+  XDG_RUNTIME_DIR=$(mktemp -d); XDG_CONFIG_HOME=$(mktemp -d); export XDG_RUNTIME_DIR XDG_CONFIG_HOME
+  unset DISPLAY WAYLAND_DISPLAY
+  exec dbus-run-session -- bash "$(pwd)/portal.sh" "$@"
+fi
+V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
+export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper; mkdir -p "$DATA"
+echo '{"ai":"web","web_address":"http://127.0.0.1:9/v1","web_model":"none","never_ask":true}' > "$DATA/settings.json"
+pipewire > /dev/null 2>&1 & wireplumber > /dev/null 2>&1 & sleep 1
+gnome-shell --headless --wayland --virtual-monitor 1280x800 > "$OUT/shell.txt" 2>&1 &
+for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.5; done; sleep 4
+XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* | head -1); export XAUTHORITY WAYLAND_DISPLAY=wayland-0 DISPLAY=:0
+dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR LIBGL_ALWAYS_SOFTWARE
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+python3 person.py > "$OUT/person.txt" 2>&1 &
+step() { echo "$ $1" >> "$OUT/steps.txt"; "$V" step "$1" >> "$OUT/steps.txt" 2>&1; }
+
+"$V" > "$OUT/app.txt" 2>&1 & APP=$!
+for _ in $(seq 60); do grep -q '"portal":"[^"]' "$DATA/settings.json" && break; sleep 0.5; done
+check "the desktop asks, and the yes is kept" 'grep -q "\"portal\":\"[^\"]" "$DATA/settings.json"'
+sleep 1
+check "the app itself stays open" 'kill -0 $APP'
+kill $APP; sleep 0.5
+step '{"kind":"key","text":"esc"}' # GNOME starts with its overview
+sleep 1
+xterm -e "cat -v > '$OUT/typed.txt'" & sleep 4
+step '{"kind":"type","text":"Hello, World! (2 + 2 = 4)\nsecond line"}'
+step '{"kind":"key","text":"return"}'
+step '{"kind":"scroll","text":"down"}'
+step '{"kind":"key","text":"return"}'
+step '{"kind":"key","text":"ctrl+d"}'
+sleep 1
+check "types into an app that it cannot read" 'grep -qxF "Hello, World! (2 + 2 = 4)" "$OUT/typed.txt" && grep -qx "second line" "$OUT/typed.txt"'
+check "scrolls" 'grep -qF "^[[6~" "$OUT/typed.txt"'
+step '{"kind":"open_app","text":"Calculator"}'; sleep 4
+step '{"kind":"window","text":"maximize"}'; sleep 1
+"$V" screen > "$OUT/large.txt" 2>&1
+check "knows the places in a window that fills the screen" 'grep -qE "Button \"7\" \([0-9]+,[0-9]+\)" "$OUT/large.txt"'
+AT=$(sed -nE 's/.*Button "7" \(([0-9]+),([0-9]+)\).*/"x":\1,"y":\2/p' "$OUT/large.txt" | head -1)
+step "{\"kind\":\"click_xy\",$AT}"; sleep 1
+"$V" screen > "$OUT/clicked.txt" 2>&1
+check "clicks at a place" 'grep -qE "(TextArea|TextField|StaticText)[^\"]*\"7" "$OUT/clicked.txt"'
+step '{"kind":"window","text":"left"}'; sleep 1
+"$V" screen > "$OUT/left.txt" 2>&1
+check "puts a window on the left, and claims no places then" 'grep -q "Button \"7\"" "$OUT/left.txt" && ! grep -q "Button \"7\" (" "$OUT/left.txt"'
+step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
+step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
+"$V" screen > "$OUT/editor.txt" 2>&1
+check "writes Arabic and a smiley" 'grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
+check "the desktop asked only once" '[ "$(grep -c "presses" "$OUT/person.txt")" = 1 ]'
+cat "$OUT/person.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{large,clicked,left,editor}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
+exit $BAD

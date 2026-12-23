@@ -37,6 +37,9 @@ pub struct Display {
     pub scale: f64,
 }
 
+/// Wayland: what has the keyboard tells nothing about itself. It may be a terminal and is treated as one.
+pub const UNKNOWN: &str = "an app that cannot be read";
+
 /// The window that has the keyboard. `id` is 0 when there is none.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Front {

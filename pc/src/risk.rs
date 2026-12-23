@@ -411,7 +411,7 @@ pub fn named(app: &str, list: &[&str]) -> bool {
 }
 
 pub fn is_terminal(app: &str) -> bool {
-    named(app, TERMINALS)
+    app == crate::os::UNKNOWN || named(app, TERMINALS)
 }
 
 pub fn is_browser(app: &str) -> bool {

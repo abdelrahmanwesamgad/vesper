@@ -1,4 +1,4 @@
-//! Linux: X11 sessions completely (EWMH, XTest, AT-SPI), in Wayland sessions what needs no coordinates.
+//! Linux: X11 sessions through EWMH and XTest, Wayland sessions through the desktop's portal, both read by AT-SPI.
 use super::*;
 use atspi::connection::{AccessibilityConnection, set_session_accessibility};
 use atspi::events::{ObjectEvents, WindowEvents, object::StateChangedEvent, window::ActivateEvent};
@@ -34,9 +34,13 @@ struct Coords {
     window: bool,
     scale: f64,
     shift: (f64, f64),
+    /// false on Wayland, unless the window fills the screen: nothing says where the others are
+    placed: bool,
 }
 
-const WAYLAND: &str = "This is a Wayland session: here Vesper cannot press keys, move windows or click at a place. For that, log out and choose the “Xorg” session on the login screen.";
+mod portal;
+
+const WAYLAND: &str = "This is a Wayland session, and this desktop lets no program press keys or click: Vesper can open apps, read windows and press their buttons. For the rest, log out and choose an “X11” or “Xorg” session on the login screen.";
 const NO_A11Y: &str = "I can't read or click: accessibility is not available. Install at-spi2-core (sudo apt install at-spi2-core), then log out and in again.";
 
 fn ms(n: u64) -> Duration {
@@ -65,13 +69,12 @@ struct X {
     atoms: Atoms,
 }
 
-fn x() -> Option<&'static X> {
+/// The X server, also the one that a Wayland desktop runs for older apps: it knows the monitors and Vesper's own windows.
+fn server() -> Option<&'static X> {
     static X_SERVER: OnceLock<Option<X>> = OnceLock::new();
     X_SERVER
         .get_or_init(|| {
-            if wayland() || std::env::var_os("DISPLAY").is_none() {
-                return None;
-            }
+            std::env::var_os("DISPLAY")?;
             let (conn, screen) = x11rb::connect(None).ok()?;
             let root = conn.setup().roots.get(screen)?.root;
             let atoms = Atoms::new(&conn).ok()?.reply().ok()?;
@@ -80,9 +83,14 @@ fn x() -> Option<&'static X> {
         .as_ref()
 }
 
-/// The X server for clicks and keys, or why there are none.
-fn need_x() -> Result<&'static X, String> {
-    x().ok_or_else(|| if wayland() { WAYLAND.into() } else { "There is no X display to work on.".into() })
+/// The X server of an X11 session, which gives every program the keys, the mouse and all windows.
+fn x() -> Option<&'static X> {
+    server().filter(|_| !wayland())
+}
+
+/// The permission for keys and clicks on Wayland, or why there is none.
+fn need_door() -> Result<std::sync::Arc<portal::Door>, String> {
+    if wayland() { portal::door() } else { Err("There is no X display to work on.".into()) }
 }
 
 struct Bus {
@@ -148,7 +156,13 @@ pub fn start() -> Result<(), String> {
         return Err("I can't reach the screen: DISPLAY is not set or the X server does not answer.".into());
     }
     bus().ok_or(NO_A11Y)?;
-    if wayland() { Err(WAYLAND.into()) } else { Ok(()) }
+    if wayland() {
+        if !portal::offered() {
+            return Err(WAYLAND.into());
+        }
+        portal::begin();
+    }
+    Ok(())
 }
 
 /// false when clicks and keys cannot reach other apps; the text says what the user must allow, and where.
@@ -272,7 +286,7 @@ pub fn displays() -> Vec<Display> {
         let area = Rect::new(0.0, 0.0, 1920.0, 1080.0);
         vec![Display { area, work: area, scale: 1.0 }]
     };
-    let Some(x) = x() else { return fallback() };
+    let Some(x) = server() else { return fallback() };
     let scale = scale(x);
     let desktop = prop(x, x.root, x.atoms._NET_CURRENT_DESKTOP).first().copied().unwrap_or(0) as usize;
     let works = prop(x, x.root, x.atoms._NET_WORKAREA);
@@ -305,7 +319,7 @@ pub fn display() -> Display {
 }
 
 pub fn pointer() -> (f64, f64) {
-    let reply = x().and_then(|x| x.conn.query_pointer(x.root).ok()?.reply().ok());
+    let reply = server().and_then(|x| x.conn.query_pointer(x.root).ok()?.reply().ok());
     reply.map_or((0.0, 0.0), |p| (p.root_x as f64, p.root_y as f64))
 }
 
@@ -456,8 +470,14 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
             window: gtk4,
             scale: if gtk { scale.floor() } else { 1.0 },
             shift: if gtk4 { (w.area.x + w.frame[0], w.area.y + w.frame[2]) } else { (0.0, 0.0) },
+            placed: true,
         },
-        None => Coords { window: true, scale: 1.0, shift: (0.0, 0.0) },
+        None => {
+            let inside = Coords { window: true, scale: 1.0, shift: (0.0, 0.0), placed: false };
+            let size = extents(conn, &node, inside).await.unwrap_or_default();
+            let full = displays().into_iter().flat_map(|d| [d.work, d.area]).find(|a| (a.w - size.w).abs() < 2.0 && (a.h - size.h).abs() < 2.0);
+            full.map_or(inside, |a| Coords { shift: (a.x, a.y), placed: true, ..inside })
+        }
     };
     let app_name = info(conn, &app).await.name;
     Some(Top { node, app_name, title, coords })
@@ -479,13 +499,13 @@ pub fn front() -> Front {
     }
     ask(500, async |conn| {
         let t = front_top(conn).await?;
-        let area = extents(conn, &t.node, t.coords).await.unwrap_or_default();
+        let area = extents(conn, &t.node, t.coords).await.filter(|_| t.coords.placed).unwrap_or_default();
         let mut hash = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&(t.node.name_as_str(), t.node.path_as_str()), &mut hash);
         let id = std::hash::Hasher::finish(&hash).max(1);
         Some(Front { app: said_name(&t.app_name), window: t.title, id, area })
     })
-    .unwrap_or_default()
+    .unwrap_or_else(|| Front { app: UNKNOWN.into(), ..Default::default() })
 }
 
 // ---------------------------------------------------------------- reading the screen
@@ -677,14 +697,14 @@ fn listing(app: &str, items: Vec<(Item, String)>, window: Option<Rect>, display:
     for (n, i) in visible.into_iter().chain(hidden).enumerate() {
         let place = match i.area {
             _ if n >= shown => " (not visible, scroll to it)".into(),
-            Some(a) => {
+            Some(a) if coords.placed => {
                 let (x, y) = a.mid();
                 format!(" ({},{})", ((x - display.area.x) / display.scale).round(), ((y - display.area.y) / display.scale).round())
             }
-            None => String::new(),
+            _ => String::new(),
         };
         lines.push(format!("{n} {} \"{}\"{place}", i.role, i.label));
-        let area = i.area.unwrap_or_default();
+        let area = i.area.filter(|_| coords.placed).unwrap_or_default();
         screen.elements.push(Element { label: i.label, role: i.role.into(), area, handle: Handle { node: i.node, coords } });
     }
     screen.text += &lines.join("\n");
@@ -966,8 +986,11 @@ async fn label_under(conn: &zbus::Connection, x: f64, y: f64) -> Option<String> 
 /// The words on what is at this place, "" if unknown.
 pub fn label_at(at_x: f64, at_y: f64) -> String {
     // Vesper's own windows and other apps' windows are not the front one
-    let Some(w) = x().and_then(active) else { return String::new() };
-    if !w.area.contains(at_x, at_y) || w.pid == std::process::id() {
+    let inside = match x() {
+        Some(x) => active(x).is_some_and(|w| w.area.contains(at_x, at_y) && w.pid != std::process::id()),
+        None => front().area.contains(at_x, at_y),
+    };
+    if !inside {
         return String::new();
     }
     ask(700, async |conn| label_under(conn, at_x, at_y).await).unwrap_or_default()
@@ -987,7 +1010,11 @@ fn button(x: &X, n: u8) -> Result<(), String> {
     sleep(ms(8));
     fake(x, xproto::BUTTON_RELEASE_EVENT, n, (0, 0))
 }
-fn mouse_click(x: &X, at: (f64, f64)) -> Result<(), String> {
+fn mouse_click(at: (f64, f64)) -> Result<(), String> {
+    let Some(x) = x() else {
+        let area = display_at(at).area;
+        return need_door()?.click((at.0 - area.x) / area.w, (at.1 - area.y) / area.h);
+    };
     release_modifiers(x);
     move_to(x, at)?;
     sleep(ms(8));
@@ -995,7 +1022,7 @@ fn mouse_click(x: &X, at: (f64, f64)) -> Result<(), String> {
 }
 
 pub fn click_at(at_x: f64, at_y: f64) -> Result<String, String> {
-    mouse_click(need_x()?, (at_x, at_y))?;
+    mouse_click((at_x, at_y))?;
     sleep(ms(60));
     Ok(format!("clicked at {at_x:.0},{at_y:.0}"))
 }
@@ -1032,8 +1059,8 @@ pub fn click(e: &Element) -> Result<String, String> {
         ask(400, async |conn| proxy::<ComponentProxy>(conn, node).await?.grab_focus().await.ok()).unwrap_or(false)
     };
     if !pressed {
-        match x() {
-            Some(x) => {
+        match coords.placed {
+            true => {
                 sleep(ms(30));
                 let area = ask(500, async |conn| extents(conn, node, coords).await).filter(|a| a.w >= 1.0).ok_or_else(failed)?;
                 let spot = area.mid();
@@ -1047,10 +1074,15 @@ pub fn click(e: &Element) -> Result<String, String> {
                 if crate::risk::is_risky(&top) && !crate::risk::is_risky(&e.label) {
                     return Err(format!("“{}” covers {}", top.chars().take(60).collect::<String>(), e.label)); // not what was agreed
                 }
-                mouse_click(x, spot)?;
+                mouse_click(spot)?;
             }
-            None if field && grab() => {}
-            None => return Err(if wayland() { WAYLAND.into() } else { failed() }),
+            false if grab() => {
+                // what is no field takes the key instead of the click
+                if !field {
+                    need_door()?.stroke(&[], ' ' as u32)?;
+                }
+            }
+            false => return Err(format!("{}: nothing says where it is, make the window as large as the screen first", failed())),
         }
     }
     grab();
@@ -1060,7 +1092,11 @@ pub fn click(e: &Element) -> Result<String, String> {
 
 /// One screenful of the front window.
 pub fn scroll(down: bool) -> Result<String, String> {
-    let x = need_x()?;
+    let Some(x) = x() else {
+        // where the window is, only the desktop knows: the key goes to the right one
+        need_door()?.stroke(&[], if down { PAGE_DOWN } else { PAGE_UP })?;
+        return Ok(format!("scrolled {}", if down { "down" } else { "up" }));
+    };
     let at = active(x).map_or_else(pointer, |w| w.area.mid());
     release_modifiers(x);
     move_to(x, at)?;
@@ -1079,6 +1115,8 @@ const SHIFT: u32 = 0xffe1;
 const CONTROL: u32 = 0xffe3;
 const ALT: u32 = 0xffe9;
 const SUPER: u32 = 0xffeb;
+const PAGE_UP: u32 = 0xff55;
+const PAGE_DOWN: u32 = 0xff56;
 
 /// The keysym of a character.
 fn keysym(c: char) -> u32 {
@@ -1116,8 +1154,8 @@ fn parse_key(combo: &str) -> Option<(Vec<u32>, u32)> {
         "up" => 0xff52,
         "right" => 0xff53,
         "down" => 0xff54,
-        "pageup" => 0xff55,
-        "pagedown" => 0xff56,
+        "pageup" => PAGE_UP,
+        "pagedown" => PAGE_DOWN,
         "home" => 0xff50,
         "end" => 0xff57,
         "plus" | "equal" | "equals" => '=' as u32,
@@ -1317,6 +1355,22 @@ fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
     done
 }
 
+/// The same on Wayland: only the letters of the keyboard as it is.
+fn type_through(door: &portal::Door, text: &str) -> Result<bool, String> {
+    if let Some(c) = text.chars().find(|c| !c.is_ascii()) {
+        return Err(format!("this app takes only the letters of an English keyboard from me, and “{c}” is not one of them"));
+    }
+    let place = front().id;
+    for (n, c) in text.chars().enumerate() {
+        if n % 8 == 7 && front().id != place {
+            return Ok(false);
+        }
+        // shift+return does not send in chats
+        if c == '\n' { door.stroke(&[SHIFT], RETURN)? } else { door.stroke(&[], keysym(c))? }
+    }
+    Ok(true)
+}
+
 /// Puts long text in at once; false if this field does not take it that way.
 async fn insert(conn: &zbus::Connection, node: &ObjectRefOwned, text: &str) -> Option<bool> {
     let t: TextProxy = proxy(conn, node).await?;
@@ -1361,7 +1415,14 @@ pub fn type_text(text: &str) -> Result<String, String> {
     {
         return Ok(typed);
     }
-    if !type_keys(need_x()?, &text, single)? {
+    let all = match x() {
+        Some(x) => type_keys(x, &text, single)?,
+        None => {
+            let door = need_door()?;
+            type_through(&door, &text)?
+        }
+    };
+    if !all {
         return Err("typing was interrupted, only the start of the text is there".into());
     }
     sleep(ms(40));
@@ -1385,7 +1446,11 @@ pub fn press(keys: &str) -> Result<String, String> {
         return type_text(keys); // * ( ? ...
     }
     let (mods, sym) = parsed.ok_or_else(|| format!("unknown key {keys}"))?;
-    let x = need_x()?;
+    let Some(x) = x() else {
+        need_door()?.stroke(&mods, sym)?;
+        sleep(ms(60));
+        return pressed();
+    };
     wait_for_keyboard(x, 1000);
     release_modifiers(x);
     let sent = stroke(x, &Map::read(x)?, &mods, sym, false);
@@ -1940,9 +2005,32 @@ fn set_state(x: &X, id: u32, first: u32, second: u32, on: bool) -> bool {
     done() || (root_message(x, id, x.atoms._NET_WM_STATE, [on as u32, first, second, 2, 0]).is_ok() && wait_until(2000, done))
 }
 
+/// The same on Wayland: with the shortcuts that GNOME and KDE have for it.
+fn window_by_keys(how: &str) -> Result<String, String> {
+    let how = how.to_lowercase().trim().to_owned();
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
+    let (key, done) = match how.as_str() {
+        "left" => (0xff51, "window: left"),
+        "right" => (0xff53, "window: right"),
+        "maximize" => (if kde { PAGE_UP } else { 0xff52 }, "window: maximize"),
+        "minimize" => (if kde { PAGE_DOWN } else { 'h' as u32 }, "window minimized"),
+        "fullscreen" | "exit fullscreen" => {
+            need_door()?.stroke(&[], 0xffc8)?; // F11
+            return Ok("pressed F11 for full screen".into());
+        }
+        _ => return Err(format!("in a Wayland session a window can go left, right, to the whole screen or away, not “{how}”")),
+    };
+    if front().id == 0 {
+        return Err("no window in front".into());
+    }
+    need_door()?.stroke(&[SUPER], key)?;
+    sleep(ms(300));
+    Ok(done.into())
+}
+
 /// left, right, top, bottom, maximize, center, bigger, smaller, fullscreen, exit fullscreen, minimize.
 pub fn window(how: &str) -> Result<String, String> {
-    let x = need_x()?;
+    let Some(x) = x() else { return window_by_keys(how) };
     let text = how;
     let how = text.to_lowercase().trim().to_owned();
     let w = active(x).filter(|w| w.pid != std::process::id()).ok_or("no window in front")?;
@@ -2170,6 +2258,9 @@ fn is_prompt(name: &str) -> bool {
 
 /// The system asks for a password or a permission: Vesper keeps its hands still.
 pub fn system_prompt_open() -> bool {
+    if portal::asking() {
+        return true;
+    }
     if let Some(x) = x() {
         let asking = |id: u32| win(x, id).is_some_and(|w| is_prompt(&w.class.0) || is_prompt(&w.class.1) || is_prompt(&program(w.pid)));
         if clients(x).into_iter().any(asking) {
@@ -2306,7 +2397,7 @@ mod tests {
         inside.1 = "Save".into();
         let items = vec![item("Button", "Far", 2000.0, true), item("Button", "Save", 100.0, true), inside, item("Link", "Below", 0.0, false)];
         let display = Display { area: Rect::new(20.0, 0.0, 1000.0, 800.0), work: Rect::default(), scale: 2.0 };
-        let coords = Coords { window: false, scale: 1.0, shift: (0.0, 0.0) };
+        let coords = Coords { window: false, scale: 1.0, shift: (0.0, 0.0), placed: true };
         let screen = listing("Editor", items, Some(Rect::new(0.0, 0.0, 1000.0, 800.0)), display, coords);
         assert_eq!(
             screen.text,

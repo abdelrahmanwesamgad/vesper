@@ -25,6 +25,7 @@ atspi = { version = "0.30", features = ["tokio"] }
 cpal = { version = "0.18.2", features = ["pulseaudio"] }
 futures-util = "0.3"
 rustix = { version = "1.0", default-features = false, features = ["event"] }
+serde = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 x11rb = { version = "0.14", features = ["randr", "shape", "shm", "xfixes", "xinput", "xtest"] }
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }

@@ -2430,6 +2430,7 @@ dependencies = [
  "jpeg-encoder",
  "regex",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "sherpa-onnx",
