@@ -152,6 +152,10 @@ pub fn without_manners(command: &str) -> String {
     if let Some(m) = before_manners_re().find(&c) {
         c.replace_range(m.range(), "");
     }
+    // spoken, "open the" sounds like "opened the"
+    if c.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("opened ")) {
+        c.replace_range(..7, "open ");
+    }
     // the end of a search belongs to the search
     if c.to_lowercase().starts_with("google ") {
         return c;
@@ -556,6 +560,7 @@ mod tests {
 
         assert_eq!(instant("Open calculator.", "", &win).unwrap().0.text, "Calculator");
         assert_eq!(instant("open the calculator", "", &win).unwrap().0.text, "Calculator");
+        assert_eq!(instant("Opened the calculator.", "", &win).unwrap().0.text, "Calculator");
         assert_eq!(instant("open files", "", &win).unwrap().0.text, "File Explorer");
         assert_eq!(instant("open explorer", "", &win).unwrap().0.text, "File Explorer");
         assert_eq!(instant("open file manager", "", &win).unwrap().0.text, "File Explorer");

@@ -35,7 +35,7 @@ pub fn plain_arabic(text: &str) -> String {
 pub fn sounds_like_name(word: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(?i)(?:[vfbwckjm]|wh|ph)?[aeiou]+s+t?(?:[pbft]|th|ph)[aeiou]+r?s?$")
+        Regex::new(r"^(?i)(?:(?:[vfbwckjm]|wh|ph)?[aeiou]+s+t?(?:[pbft]|th|ph)[aeiou]+r?s?|[vw][aeiou]+s[ck][aeiou]+r?)$")
             .expect("valid name regex")
     })
     .is_match(word)
@@ -81,8 +81,13 @@ pub fn name_end(text: &str, learned: &[String]) -> Option<usize> {
                 return Some(skip_after_name(text, words[i + name.len() - 1].1));
             }
         }
+        let Some((before, _)) = i.checked_sub(1).map(|b| &words[b]) else { continue };
+        // looked at only after the detector has heard the name, and then this is how "hey Vesper" often gets written
+        if before == "he" && ["whisper", "whispers", "whispered"].contains(&words[i].0.as_str()) {
+            return Some(skip_after_name(text, words[i].1));
+        }
         // after a greeting whatever sounds like it will do: "hey vista", "hi fesber", "ok whisper", "hey best per"
-        if i == 0 || !GREETINGS.contains(&words[i - 1].0.as_str()) {
+        if !GREETINGS.contains(&before.as_str()) {
             continue;
         }
         if sounds_like_name(&words[i].0) {
@@ -503,6 +508,10 @@ mod tests {
             ("hey vespers open", "open"),
             ("a vesper open", "open"),
             ("hey messper open", "open"),
+            ("hey vesca open", "open"),
+            ("okay vesker open", "open"),
+            ("he whispered open notepad", "open notepad"),
+            ("he whisper stop", "stop"),
         ] {
             assert_eq!(cmd_after(s, &[]).as_deref(), Some(rest), "{s}");
             let low = plain_lower(s);
@@ -519,7 +528,10 @@ mod tests {
             "hello sister",
             "it is faster",
             "hey what is up",
-            "he whispered it",
+            "she whispered it",
+            "he vested it",
+            "he must be late",
+            "hey oscar open the door",
             "whisper to me",
             "the vesta is parked",
             "vester is here",

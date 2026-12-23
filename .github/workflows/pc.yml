@@ -105,7 +105,7 @@ jobs:
         run: bash tests/desktop.sh bash tests/voice.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/voice"
       - name: In a Wayland session
         if: (success() || failure()) && matrix.os == 'ubuntu-24.04'
-        run: sudo apt-get install -qy --no-install-recommends mutter xwayland && bash tests/wayland.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/wayland"
+        run: sudo apt-get install -qy --no-install-recommends mutter xwayland python3-gi && bash tests/wayland.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/wayland"
       - name: What people download
         if: success() || failure()
         run: bash package/make.sh ../packages && bash package/test.sh ../packages

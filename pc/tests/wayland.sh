@@ -13,6 +13,7 @@ export XDG_DATA_HOME=$OUT/data; mkdir -p "$XDG_DATA_HOME/vesper"
 echo '{"ai":"web","web_address":"http://127.0.0.1:8766/v1","web_model":"fake"}' > "$XDG_DATA_HOME/vesper/settings.json"
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 python3 fake_ai.py 8766 Calculator > "$OUT/ai.txt" 2>&1 & AI=$!
+python3 keyboard.py & KEYS=$!
 for _ in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:8766/ && break; sleep 0.2; done
 echo "display ${DISPLAY:-none}, wayland ${WAYLAND_DISPLAY:-none}"
 "$V" do "open the calculator" > "$OUT/open.txt" 2>&1
@@ -29,5 +30,5 @@ check "says that it cannot press keys" 'grep -q "cannot press keys" "$OUT/key.tx
 sleep 6
 check "the app itself starts and stays open" 'kill -0 $APP && grep -q "ready after" "$XDG_DATA_HOME/vesper/vesper.log"'
 head -c 1500 "$OUT/open.txt"; head -20 "$OUT/screen.txt"; cat "$OUT/press.txt"; head -8 "$OUT/after.txt"; cat "$OUT/key.txt" "$XDG_DATA_HOME/vesper/vesper.log"
-kill $APP $AI 2>/dev/null; pkill -f gnome-calculator
+kill $APP $AI $KEYS 2>/dev/null; pkill -f gnome-calculator
 exit $BAD
