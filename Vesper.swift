@@ -874,7 +874,7 @@ final class Item {
     static let font: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.white]
     /// The finished box.
     static func size(_ lines: [String]) -> CGSize {
-        CGSize(width: (lines.map { ($0 as NSString).size(withAttributes: font).width }.max() ?? 0) + 28, height: Double(lines.count) * 20 + 18)
+        CGSize(width: (lines.map { ($0 as NSString).size(withAttributes: font).width }.max() ?? 0) + 28, height: CGFloat(lines.count) * 20 + 18)
     }
     init(text: String, at origin: CGPoint, reply: Bool) {
         points = []; color = .white; arrow = false
