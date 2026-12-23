@@ -19,6 +19,7 @@ const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"
 pub const ASKING: &str = "Your desktop is asking whether Vesper may use the keyboard and the mouse. Turn on “Allow Remote Interaction” if it is there, press “Share”, then ask me again.";
 const NO_KEYS: &str = "I may not use the keyboard and the mouse yet: your desktop's question has a switch “Allow Remote Interaction”, turn it on before you press “Share”. Ask me again and the question comes back.";
 const REFUSED: &str = "I may not use the keyboard and the mouse: your desktop asked, and the answer was no. Ask me again and it will ask once more.";
+const KEPT: &str = "I typed nothing: that needs the clipboard, and what is on it cannot be saved. Copy something else first.";
 const ENDED: &str = "Your desktop took the keyboard and the mouse away from me. Ask me again to give them back.";
 
 type Options = HashMap<&'static str, Value<'static>>;
@@ -28,10 +29,25 @@ type Answer = HashMap<String, OwnedValue>;
 pub struct Door {
     conn: zbus::Connection,
     session: OwnedObjectPath,
-    /// the monitor the user shared: its number, and its size in the units the mouse is moved in
-    monitor: Option<(u32, (i32, i32))>,
+    monitor: Option<Monitor>,
     /// None if the desktop does not share it
     board: Option<Arc<Board>>,
+}
+
+/// The monitor the user shared: its number, and its place and size in the units the mouse is moved in.
+#[derive(Clone, Copy)]
+pub struct Monitor {
+    stream: u32,
+    at: (i32, i32),
+    size: (i32, i32),
+}
+
+impl Monitor {
+    /// The X server may count in finer units, the same for all monitors.
+    pub fn is(&self, area: &super::Rect) -> bool {
+        let fine = area.w / self.size.0 as f64;
+        (self.at.0 as f64 * fine - area.x).abs() < 2.0 && (self.at.1 as f64 * fine - area.y).abs() < 2.0
+    }
 }
 
 /// What lies on a clipboard: the same thing in several kinds.
@@ -155,9 +171,33 @@ async fn open(token: &str) -> Result<Door, String> {
         return Err(NO_KEYS.into());
     }
     let streams: Vec<(u32, Answer)> = got.remove("streams").and_then(|s| s.try_into().ok()).unwrap_or_default();
-    let monitor = streams.into_iter().next().and_then(|(n, mut about)| Some((n, about.remove("size")?.try_into().ok()?)));
+    let monitor = streams.into_iter().next().and_then(|(stream, mut about)| {
+        let at = about.remove("position").and_then(|p| p.try_into().ok()).unwrap_or_default();
+        Some(Monitor { stream, at, size: about.remove("size")?.try_into().ok()? })
+    });
     let shared = got.remove("clipboard_enabled").and_then(|b| bool::try_from(b).ok()).unwrap_or(false);
+    tokio::spawn(watch(conn.clone(), session.clone()));
     Ok(Door { conn, session, monitor: monitor.filter(|_| devices & 2 != 0), board: board.filter(|_| shared) })
+}
+
+/// The desktop ends the permission when the user stops it in the top bar, and when the screen is locked.
+async fn watch(conn: zbus::Connection, session: OwnedObjectPath) {
+    let Ok(about) = zbus::Proxy::new(&conn, NAME, session.clone(), "org.freedesktop.portal.Session").await else { return };
+    let Ok(mut closed) = about.receive_signal("Closed").await else { return };
+    if closed.next().await.is_some() && matches!(&*state(), State::Open(d) if d.session == session) {
+        crate::run::log("the desktop ended the permission for the keyboard and the mouse");
+        ended();
+    }
+}
+
+/// Not opened again at once: the command that runs must not take back what the user has just taken away.
+fn ended() {
+    set(State::Refused(Instant::now(), ENDED.into()));
+}
+
+/// The monitor that Vesper may use the mouse on.
+pub fn monitor() -> Option<Monitor> {
+    if let State::Open(door) = &*state() { door.monitor } else { None }
 }
 
 /// Asks for the permission in the background unless it is there; the dialog comes only the first time.
@@ -346,7 +386,7 @@ impl Door {
     async fn send<B: serde::Serialize + DynamicType>(&self, method: &str, body: B) -> Result<(), String> {
         let sent = self.conn.call_method(Some(NAME), PATH, Some(REMOTE), method, &body).await;
         sent.map(drop).map_err(|_| {
-            set(State::Closed);
+            ended();
             ENDED.into()
         })
     }
@@ -382,11 +422,14 @@ impl Door {
         sent.map(drop).map_err(|_| "your desktop does not let me use the clipboard".into())
     }
 
-    /// What another app has put on the clipboard, so that it can be put back.
-    async fn theirs(&self, board: &Board) -> Content {
-        let kinds = std::mem::take(&mut *lock(&board.theirs));
-        let mut all = Content::new();
-        for kind in kinds.into_iter().take(12) {
+    /// What another app has put on the clipboard, so that it can be put back; None if it cannot be read.
+    async fn theirs(&self, board: &Board) -> Option<Content> {
+        let kinds = lock(&board.theirs).clone();
+        let (mut all, until) = (Content::new(), Instant::now() + Duration::from_secs(4));
+        for kind in kinds {
+            if Instant::now() > until {
+                break;
+            }
             let from = self.conn.call_method(Some(NAME), PATH, Some(CLIPBOARD), "SelectionRead", &(&self.session, &kind)).await;
             let Some(from) = from.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedFd>().ok()) else { continue };
             let from = std::fs::File::from(std::os::fd::OwnedFd::from(from));
@@ -398,7 +441,11 @@ impl Door {
                 all.insert(kind, content.into());
             }
         }
-        all
+        if all.is_empty() {
+            return None;
+        }
+        lock(&board.theirs).clear();
+        Some(all)
     }
 
     /// Puts a text in with the paste keys of the app. What was on the clipboard comes back once no more text follows.
@@ -408,10 +455,11 @@ impl Door {
         let fetched = || board.fetched.load(Ordering::SeqCst);
         let piece = Self::run(async {
             // what lies there now is Vesper's own from the last time, or something new from another app
-            let now = if lock(&board.theirs).is_empty() { lock(&board.ours).clone() } else { self.theirs(board).await };
+            let new = if lock(&board.theirs).is_empty() { None } else { Some(self.theirs(board).await.ok_or(KEPT)?) };
+            let ours = lock(&board.ours).clone();
             let piece = {
                 let mut before = lock(&board.before);
-                before.0.get_or_insert(now);
+                before.0 = new.or(before.0.take()).or(Some(ours));
                 before.1 += 1;
                 before.1
             };
@@ -433,7 +481,8 @@ impl Door {
                 let mut before = lock(&board.before);
                 if before.1 == piece { before.0.take() } else { None }
             };
-            if let Some(old) = old {
+            // something new from another app stays
+            if let Some(old) = old.filter(|_| lock(&board.theirs).is_empty()) {
                 let _ = door.put(&board, old).await;
             }
         });
@@ -446,13 +495,13 @@ impl Door {
 
     /// x and y are parts of the shared monitor, 0 to 1.
     pub fn click(&self, x: f64, y: f64) -> Result<(), String> {
-        let (n, (w, h)) = self.monitor.ok_or("I may not use the mouse: no monitor is shared with me.")?;
+        let Monitor { stream, size: (w, h), .. } = self.monitor.ok_or("I may not use the mouse: no monitor is shared with me.")?;
         Self::run(async {
             // Down first: a pointer that leaves GNOME's top corner slantwise presses against it, which opens the overview.
             self.send("NotifyPointerMotion", (&self.session, Options::new(), 0.0, 90.0)).await?;
             // twice: at any other edge that holds the pointer the first move goes only along it
             for _ in 0..2 {
-                self.send("NotifyPointerMotionAbsolute", (&self.session, Options::new(), n, x * w as f64, y * h as f64)).await?;
+                self.send("NotifyPointerMotionAbsolute", (&self.session, Options::new(), stream, x * w as f64, y * h as f64)).await?;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
             // the left button, as the kernel counts them
@@ -465,6 +514,14 @@ impl Door {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn knows_the_shared_monitor() {
+        let area = |x: f64, y: f64, w: f64, h: f64| crate::os::Rect::new(x, y, w, h);
+        let second = super::Monitor { stream: 1, at: (1280, 0), size: (1024, 768) };
+        assert!(second.is(&area(1280.0, 0.0, 1024.0, 768.0)) && !second.is(&area(0.0, 0.0, 1280.0, 800.0)));
+        assert!(second.is(&area(2560.0, 0.0, 2048.0, 1536.0))); // counted twice as fine
+    }
+
     #[test]
     fn finds_the_file_of_a_picture() {
         assert_eq!(super::path("file:///home/me/Bilder/Foto%20%C3%A9%25.png").unwrap(), std::path::Path::new("/home/me/Bilder/Foto é%.png"));

@@ -457,9 +457,9 @@ fn open_app(name: &str) -> Result<String, String> {
         apps.iter().find(|a| a.name == found)
     });
     let Some(app) = app else { return Err(format!("no app named {name}")) };
-    os::open_app(app)?;
+    let done = os::open_app(app)?;
     *lock(&OPENED) = Some(Instant::now());
-    Ok(format!("opened {name}"))
+    Ok(done)
 }
 
 static OPENED: Mutex<Option<Instant>> = Mutex::new(None);

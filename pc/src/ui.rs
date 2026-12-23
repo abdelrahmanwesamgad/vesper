@@ -1484,6 +1484,7 @@ impl App {
             SHORTCUT..=302 => {
                 let keys = SHORTCUTS[(id - SHORTCUT) as usize];
                 settings::set("shortcut", json!(keys));
+                settings::set("no_shortcut", json!("")); // chosen here, so the desktop may ask again
                 if let Err(why) = w.shortcut(keys) {
                     log(&why);
                     self.brain.show(why);

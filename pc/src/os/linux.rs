@@ -318,8 +318,11 @@ fn display_at(at: (f64, f64)) -> Display {
     all.iter().find(|d| d.area.contains(at.0, at.1)).or(all.first()).copied().unwrap_or_default()
 }
 
-/// The one with the front window.
+/// The one with the front window. On Wayland no program learns where that is: there it is the monitor that the user shared.
 pub fn display() -> Display {
+    if let Some(shared) = portal::monitor() {
+        return displays().into_iter().find(|d| shared.is(&d.area)).unwrap_or_else(|| display_at((0.0, 0.0)));
+    }
     display_at(x().and_then(active).map_or((0.0, 0.0), |w| w.area.mid()))
 }
 
@@ -1042,8 +1045,11 @@ fn button(x: &X, n: u8) -> Result<(), String> {
 }
 fn mouse_click(at: (f64, f64)) -> Result<(), String> {
     let Some(x) = x() else {
-        let area = display_at(at).area;
-        return need_door()?.click((at.0 - area.x) / area.w, (at.1 - area.y) / area.h);
+        let (door, area) = (need_door()?, display_at(at).area);
+        if displays().len() > 1 && portal::monitor().is_some_and(|m| !m.is(&area)) {
+            return Err("that place is on a monitor that is not shared with me".into());
+        }
+        return door.click((at.0 - area.x) / area.w, (at.1 - area.y) / area.h);
     };
     release_modifiers(x);
     move_to(x, at)?;
@@ -1885,6 +1891,31 @@ fn start_app(e: &'static Entry) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens or closes GNOME's own search; false if that does not work.
+fn overview(open: bool) -> bool {
+    let work = async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let shell = zbus::proxy::Builder::<zbus::Proxy>::new(&conn).destination("org.gnome.Shell").ok()?.path("/org/gnome/Shell").ok()?;
+        let shell = shell.interface("org.gnome.Shell").ok()?.cache_properties(zbus::proxy::CacheProperties::No).build().await.ok()?;
+        shell.set_property("OverviewActive", open).await.ok()?;
+        while shell.get_property::<bool>("OverviewActive").await.ok()? != open {
+            tokio::time::sleep(ms(50)).await;
+        }
+        Some(())
+    };
+    bus().is_some_and(|bus| bus.rt.block_on(async { tokio::time::timeout(ms(2000), work).await.ok().flatten().is_some() }))
+}
+
+/// Finds an app by name in GNOME's search, and presses Return.
+fn search_for(door: &std::sync::Arc<portal::Door>, name: &str) -> Result<(), String> {
+    sleep(ms(600)); // it slides in
+    for c in name.chars() {
+        door.stroke(&[], keysym(c))?;
+    }
+    sleep(ms(700));
+    door.stroke(&[], RETURN)
+}
+
 /// Brings its window to the front, or starts it. Returns when it has the keyboard, after 12 s at the latest.
 pub fn open_app(app: &App) -> Result<String, String> {
     let all = entries();
@@ -1901,13 +1932,14 @@ pub fn open_app(app: &App) -> Result<String, String> {
         let mut started = false;
         // only the desktop itself may raise a window of an app that is open: its search does
         let gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"));
+        // it finds the program too, and an English keyboard has no letters for "Калькулятор"
+        let word = if e.name.is_ascii() { &e.name } else { &e.program };
         match portal::door() {
-            Ok(door) if gnome && open_apps().contains(&name) => {
-                door.stroke(&[], SUPER)?;
-                sleep(ms(700));
-                type_through(&door, &e.name)?;
-                sleep(ms(700));
-                door.stroke(&[], RETURN)?;
+            Ok(door) if gnome && word.is_ascii() && !word.is_empty() && open_apps().contains(&name) && overview(true) => {
+                if let Err(why) = search_for(&door, word) {
+                    overview(false);
+                    return Err(why);
+                }
             }
             _ => {
                 start_app(e)?;
@@ -1924,8 +1956,17 @@ pub fn open_app(app: &App) -> Result<String, String> {
             }
             now.app == name || (started && other(&now) && since.get_or_insert_with(Instant::now).elapsed() > ms(600))
         });
-        let still = before.app != UNKNOWN && !other(&front());
-        return if came || !(still || open_apps().contains(&name)) { opened } else { behind() };
+        if came {
+            return opened;
+        }
+        if !started {
+            overview(false);
+        }
+        return match front() {
+            now if open_apps().contains(&name) || (now.app != UNKNOWN && !other(&now)) => behind(),
+            now if now.app == UNKNOWN => Ok(format!("started {}, but I can't see whether it is in front", app.name)),
+            _ => opened,
+        };
     };
     let in_front = || active(x).is_some_and(|w| owns(e, &w.class));
     if in_front() {
@@ -2350,8 +2391,15 @@ fn jpeg(pixels: Vec<u8>, from: (usize, usize), of: &Display, colors: jpeg_encode
 /// The same on Wayland: the desktop's picture shows all monitors, cut here to one of them.
 fn picture_through(of: &Display) -> Option<Vec<u8>> {
     crate::win::cover(true);
-    let png = portal::picture();
+    let (done, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || _ = done.send(portal::picture()));
+    // the first time the desktop asks the user: Vesper is not away until they answer
+    let png = got.recv_timeout(ms(1500)).or_else(|_| {
+        crate::win::cover(false);
+        got.recv()
+    });
     crate::win::cover(false);
+    let png = png.ok().flatten();
     let all = tiny_skia::Pixmap::decode_png(&png?).ok()?;
     let areas: Vec<Rect> = displays().iter().map(|d| d.area).collect();
     let (left, top) = areas.iter().fold((f64::MAX, f64::MAX), |m, a| (m.0.min(a.x), m.1.min(a.y)));

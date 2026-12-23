@@ -94,7 +94,8 @@ pub fn open_apps() -> Vec<String> {
 }
 /// Brings its window to the front, or starts it. Returns when it has the keyboard, after 8 s at the latest.
 pub fn open_app(app: &App) -> Result<String, String> {
-    did(format!("open_app {}", app.name))
+    did(format!("open_app {}", app.name))?;
+    Ok(format!("opened {}", app.name))
 }
 /// Only http and https.
 pub fn open_url(url: &str) -> Result<String, String> {

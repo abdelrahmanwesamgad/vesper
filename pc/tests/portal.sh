@@ -27,6 +27,9 @@ look() { # a picture for the person who reads the results
   gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell/Screenshot -m org.gnome.Shell.Screenshot.Screenshot false false "$OUT/seen-$SEEN.png" > /dev/null 2>> "$OUT/look.txt"
   echo "$SEEN: the pointer is at $(gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval 'global.get_pointer()' 2>&1)" >> "$OUT/look.txt"
 }
+end_it() { # what GNOME does when the screen is locked
+  for f in inhibit uninhibit; do gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "global.backend.get_remote_access_controller().${f}_remote_access()" >> "$OUT/look.txt" 2>&1; done
+}
 dbus-monitor --session "interface='org.gnome.Mutter.RemoteDesktop.Session'" "type='error'" > "$OUT/bus.txt" 2>&1 &
 step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look; }
 
@@ -61,6 +64,13 @@ check "types into an app that it cannot read" 'grep -qxF "Hello, World! (2 + 2 =
 check "scrolls" 'grep -q $(printf "\033")"\[6~" "$OUT/typed.txt"'
 check "types letters that the keyboard does not have" 'grep -qxF "مرحبا بالعالم، هذا نص أطول من قطعة واحدة 😀 é" "$OUT/typed.txt"'
 check "gives the clipboard back" 'grep -qxF "what was there" "$OUT/typed.txt"'
+foot sh -c "cat > '$OUT/long.txt'" 2>> "$OUT/foot.txt" & sleep 3
+LETTERS=$(printf 'Typed letter by letter, until somebody says stop. %.0s' 1 2 3 4 5 6 7 8)
+for text in x "$LETTERS"; do T=$(date +%s%N); "$V" step "{\"kind\":\"type\",\"text\":\"$text\"}" >> "$OUT/steps.txt" 2>&1; echo "${#text} letters in $((($(date +%s%N) - T) / 1000000)) ms" >> "$OUT/look.txt"; done
+"$V" step "{\"kind\":\"type\",\"text\":\"$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS\"}" > "$OUT/ended.txt" 2>&1 & TYPES=$!
+sleep 1.5; end_it; wait $TYPES; look
+check "stops when the desktop takes the keyboard away" 'grep -q "took the keyboard and the mouse away" "$OUT/ended.txt"'
+pkill foot; sleep 1
 xterm & sleep 3; "$V" screen > "$OUT/older.txt" 2>&1
 check "knows an X11 app by its name" 'grep -qix "front app: xterm" "$OUT/older.txt"'
 step '{"kind":"key","text":"ctrl+d"}'; sleep 1
@@ -92,8 +102,13 @@ sed -i 's|127.0.0.1:9/|127.0.0.1:8765/|' "$DATA/settings.json"
 step '{"kind":"click_xy","x":640,"y":'"${BAT_Y:-68}"'}'; sleep 1
 step '{"kind":"type","text":"draw how rain is made"}'; step '{"kind":"key","text":"return"}'; sleep 10; look
 check "draws after a click on the bat and a typed command" 'grep -q "draw how rain is made" "$OUT/ai.txt" && grep -q "Warm water rises" "$DATA/vesper.log"'
+end_it; sleep 21 # it does not take back at once what the desktop took away
+step '{"kind":"click_xy","x":640,"y":'"${BAT_Y:-68}"'}'; sleep 1
+step '{"kind":"type","text":"write hello"}'; step '{"kind":"key","text":"return"}'; sleep 14; look
+"$V" screen > "$OUT/hello.txt" 2>&1
+check "goes on after the screen was locked" 'grep -q "the desktop ended the permission" "$DATA/vesper.log" && grep -q "^front app: Text Editor" "$OUT/hello.txt" && grep -q "Hello from Vesper, مرحبا 😀" "$OUT/hello.txt"'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,older,large,clicked,left,editor,raised}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
+cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,ended,older,large,clicked,left,editor,raised,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5
 [ $BAD = 0 ] || tail -n 120 "$OUT"/xdg-*.txt
 kill $(jobs -p) 2> /dev/null; pkill -f "gnome-calculator|gnome-text-editor"
 exit $BAD
