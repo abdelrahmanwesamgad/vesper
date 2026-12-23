@@ -41,7 +41,9 @@ func mouse(_ type: CGEventType, _ p: CGPoint) {
 }
 func command(_ words: String) {
     key(49, .maskAlternate)
-    usleep(900_000)
+    let ready = wait(10) { window { $0.width == 460 && (40...80).contains($0.height) } == nil ? nil : true }
+    expect(ready == true, "the bar opens for \"\(words)\"")
+    usleep(300_000)
     for c in words { key(0, [], String(c)) }
     usleep(300_000)
     key(36)
@@ -58,11 +60,12 @@ func answer(_ title: String) -> String? {
     }
 }
 func page(_ words: String) -> Bool { inside("Safari").contains { text($0, "AXValue").contains(words) } }
-/// The window of the ✕.
-func cross() -> CGRect? {
+func cross() -> CGRect? { window { $0.width == 22 && $0.height == 22 } }
+/// Vesper's window of this size: the bar is 460 wide, the ✕ is 22 by 22.
+func window(_ size: (CGRect) -> Bool) -> CGRect? {
     let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
     return windows.lazy.filter { $0[kCGWindowOwnerName as String] as? String == "Vesper" }
-        .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }.first { $0.width == 22 && $0.height == 22 }
+        .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }.first(where: size)
 }
 
 // macOS asks about the microphone and so on: refuse until it is quiet

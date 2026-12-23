@@ -433,6 +433,7 @@ let keyCodes: [String: CGKeyCode] = [
 /// The keys with symbols on them. macOS takes them as system events, not as key codes.
 let mediaKeys = ["volumeup": 0, "volumedown": 1, "brightnessup": 2, "brightnessdown": 3, "playpause": 16, "nexttrack": 17, "previoustrack": 18]
 func mediaKey(_ text: String) -> Int? { mediaKeys[text.lowercased().filter(\.isLetter)] }
+func muteWord(_ text: String) -> Bool? { ["mute": true, "unmute": false][text.lowercased().filter(\.isLetter)] }
 /// Not the mute key: that one toggles, so "mute" on a muted Mac would turn the sound on.
 func setMuted(_ on: Bool) {
     let p = Process()
@@ -509,7 +510,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
     case "key":
-        if ["mute", "unmute"].contains(a.text.lowercased()) { setMuted(a.text.lowercased() == "mute"); return (true, "pressed \(a.text)") }
+        if let on = muteWord(a.text) { setMuted(on); return (true, "pressed \(a.text)") }
         if let media = mediaKey(a.text) { pressMedia(media); usleep(50_000); return (true, "pressed \(a.text)") }
         if a.text.count == 1, parseKey(a.text) == nil { typeText(a.text, cancel); return (true, "typed \(a.text)") } // * ( ? ...
         guard let (code, flags) = parseKey(a.text) else { return (false, "unknown key \(a.text)") }
@@ -765,21 +766,21 @@ final class Codex {
         while true {
             guard let m = try read(abandoned: abandoned, offline: offline), !abandoned() else { return try drop() }
             let params = m["params"] as? [String: Any] ?? [:]
+            guard params["threadId"] as? String == threadId else { continue }
+            // a stopped step of the same thread may still report
+            if let of = params["turnId"] as? String ?? (params["turn"] as? [String: Any])?["id"] as? String, of != turnId { continue }
             if m["method"] as? String == "error", params["willRetry"] as? Bool == true {
                 // the answer comes again from the start and may be a different one: never mix it with steps already done
                 if given > 0 { throw Failed(why: "the connection to Codex broke") }
                 streamed = ""
                 offline = offline ?? Date().addingTimeInterval(8)
             }
-            guard params["threadId"] as? String == threadId else { continue }
-            // a stopped step of the same thread may still report
-            if let of = params["turnId"] as? String ?? (params["turn"] as? [String: Any])?["id"] as? String, of != turnId { continue }
+            if (m["method"] as? String)?.hasPrefix("item/") == true { offline = nil } // connected again
             // noTools should leave nothing to call; if something is called anyway, plan() kills Codex
             if m["method"] as? String == "item/started", let type = (params["item"] as? [String: Any])?["type"] as? String,
                !["userMessage", "reasoning", "agentMessage", "contextCompaction"].contains(type) { throw Failed(why: "it tried to use a tool (\(type))") }
             if m["method"] as? String == "item/agentMessage/delta", let delta = params["delta"] as? String {
                 streamed += delta
-                offline = nil
                 if delta.contains("}") {
                     let ready = streamedActions(streamed)
                     while given < ready.count { if !onAction(ready[given]) { return try drop() }; given += 1 }
@@ -827,13 +828,14 @@ func plainArabic(_ s: String) -> String {
 
 /// The app with this name, or the only one whose name ends with it: "chrome" is Google Chrome.
 /// "settings" may mean those of the app in front, so the model decides.
-func pickApp(_ name: String, _ apps: [String]) -> String? {
+func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
     if let exact = apps.first(where: { $0.lowercased() == name }) { return exact }
     let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
-    return ends.count == 1 && name != "settings" ? ends.first : nil
+    return ending && ends.count == 1 && name != "settings" ? ends.first : nil
 }
 func instant(_ command: String) -> (Action, String)? {
-    let c = command.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+    // dictated Arabic starts with an invisible direction mark
+    let c = String(command.unicodeScalars.filter { !$0.properties.isBidiControl }).trimmingCharacters(in: CharacterSet(charactersIn: " .!?؟"))
     let low = c.lowercased(), arabic = c.unicodeScalars.contains { (0x600...0x6FF).contains($0.value) }
     func act(_ kind: String, _ text: String, _ say: String) -> (Action, String) { (Action(kind: kind, target: 0, text: text, x: 0, y: 0), arabic ? "تم." : say) }
     func rest(_ verbs: [String]) -> String? {
@@ -856,7 +858,7 @@ func instant(_ command: String) -> (Action, String)? {
     let name = arabicApps[plainArabic(said)] ?? said.lowercased()
     let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
     let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
-    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }) { return act("open_app", app, "\(app) is open.") }
+    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ")) { return act("open_app", app, "\(app) is open.") }
     if said.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.(com|org|net|io|ai|sa|dev|co)(/\\S*)?$", options: .regularExpression) != nil {
         return act("open_url", "https://" + said, "Opening \(said).")
     }
@@ -912,7 +914,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     let noAccess = "I can't click or type: turn Vesper off and on again in System Settings, Privacy & Security, Accessibility."
     if let (action, say) = instant(command) {
         // keys and scrolling are silently dropped without Accessibility
-        if ["key", "scroll", "type"].contains(action.kind), !AXIsProcessTrusted() { return go() ? noAccess : "" }
+        if ["key", "scroll", "type"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
         if !go() { return "" }
         let r = perform(action, [], cancel)
         status(r.note)
@@ -1820,6 +1822,7 @@ func selftest() {
     precondition(pickApp("chrome", apps) == "Google Chrome" && pickApp("finder", apps) == "Finder" && pickApp("code", apps) == "Visual Studio Code")
     precondition(pickApp("settings", apps) == nil && pickApp("studio", apps) == nil && pickApp("reader", apps) == nil && pickApp("rome", apps) == nil)
     precondition(instant("افتح الحاسبة")!.0.text == "Calculator" && instant("افتح الحاسبة")!.1 == "تم." && instant("افتح الآلة الحاسبة.")!.0.text == "Calculator")
+    precondition(instant("\u{200F}افتح الحاسبة")!.0.text == "Calculator" && instant("go to store") == nil && muteWord("Mute ") == true && muteWord("m") == nil)
     precondition(instant("open the calculator")!.0.text == "Calculator" && instant("open") == nil && instant("open Finder")!.0.text == "Finder")
     precondition(instant("Volume up.")!.0.text == "volumeup" && instant("Mute!")!.0.text == "mute" && instant("play some jazz") == nil)
     precondition(instant("type Hello there") == nil && instant("type my email and press enter") == nil && instant("scroll down to the pricing table") == nil)
