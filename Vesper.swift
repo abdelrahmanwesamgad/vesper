@@ -138,7 +138,8 @@ let schema = """
 """
 
 let rules = """
-You operate the user's Mac. Reply only with the JSON plan; never run shell commands or use tools.
+You operate the user's Mac. Reply only with the JSON plan; you have no shell or tools of your own.
+Terminal is an app like any other: when asked to, type the command there and press return (the user is asked first).
 Actions run in order, then you see the new screen; ids from an earlier SCREEN are no longer valid. Unused fields: 0 or "".
 - open_app: text = app name. open_url: text = http(s) URL (fastest way to reach a site or search).
 - click: target = element id from SCREEN. click_xy: x,y on the attached screenshot (only when no element fits).
