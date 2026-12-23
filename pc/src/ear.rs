@@ -1,12 +1,14 @@
 //! Microphone and speech recognition, on this computer only.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SizedSample};
+use regex::Regex;
 use sha2::{Digest, Sha256};
 use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -489,6 +491,13 @@ HH AY1 V EH1 S P ER0 :3.0 #0.05 @HI_VESPER
 OW2 K EY1 V EH1 S P ER0 :3.0 #0.05 @OK_VESPER
 V EH1 S P ER0 S T AA1 P :3.0 #0.05 @VESPER_STOP
 ";
+/// The same in the mouth of someone who speaks another language: no H, a full E at the end. With 49 recordings (7 languages, mostly
+/// computer voices with a strong accent) heard in 34 instead of 25. More versions (F, B or W for the V) brought nothing.
+const ACCENTS: &str = "EY1 V EH1 S P ER0 :3.0 #0.05 @HEY_VESPER
+EH1 V EH1 S P EH1 R :3.0 #0.05 @HEY_VESPER
+HH EY1 V EH1 S P EH1 R :3.0 #0.05 @HEY_VESPER
+EY1 V EH1 S P EH1 R :3.0 #0.05 @HEY_VESPER
+";
 
 impl Models {
     fn load(speech: &'static str, tick: &mut dyn FnMut(f32) -> bool) -> Result<Models, String> {
@@ -505,7 +514,7 @@ impl Models {
             fetch(&folder.dir, folder.base, missing, of, &mut |part| tick((before as f32 + part * of as f32) / all as f32))?;
             before += of;
         }
-        Models::create(&folders[0].dir, &folders[1].dir, speech, KEYWORDS).ok_or_else(|| {
+        Models::create(&folders[0].dir, &folders[1].dir, speech, &if speech == "en" { KEYWORDS.into() } else { [KEYWORDS, ACCENTS].concat() }).ok_or_else(|| {
             for folder in folders.iter().filter(|f| f.fetch) {
                 // the sizes were right: look inside, so that the next try fetches what is broken
                 for &(name, size, sha) in folder.files {
@@ -677,6 +686,14 @@ fn names(hints: &[String]) -> HashMap<String, String> {
         }
     }
     out
+}
+
+/// The detector also wakes in the middle of other talk: then there are many words and nothing like the name. Of 34 calls this
+/// refused none, of 13 wrong ones in 35 minutes of talk 6.
+fn may_be_a_call(words: &str) -> bool {
+    static NAME: OnceLock<Regex> = OnceLock::new();
+    let name = NAME.get_or_init(|| Regex::new(r"(?i)[vfbwвфб]\w{0,2}s[tpb]|[вфб]\w{0,2}с[пбт]|sper|spar|спер").expect("valid regex"));
+    words.split_whitespace().count() <= 3 || name.is_match(words)
 }
 
 /// The model for all other languages writes capitals and points itself; only the names are ours.
@@ -867,25 +884,42 @@ impl Session {
                 ring.extend(sound);
                 ring.drain(..ring.len().saturating_sub(kept));
                 stream.accept_waveform(self.rate, pcm);
-                let mut called = false;
+                let mut called = None;
                 while models.kws.is_ready(stream) {
                     models.kws.decode(stream);
-                    if models.kws.get_result(stream).is_some_and(|r| !r.keyword.is_empty()) {
-                        called = true;
+                    called = models.kws.get_result(stream).map(|r| r.keyword).filter(|k| !k.is_empty());
+                    if called.is_some() {
                         break;
                     }
                 }
-                if called {
+                if let Some(called) = called {
                     let sound: Vec<f32> = ring.iter().copied().collect();
+                    // English is asked for the name in its words later, by the window
+                    if matches!(models.rec, Recognizer::Many(_)) {
+                        let words = models.read(&mut Said::Whole(sound.clone(), 0), self.rate, true).unwrap_or_default();
+                        if !may_be_a_call(&words) {
+                            models.kws.reset(stream);
+                            return;
+                        }
+                    }
                     (self.level, self.voice) = ((0.0, 0), Voice::default());
                     self.loudness(&sound, &mut |_| {});
                     let mut said = models.sentence(&self.hot);
-                    said.take(self.rate, &sound);
-                    self.mode = Mode::Listen { said, woken: true };
                     self.quiet = 0;
                     self.before.clear();
                     self.raw.clear();
                     self.sent.clear();
+                    if matches!(said, Said::Whole(..)) {
+                        // these models write the name in many ways ("LSP", "Hellfesper", in Arabic "how do I close"): only what comes after it is read
+                        let stop = called == "VESPER_STOP";
+                        said.take(self.rate, &sound[sound.len().saturating_sub(self.seconds(if stop { 0.0 } else { 0.3 }))..]);
+                        self.before = if stop { "Vesper stop" } else { "Vesper" }.into();
+                        self.sent.clone_from(&self.before);
+                        tell(Heard::Words(self.sent.clone()));
+                    } else {
+                        said.take(self.rate, &sound);
+                    }
+                    self.mode = Mode::Listen { said, woken: true };
                     self.decode(models, false, tell);
                 }
             }
@@ -1041,6 +1075,16 @@ mod tests {
 
     fn list(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn other_talk_is_no_call() {
+        for words in ["LSP", "", "كيف أسكر؟", "Hi Festa.", "und dann sagte ich Hey Vesper", "потом я сказал эй веспер"] {
+            assert!(may_be_a_call(words), "{words}");
+        }
+        for words in ["El micrófono no está permitido.", "a la que volver. Lo ha pasado al", "Aucun moniteur n'est partagé"] {
+            assert!(!may_be_a_call(words), "{words}");
+        }
     }
 
     #[test]

@@ -39,9 +39,11 @@ fi
 VESPER_SPEECH=de "$V" hear "$OUT/german.wav" Calculator > "$OUT/german.txt" 2> "$OUT/fetch-many.txt"
 check "fetches the model for German and hears a command" 'grep -qiE "$SAYS" "$OUT/german.txt"'
 # nor an Arabic one: that model writes English words in Arabic letters
-VESPER_SPEECH=ar "$V" hear "$OUT/name.wav" Calculator > "$OUT/arabic.txt" 2> "$OUT/fetch-arabic.txt"
-check "fetches the model for Arabic and writes Arabic" 'grep -qE "^heard: .*(ا|ل|و|ي)" "$OUT/arabic.txt"'
-grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters,german,arabic}.txt
+VESPER_SPEECH=ar "$V" hear "$OUT/name.wav" Calculator --doze > "$OUT/arabic.txt" 2> "$OUT/fetch-arabic.txt"
+check "fetches the model for Arabic, wakes up and writes Arabic" 'grep -qE "^heard: Vesper .*(ا|ل|و|ي)" "$OUT/arabic.txt"'
+VESPER_SPEECH=de "$V" hear "$OUT/name.wav" Calculator --doze > "$OUT/doze-many.txt" 2>&1
+check "wakes up when another language is chosen, and reads only what comes after the name" 'grep -qiE "^heard: Vesper .{0,12}the calculator" "$OUT/doze-many.txt"'
+grep -h "^heard\|of sound\|loaded" "$OUT"/{name,doze,other,long,letters,german,arabic,doze-many}.txt
 
 # the running app
 echo '{"ai":"web","web_address":"http://127.0.0.1:9/v1","web_model":"none","by_name":true}' > "$DATA/settings.json"
