@@ -140,8 +140,7 @@ fn answer_in(text: &str) -> Option<bool> {
     match said.as_str() {
         "yes" | "allow" | "go ahead" | "نعم" => Some(true),
         "no" | "cancel" | "stop" | "لا" => Some(false),
-        // a yes of another language can be an everyday word in this one
-        s if said_in("#yes", s) => Some(true),
+        // only a no: the ear here hears English, so the yes of another language would be something misheard
         s if said_in("#no", s) => Some(false),
         _ => None,
     }
@@ -534,7 +533,7 @@ impl Brain {
     fn status(&mut self, id: u64, what: &str) {
         if self.job.as_ref().is_some_and(|j| j.0 == id && !j.1.is_set()) {
             self.mood = if what.starts_with("thinking") { Mood::Thinking } else { Mood::Working };
-            self.pill = Some(capitalized(&tr(what)));
+            self.pill = Some(tr(&capitalized(what)));
         }
     }
 
@@ -660,8 +659,8 @@ impl Brain {
         if !self.loaded {
             self.hide_pill = None;
             self.show(format!("Getting my ears ready… {} %", (part * 100.0) as u32));
-        } else if self.pill.as_ref().is_some_and(|p| p.starts_with("Getting my ears")) {
-            self.pill = matches!(self.voice, Voice::Held | Voice::Waiting).then(|| "Listening".into());
+        } else if self.pill.as_ref().is_some_and(|p| p.starts_with(tr("Getting my ears ready… {} %").split("{}").next().unwrap_or_default())) {
+            self.pill = matches!(self.voice, Voice::Held | Voice::Waiting).then(|| tr("Listening"));
         }
     }
 

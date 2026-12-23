@@ -85,7 +85,6 @@
  "click “{}” in {}": "clicar em “{}” em {}",
  "{} (this app does not say what is there)": "{} (este app não informa o que há ali)",
  "choose {}": "escolher {}",
- "choose {} in {}": "escolher {} em {}",
  "press {}": "pressionar {}",
  "press {} in {}": "pressionar {} em {}",
  "press {} in {} (deletes in some mail pages)": "pressionar {} em {} (apaga em algumas páginas de e-mail)",
@@ -167,5 +166,16 @@
  "#yes": "sim|permitir|permita|pode sim|pode fazer",
  "#no": "não|cancelar|cancela|pare|para|deixa pra lá",
  "#polite": "ok|okay|tá bom|beleza|ótimo|legal|valeu|obrigado|obrigada|e",
- "#bye": "tchau|até logo|até mais|até breve|até amanhã|a gente se vê|pare de ouvir"
+ "#bye": "tchau|até logo|até mais|até breve|até amanhã|a gente se vê|pare de ouvir",
+ "Next step: {}": "Próximo passo: {}",
+ "Opened {}": "{}: aberto",
+ "Clicked {}": "Clique em {}",
+ "Pressed {}": "Tecla: {}",
+ "Typed {}": "Texto digitado: {}",
+ "Chose {}": "Escolhido: {}",
+ "Selected {}": "Selecionado: {}",
+ "Scrolled down": "Rolado para baixo",
+ "Scrolled up": "Rolado para cima",
+ "Reading the page": "Lendo a página",
+ "Drawing on screen": "Desenhando na tela"
 }

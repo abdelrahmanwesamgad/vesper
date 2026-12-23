@@ -13,6 +13,12 @@ enum Texts {
     /// Patterns first that say most, so that the best one is found first.
     private static let patterns = tables.mapValues { t in t.filter { $0.key.contains("{}") }.sorted { ($0.key.count, $0.key) > ($1.key.count, $1.key) } }
 
+    /// Keeps the language from the first start on. Who has used Vesper before was heard in English, and still is.
+    static func remember() {
+        guard UserDefaults.standard.string(forKey: "locale") == nil else { return }
+        let used = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]
+        UserDefaults.standard.set(used.isEmpty ? locale : "en-US", forKey: "locale")
+    }
     /// What the user speaks: chosen in Settings, else the language of the Mac if Vesper has it, else English.
     static var locale: String {
         if let chosen = UserDefaults.standard.string(forKey: "locale") { return chosen }
@@ -38,6 +44,10 @@ enum Texts {
     }
     static func translate(_ language: String, _ text: String) -> String {
         guard language != "en", let table = tables[language] else { return text }
+        // a question: what the AI says stays, the step after it is Vesper's
+        if let step = text.range(of: "\n\nNext step: ") {
+            return text[..<step.lowerBound] + "\n\n" + (table["Next step: {}"] ?? "{}").replacingOccurrences(of: "{}", with: translate(language, String(text[step.upperBound...])))
+        }
         if let there = table[text] { return there }
         for (pattern, there) in patterns[language]! {
             guard let found = holes(pattern, text) else { continue }
@@ -57,7 +67,7 @@ func tr(_ text: String) -> String { Texts.translate(Texts.language, text) }
 
 /// Vesper's own answers in the language of the command. What the AI says is left alone.
 func inLanguage(of command: String, _ reply: String) -> String {
-    let own = !reply.contains(" ") || ["I ", "Moved, ", "macOS is "].contains { reply.hasPrefix($0) }
+    let own = ["Done.", "Stopped.", "Cancelled."].contains(reply) || ["I ", "Moved, ", "macOS is "].contains { reply.hasPrefix($0) }
     return own ? Texts.translate(isArabic(command) ? "ar" : Texts.language, reply) : reply
 }
 /// "ok danke tschüss vesper": nothing but polite words and a goodbye at the end.
@@ -73,6 +83,8 @@ func goodbyeHere(_ words: String) -> Bool {
 }
 
 func textsSelftest() {
+    precondition(["اشتراك", "الاشتراك الآن", "الرد", "Para aktar", "Удалить", "УДАЛИТЬ", "Sil", "اشتر الآن"].allSatisfy { isRisky($0) })
+    precondition(["الاشتراكية", "الردهة", "İçe aktar", "Dışa aktar"].allSatisfy { !isRisky($0) })
     let keys = ["Stopped.", "Allow", "Cancel", "Vesper wants to:", "delete the selection in {}"]
     for (language, _) in Texts.languages where language != "en" {
         precondition(keys.allSatisfy { Texts.translate(language, $0) != $0 }, language)
@@ -80,6 +92,9 @@ func textsSelftest() {
         precondition(Texts.translate(language, "click “Cancel”").contains("Cancel"), "a button keeps its own name")
         precondition(!Texts.translate(language, "I couldn't do that: no window in front.").contains("window in front"), language)
     }
+    let asked = Texts.translate("de", "open Anna's chat and delete it\n\nNext step: click “Cancel”")
+    precondition(asked.hasPrefix("open Anna's chat and delete it\n\nN") && !asked.contains("click"), asked)
+    precondition(inLanguage(of: "ارجع", "Cancel") == "Cancel", "a word the AI says is left alone")
     precondition(Texts.translate("de", "Der Mond ist rund.") == "Der Mond ist rund." && Texts.translate("ja", "Allow") == "Allow")
     precondition(inLanguage(of: "ارجع", "Cancelled.") == "تم الإلغاء." && inLanguage(of: "ارجع", "x y") == "x y")
 }

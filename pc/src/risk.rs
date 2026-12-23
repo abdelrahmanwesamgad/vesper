@@ -206,7 +206,7 @@ fn risky_label_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(send|delete|remove|pay|buy|purchase|order|post|publish|submit|transfer|trash|discard|erase|empty|reset|uninstall|checkout|check out|payment|confirm|authorize|approve|allow|log out|sign out|subscribe|unsubscribe|replace|overwrite|format|comment|don['’]t save|reply|donate|reserve|bid|merge|wipe|withdraw|move to bin|run|execute)s?\b|أرسل|اشتر|اطلب|ادفع|مسح|استبدال|إرسال|ارسال|حذف|دفع|شراء|نشر|إزالة|تأكيد|سماح|إفراغ|تفريغ|إعادة تعيين|تسجيل الخروج|إلغاء التثبيت|تنفيذ|تحويل|تبرع|اشتراك|الرد|سلة المهملات",
+            r"(?i)\b(send|delete|remove|pay|buy|purchase|order|post|publish|submit|transfer|trash|discard|erase|empty|reset|uninstall|checkout|check out|payment|confirm|authorize|approve|allow|log out|sign out|subscribe|unsubscribe|replace|overwrite|format|comment|don['’]t save|reply|donate|reserve|bid|merge|wipe|withdraw|move to bin|run|execute)s?\b|أرسل|\bاشتري?\b|اطلب|ادفع|مسح|استبدال|إرسال|ارسال|حذف|دفع|شراء|نشر|إزالة|تأكيد|سماح|إفراغ|تفريغ|إعادة تعيين|تسجيل الخروج|إلغاء التثبيت|تنفيذ|تحويل|تبرع|\b(?:ال)?اشتراك\b|\bالرد\b|سلة المهملات",
         )
         .unwrap()
     })
@@ -223,7 +223,7 @@ fn risky_abroad_re() -> &'static Regex {
             r"excluir|apagar|remover|encomendar|lixeira|lixo|esvaziar|redefinir|sair da conta|terminar sessão|substituir|doar|assinar|executar",
             r"invia|inviare|elimina|eliminare|cancella|rimuovi|acquista|compra|paga|ordina|pubblica|trasferisci|cestino|svuota|scarta|ripristina|esci dall['’]account|conferma|autorizza|consenti|sostituisci|sovrascrivi|rispondi|dona|abbonati|iscriviti|disinstalla|esegui",
             r"отправить|послать|удалить|стереть|очистить|убрать|оплатить|оплата|заплатить|купить|заказать|оформить заказ|опубликовать|разместить|перевести|корзин[ауы]|сбросить|выйти|подтвердить|разрешить|одобрить|подписаться|отписаться|заменить|перезаписать|ответить|пожертвовать|забронировать|не сохранять|форматировать|выполнить|запустить",
-            r"gönder|yolla|s[iİ]l|kaldır|temizle|öde|ödeme yap|satın al|s[iİ]pariş ver|yayınla|paylaş|aktar|havale et|çöp kutusu(na taşı)?|çöpe at|boşalt|sıfırla|oturumu kapat|çıkış yap|onayla|[iİ]z[iİ]n ver|abone ol|abonel[iİ]kten çık|değ[iİ]şt[iİ]r|üzer[iİ]ne yaz|yanıtla|bağış yap|rezerve et|kaydetme|b[iİ]ç[iİ]mlend[iİ]r|çalıştır|yürüt",
+            r"gönder|yolla|s[iİ]l|kaldır|temizle|öde|ödeme yap|satın al|s[iİ]pariş ver|yayınla|paylaş|para aktar|havale et|çöp kutusu(na taşı)?|çöpe at|boşalt|sıfırla|oturumu kapat|çıkış yap|onayla|[iİ]z[iİ]n ver|abone ol|abonel[iİ]kten çık|değ[iİ]şt[iİ]r|üzer[iİ]ne yaz|yanıtla|bağış yap|rezerve et|kaydetme|b[iİ]ç[iİ]mlend[iİ]r|çalıştır|yürüt",
         ]
         .join("|");
         Regex::new(&format!(r"(?i)\b({pattern})\b")).unwrap()
@@ -390,7 +390,9 @@ pub fn is_risky(label: &str) -> bool {
     let seen = visible_label(label);
     let underscored = seen.replace('_', " ");
     let words = camel_re().replace_all(&underscored, "$1 $2");
-    [seen.as_str(), words.as_ref()]
+    // visible_label makes Latin letters of Cyrillic ones that look the same; a Russian word needs its own
+    let own = invisible_re().replace_all(label, "");
+    [seen.as_str(), words.as_ref(), own.as_ref()]
         .into_iter()
         .any(|text| risky_label_re().is_match(text) || risky_abroad_re().is_match(text))
 }
@@ -803,6 +805,16 @@ mod tests {
 
     fn focus(role: &str, label: &str, writing: bool) -> Focus {
         Focus { role: role.into(), label: label.into(), writing, secret: false }
+    }
+
+    #[test]
+    fn new_words_leave_everyday_ones_alone() {
+        for label in ["اشتراك", "الاشتراك الآن", "الرد", "Para aktar", "Удалить", "УДАЛИТЬ", "Купить", "Sil", "اشتر الآن"] {
+            assert!(is_risky(label), "{label}");
+        }
+        for label in ["الاشتراكية", "الردهة", "İçe aktar", "Dışa aktar"] {
+            assert!(!is_risky(label), "{label}");
+        }
     }
 
     #[test]

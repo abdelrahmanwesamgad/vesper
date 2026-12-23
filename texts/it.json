@@ -85,7 +85,6 @@
  "click “{}” in {}": "fare clic su «{}» in {}",
  "{} (this app does not say what is there)": "{} (questa app non dice che cosa c’è lì)",
  "choose {}": "scegliere {}",
- "choose {} in {}": "scegliere {} in {}",
  "press {}": "premere {}",
  "press {} in {}": "premere {} in {}",
  "press {} in {} (deletes in some mail pages)": "premere {} in {} (in alcune pagine di posta elimina)",
@@ -167,5 +166,16 @@
  "#yes": "sì|consenti|consentilo|fallo|procedi",
  "#no": "no|annulla|ferma|fermati|stop|basta|lascia stare",
  "#polite": "ok|okay|va bene|bene|ottimo|perfetto|fantastico|grazie|grazie mille|e",
- "#bye": "ciao ciao|arrivederci|a dopo|a più tardi|a presto|a domani|ci vediamo|ci sentiamo|smetti di ascoltare"
+ "#bye": "ciao ciao|arrivederci|a dopo|a più tardi|a presto|a domani|ci vediamo|ci sentiamo|smetti di ascoltare",
+ "Next step: {}": "Prossimo passaggio: {}",
+ "Opened {}": "{}: aperto",
+ "Clicked {}": "Clic su {}",
+ "Pressed {}": "Tasto: {}",
+ "Typed {}": "Testo scritto: {}",
+ "Chose {}": "Scelto: {}",
+ "Selected {}": "Selezionato: {}",
+ "Scrolled down": "Scorrimento verso il basso",
+ "Scrolled up": "Scorrimento verso l’alto",
+ "Reading the page": "Lettura della pagina",
+ "Drawing on screen": "Disegno sullo schermo"
 }

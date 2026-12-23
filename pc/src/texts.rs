@@ -62,6 +62,11 @@ fn holes<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
 
 pub fn translate(language: &str, text: &str) -> String {
     let table = table(language);
+    // a question: what the AI says stays, the step after it is Vesper's
+    if let Some((said, step)) = text.split_once("\n\nNext step: ") {
+        let next = table.iter().find(|(k, _)| k == "Next step: {}").map_or("{}", |(_, there)| there);
+        return format!("{said}\n\n{}", next.replace("{}", &translate(language, step)));
+    }
     if let Some((_, there)) = table.iter().find(|(k, _)| k == text) {
         return there.clone();
     }
@@ -124,6 +129,8 @@ mod tests {
             assert!(code == "en" || !t.contains("window in front"), "{code}: {t}");
             assert!(translate(code, "click “Cancel”").contains("Cancel"), "a button keeps its own name");
             assert_eq!(translate(code, "Der Mond ist rund."), "Der Mond ist rund.");
+            let t = translate(code, "open Anna's chat and delete it\n\nNext step: click “Cancel”");
+            assert!(t.starts_with("open Anna's chat and delete it\n\n") && t.contains("Cancel") && (code == "en" || !t.contains("Next step")), "{code}: {t}");
         }
         assert_eq!((known("de_DE.UTF-8"), known("pt-BR"), known("C"), known("ja-JP")), ("de", "pt", "en", "en"));
     }

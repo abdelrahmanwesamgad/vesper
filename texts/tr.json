@@ -85,7 +85,6 @@
  "click “{}” in {}": "“{}” öğesine tıklamak (uygulama: {})",
  "{} (this app does not say what is there)": "{} (bu uygulama orada ne olduğunu bildirmiyor)",
  "choose {}": "{} seçeneğini seçmek",
- "choose {} in {}": "{} seçeneğini seçmek (uygulama: {})",
  "press {}": "{} tuşuna basmak",
  "press {} in {}": "{} tuşuna basmak (uygulama: {})",
  "press {} in {} (deletes in some mail pages)": "{} tuşuna basmak (uygulama: {}) (bazı e-posta sayfalarında silme yapar)",
@@ -167,5 +166,16 @@
  "#yes": "evet|izin ver|onaylıyorum|onayla|devam et",
  "#no": "hayır|iptal|iptal et|dur|vazgeç|yeter",
  "#polite": "tamam|peki|harika|süper|teşekkürler|teşekkür ederim|sağ ol|ve",
- "#bye": "hoşça kal|görüşürüz|güle güle|bay bay|sonra görüşürüz|yarın görüşürüz|kendine iyi bak|dinlemeyi bırak"
+ "#bye": "hoşça kal|görüşürüz|güle güle|bay bay|sonra görüşürüz|yarın görüşürüz|kendine iyi bak|dinlemeyi bırak",
+ "Next step: {}": "Sonraki adım: {}",
+ "Opened {}": "{} açıldı",
+ "Clicked {}": "{} tıklandı",
+ "Pressed {}": "{} tuşuna basıldı",
+ "Typed {}": "Yazıldı: {}",
+ "Chose {}": "{} seçildi",
+ "Selected {}": "{} işaretlendi",
+ "Scrolled down": "Aşağı kaydırıldı",
+ "Scrolled up": "Yukarı kaydırıldı",
+ "Reading the page": "Sayfa okunuyor",
+ "Drawing on screen": "Ekrana çiziliyor"
 }

@@ -85,7 +85,6 @@
  "click “{}” in {}": "click “{}” in {}",
  "{} (this app does not say what is there)": "{} (this app does not say what is there)",
  "choose {}": "choose {}",
- "choose {} in {}": "choose {} in {}",
  "press {}": "press {}",
  "press {} in {}": "press {} in {}",
  "press {} in {} (deletes in some mail pages)": "press {} in {} (deletes in some mail pages)",
@@ -167,5 +166,16 @@
  "#yes": "yes|allow|go ahead",
  "#no": "no|cancel|stop",
  "#polite": "ok|okay|alright|great|cool|thanks|thank you|and",
- "#bye": "bye|bye bye|goodbye|see you|see you later|see you soon|see you tomorrow|talk to you later|stop listening"
+ "#bye": "bye|bye bye|goodbye|see you|see you later|see you soon|see you tomorrow|talk to you later|stop listening",
+ "Next step: {}": "Next step: {}",
+ "Opened {}": "Opened {}",
+ "Clicked {}": "Clicked {}",
+ "Pressed {}": "Pressed {}",
+ "Typed {}": "Typed {}",
+ "Chose {}": "Chose {}",
+ "Selected {}": "Selected {}",
+ "Scrolled down": "Scrolled down",
+ "Scrolled up": "Scrolled up",
+ "Reading the page": "Reading the page",
+ "Drawing on screen": "Drawing on screen"
 }

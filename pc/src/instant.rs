@@ -447,7 +447,7 @@ pub fn is_arabic(s: &str) -> bool {
 pub fn in_language(command: &str, reply: &str) -> String {
     let language = if is_arabic(command) { "ar" } else { crate::texts::language() };
     // what the AI says is left alone
-    let own = !reply.contains(' ') || ["I ", "Started ", "Moved, ", "No AI ", "Windows is ", "Your system ", "This window "].iter().any(|s| reply.starts_with(s));
+    let own = ["Done.", "Stopped.", "Cancelled."].contains(&reply) || ["I ", "Started ", "Moved, ", "No AI ", "Windows is ", "Your system ", "This window "].iter().any(|s| reply.starts_with(s));
     if own { crate::texts::translate(language, reply) } else { reply.to_owned() }
 }
 
