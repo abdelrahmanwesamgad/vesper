@@ -1538,7 +1538,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     var history: [String] = [], read: [String] = []
     var released = gate == nil
     var failures = 0, reads = 0, begun = false
-    let talk = Talk()
+    var talk = Talk()
     /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
     func confirmed(_ what: String, _ place: pid_t) -> Bool {
         if !confirm(what) { return false }
@@ -1570,7 +1570,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if let found { read.append(found) }
         history.append(about.isEmpty ? "read the start of the page or document" : "searched the whole page or document for “\(oneLine(about))”: \(found == nil ? "no text with these words" : "see PAGE TEXT"); read_page finds other words")
     }
-    let ai = AI.chosen.planner // the same one for the whole command
+    var ai = AI.chosen.planner, silent: [String] = [] // the same one for the whole command, unless it does not answer
     for _ in 1...15 {
         if systemPromptOpen() { return go() ? promptReply : "" }
         if released, cancel.isSet { return "Stopped." }
@@ -1673,8 +1673,16 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         }
         do {
             // one retry, but never after something was already done: it could be done twice
-            do { plan = try ask() } catch { if acted || (error as? Codex.Failed)?.final == true { throw error }; announced = nil; status("\(ai.name) stalled, trying again…"); plan = try ask() }
-        } catch { return "\(ai.name) did not answer: \((error as? Codex.Failed)?.why ?? error.localizedDescription)" }
+            do { plan = try ask() } catch { if acted || (error as? Codex.Failed)?.final == true || AI.standIn(without: silent + [ai.name]) != nil { throw error }; announced = nil; status("\(ai.name) stalled, trying again…"); plan = try ask() }
+        } catch {
+            let why = "\(ai.name) did not answer: \((error as? Codex.Failed)?.why ?? error.localizedDescription)"
+            silent.append(ai.name)
+            guard !cancel.isSet, gate?.dropped != true, let next = AI.standIn(without: silent) else { return why }
+            log("\(why); asking \(next.name)")
+            status("asking \(next.name)…")
+            (ai, talk) = (next, Talk()) // it gets the new screen and what was already done
+            continue
+        }
         if !go() { return "" }
         if cancel.isSet { return "Stopped." }
         if cancelled { return "Cancelled." }

@@ -28,6 +28,11 @@ enum AI: String, CaseIterable {
         if let name = ProcessInfo.processInfo.environment["VESPER_AI"] ?? UserDefaults.standard.string(forKey: "ai"), let ai = AI(rawValue: name) { return ai }
         return [.codex, .claude, .antigravity].first(where: \.installed) ?? .codex
     }
+    /// Another one on this Mac for when the chosen one does not answer. Only if the user allowed it: the screen then goes to another company.
+    static func standIn(without tried: [String]) -> Planner? {
+        guard UserDefaults.standard.bool(forKey: "standIn"), chosen != .web else { return nil }
+        return [AI.claude, .codex, .antigravity].first { $0.installed && !tried.contains($0.planner.name) }?.planner
+    }
     private static let claudeOne = CommandLineAI(.claude), antigravityOne = CommandLineAI(.antigravity), webOne = WebAI()
     var planner: Planner { [Codex.shared, AI.claudeOne, AI.antigravityOne, AI.webOne][AI.allCases.firstIndex(of: self)!] }
 }

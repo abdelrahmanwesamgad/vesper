@@ -55,6 +55,7 @@ struct SettingsPage: View {
     @AppStorage("hideBat") private var hidden = false
     @AppStorage("bypass") private var bypass = false
     @AppStorage("autoUpdate") private var autoUpdate = false
+    @AppStorage("standIn") private var standIn = false
     @AppStorage("aiAddress") private var address = WebAI.home
     @AppStorage("aiModel") private var model = ""
     @State private var ai = AI.chosen
@@ -87,7 +88,7 @@ struct SettingsPage: View {
                 Toggle("Show the avatar", isOn: Binding(get: { !hidden }, set: { if $0 == hidden { app?.toggleBat() } }))
             }
             Section("Talking") {
-                Toggle("Start when I say “Vesper”", isOn: $byName).onChange(of: byName) { if !byName { app?.stopDozing() } }
+                Toggle("Start when I say “Hey Vesper”", isOn: $byName).onChange(of: byName) { if !byName { app?.stopDozing() } }
                 if byName { Text("The microphone stays on. What it hears stays on this Mac until you say the name. Not with a Bluetooth microphone.").font(.caption).foregroundStyle(.secondary) }
                 Picker("I speak", selection: $locale) { Text("English").tag("en-US"); Text("العربية").tag("ar-SA") }
                 Picker("Shortcut", selection: $shortcut) { ForEach(App.shortcuts.indices, id: \.self) { Text(App.shortcuts[$0].0).tag($0) } }
@@ -101,7 +102,11 @@ struct SettingsPage: View {
                     TextField("Model", text: $model, prompt: Text("the name of the model"))
                     SecureField("Key", text: $key, prompt: Text("none needed on this Mac")).onChange(of: key) { WebAI.key = key.trimmingCharacters(in: .whitespacesAndNewlines) }
                     Text("Any AI with an OpenAI-style address, for example Ollama, LM Studio or OpenRouter. The key is kept in the Keychain.").font(.caption).foregroundStyle(.secondary)
-                } else if !ai.installed { Text("Its command line program is not installed. The README says where to get it.").font(.caption).foregroundStyle(.orange) }
+                } else {
+                    Toggle("If it does not answer, ask another one", isOn: $standIn)
+                    if standIn { Text("Your request and what is on the screen then go to that company.").font(.caption).foregroundStyle(.secondary) }
+                }
+                if !ai.installed { Text("Its command line program is not installed. The README says where to get it.").font(.caption).foregroundStyle(.orange) }
             }
             Section("Safety and updates") {
                 Toggle("Never ask before risky steps", isOn: $bypass).onChange(of: bypass) { log("bypass permissions \(bypass ? "ON" : "off")") }
