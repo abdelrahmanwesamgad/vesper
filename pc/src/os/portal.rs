@@ -252,8 +252,8 @@ fn path(uri: &str) -> Option<std::path::PathBuf> {
 }
 
 /// The shortcut to talk. The desktop asks the user once and lists it in its keyboard settings; a new call replaces the
-/// last one. `moved` gets true when the keys go down, false when they come up. false: this desktop cannot do that.
-pub fn shortcut(keys: &str, moved: impl Fn(bool) + Send + Sync + 'static) -> bool {
+/// last one. false: this desktop cannot do that.
+pub fn shortcut(keys: &str, tapped: impl Fn() + Send + Sync + 'static) -> bool {
     static HELD: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
     let Some(bus) = super::bus().filter(|_| brings("GlobalShortcuts")) else { return false };
     if crate::settings::text("no_shortcut") == keys {
@@ -264,7 +264,7 @@ pub fn shortcut(keys: &str, moved: impl Fn(bool) + Send + Sync + 'static) -> boo
         while matches!(*state(), State::Asking(_)) {
             tokio::time::sleep(Duration::from_millis(300)).await; // one question at a time
         }
-        if let Err(why) = hold(&keys, moved).await {
+        if let Err(why) = hold(&keys, tapped).await {
             crate::run::log(&format!("no shortcut: {why}"));
             if why == REFUSED {
                 crate::settings::set("no_shortcut", keys.into());
@@ -277,7 +277,7 @@ pub fn shortcut(keys: &str, moved: impl Fn(bool) + Send + Sync + 'static) -> boo
     true
 }
 
-async fn hold(keys: &str, moved: impl Fn(bool)) -> Result<(), String> {
+async fn hold(keys: &str, tapped: impl Fn()) -> Result<(), String> {
     let conn = zbus::Connection::session().await.map_err(|e| e.to_string())?;
     // shortcuts belong to an app, and the desktop knows only those by name that were started from its menu
     let _ = conn.call_method(Some(NAME), PATH, Some("org.freedesktop.host.portal.Registry"), "Register", &("vesper", Options::new())).await;
@@ -290,10 +290,16 @@ async fn hold(keys: &str, moved: impl Fn(bool)) -> Result<(), String> {
     request(&conn, SHORTCUTS, "BindShortcuts", Options::new(), |o| (&session, vec![(keys, about)], "", o)).await?;
     crate::run::log(&format!("the desktop has the shortcut {keys}"));
     crate::settings::set("no_shortcut", "".into());
+    // Only taps: GNOME does not tell of the release when ctrl or alt come up before the last key, and it repeats held keys.
+    let mut last: Option<Instant> = None;
     while let Some(signal) = signals.next().await {
         match signal.header().member().map(|m| m.as_str()) {
-            Some("Activated") => moved(true),
-            Some("Deactivated") => moved(false),
+            Some("Activated") => {
+                if last.replace(Instant::now()).is_none_or(|t| t.elapsed() > Duration::from_millis(700)) {
+                    tapped();
+                }
+            }
+            Some("Deactivated") => last = None,
             _ => {}
         }
     }
@@ -425,7 +431,9 @@ impl Door {
     pub fn click(&self, x: f64, y: f64) -> Result<(), String> {
         let (n, (w, h)) = self.monitor.ok_or("I may not use the mouse: no monitor is shared with me.")?;
         Self::run(async {
-            // twice: out of the top corner GNOME lets the first move go only along the edge
+            // Down first: a pointer that leaves GNOME's top corner slantwise presses against it, which opens the overview.
+            self.send("NotifyPointerMotion", (&self.session, Options::new(), 0.0, 90.0)).await?;
+            // twice: at any other edge that holds the pointer the first move goes only along it
             for _ in 0..2 {
                 self.send("NotifyPointerMotionAbsolute", (&self.session, Options::new(), n, x * w as f64, y * h as f64)).await?;
             }

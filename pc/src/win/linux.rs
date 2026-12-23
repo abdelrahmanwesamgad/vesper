@@ -904,8 +904,7 @@ impl Windows {
     pub fn shortcut(&mut self, keys: &str) -> Result<(), String> {
         if is_wayland_session() {
             let tx = self.cover_state.wake_tx.try_clone().map_err(|e| e.to_string())?;
-            let moved = move |down| _ = (&tx).write(&[if down { 3u8 } else { 4 }]);
-            let given = crate::os::shortcut(keys, moved);
+            let given = crate::os::shortcut(keys, move || _ = (&tx).write(&[3, 4])); // down and up
             return given.then_some(()).ok_or_else(|| "Set a shortcut for \"vesper listen\" in the keyboard settings.".into());
         }
         let (mods, keysym) = parse_shortcut(keys)?;

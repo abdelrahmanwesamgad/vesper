@@ -37,9 +37,13 @@ sleep 1
 "$V" step '{"kind":"key","text":"esc"}' # GNOME starts with its overview, where such shortcuts do not count
 if grep -q GlobalShortcuts /usr/share/xdg-desktop-portal/portals/*.portal; then
   for _ in $(seq 60); do grep -q "the desktop has the shortcut" "$DATA/vesper.log" && break; sleep 0.5; done; look
-  # the machine has no microphone: the shortcut is what makes Vesper look for one
-  touch "$OUT/talk"; for _ in $(seq 20); do grep -q "No microphone was found" "$DATA/vesper.log" && break; sleep 0.5; done; look
-  check "the shortcut to talk works" 'grep -q "No microphone was found" "$DATA/vesper.log"'
+  # without a microphone Vesper says so instead
+  touch "$OUT/talk"; for _ in $(seq 20); do grep -q "voice session on\|No microphone was found" "$DATA/vesper.log" && break; sleep 0.5; done; look
+  check "the shortcut to talk works" 'grep -q "voice session on\|No microphone was found" "$DATA/vesper.log"'
+  if grep -q "voice session on" "$DATA/vesper.log"; then
+    touch "$OUT/talk"; for _ in $(seq 20); do grep -q "voice session off" "$DATA/vesper.log" && break; sleep 0.5; done
+    check "the same shortcut ends it" 'grep -q "voice session off" "$DATA/vesper.log"'
+  fi
 fi
 look
 check "the app itself stays open" 'kill -0 $APP'
