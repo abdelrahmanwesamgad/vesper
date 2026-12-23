@@ -1350,9 +1350,20 @@ func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
     let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
     return ending && ends.count == 1 && name != "settings" ? ends.first : nil
 }
+/// "Hey Vesper, can you open Safari please?" is "open Safari".
+func withoutManners(_ command: String) -> String {
+    let ends = CharacterSet(charactersIn: " .,!?؟،")
+    var c = command.trimmingCharacters(in: ends)
+    let before = "^((hey|hi|ok|okay)[ ,]+)?(vesper[ ,]+)?((please|can you|could you|would you|will you|just|now|من فضلك|لو سمحت|ممكن)[ ,]+)*"
+    if let r = c.range(of: before, options: [.regularExpression, .caseInsensitive]) { c.removeSubrange(r) }
+    // the end of a search belongs to the search
+    if c.lowercased().hasPrefix("google ") { return c }
+    if let r = c.range(of: "([ ,]+(please|for me|thanks|thank you|now|من فضلك|لو سمحت))+$", options: [.regularExpression, .caseInsensitive]) { c.removeSubrange(r) }
+    return c.trimmingCharacters(in: ends)
+}
 func instant(_ command: String, front: String = NSWorkspace.shared.frontmostApplication?.localizedName ?? "") -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
-    let c = String(command.unicodeScalars.filter { !$0.properties.isBidiControl }).trimmingCharacters(in: CharacterSet(charactersIn: " .!?؟"))
+    let c = withoutManners(String(command.unicodeScalars.filter { !$0.properties.isBidiControl }))
     let low = c.lowercased(), arabic = isArabic(c)
     func act(_ kind: String, _ text: String, _ say: String) -> (Action, String) { (Action(kind: kind, target: 0, text: text, x: 0, y: 0), arabic ? "تم." : say) }
     func rest(_ verbs: [String]) -> String? {
@@ -1365,6 +1376,9 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
         "undo": ("key", "cmd+z"), "undo that": ("key", "cmd+z"), "undo it": ("key", "cmd+z"), "تراجع": ("key", "cmd+z"), "redo": ("key", "cmd+shift+z"), "select all": ("key", "cmd+a"),
         "volume up": ("key", "volumeup"), "turn it up": ("key", "volumeup"), "louder": ("key", "volumeup"), "ارفع الصوت": ("key", "volumeup"),
         "volume down": ("key", "volumedown"), "turn it down": ("key", "volumedown"), "quieter": ("key", "volumedown"), "وطي الصوت": ("key", "volumedown"),
+        "open a new tab": ("key", "cmd+t"), "close this tab": ("key", "cmd+w"), "close the tab": ("key", "cmd+w"),
+        "turn up the volume": ("key", "volumeup"), "turn the volume up": ("key", "volumeup"), "turn down the volume": ("key", "volumedown"), "turn the volume down": ("key", "volumedown"),
+        "mute the sound": ("key", "mute"), "unmute the sound": ("key", "unmute"), "next track": ("key", "nexttrack"), "skip this song": ("key", "nexttrack"), "previous track": ("key", "previoustrack"),
         "mute": ("key", "mute"), "unmute": ("key", "unmute"), "اكتم الصوت": ("key", "mute"),
         "pause": ("key", "playpause"), "pause the music": ("key", "playpause"), "next song": ("key", "nexttrack"), "previous song": ("key", "previoustrack")]
     let windows = ["minimize": "minimize", "minimise": "minimize", "minimize this window": "minimize", "minimize the window": "minimize", "صغر النافذة": "smaller", "كبر النافذة": "bigger",
@@ -1376,7 +1390,8 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
     if let half = low.range(of: "^(put|move|snap) (this|the) window (on|to|in) the (left|right|top|bottom)( half| side)?( of the screen)?$", options: .regularExpression),
        let side = ["left", "right", "top", "bottom"].first(where: { low[half].contains(" the " + $0) }) { return act("window", side, "Done.") }
     if let (kind, text) = fixed[low] { return act(kind, text, "Done.") }
-    let web = ["go back": "cmd+[", "back": "cmd+[", "previous page": "cmd+[", "go back to the previous page": "cmd+[", "ارجع": "cmd+[", "go forward": "cmd+]",
+    let web = ["next tab": "ctrl+tab", "go to the next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab", "go to the previous tab": "ctrl+shift+tab", "reopen the last tab": "cmd+shift+t", "reopen the tab": "cmd+shift+t",
+               "refresh this page": "cmd+r", "reload this page": "cmd+r", "go back": "cmd+[", "back": "cmd+[", "previous page": "cmd+[", "go back to the previous page": "cmd+[", "ارجع": "cmd+[", "go forward": "cmd+]",
                "refresh": "cmd+r", "reload": "cmd+r", "refresh the page": "cmd+r", "reload the page": "cmd+r", "حدث الصفحة": "cmd+r",
                "zoom in": "cmd+=", "zoom out": "cmd+-", "reset the zoom": "cmd+0", "reset zoom": "cmd+0", "كبر الصفحة": "cmd+=", "صغر الصفحة": "cmd+-"]
     if let key = web[low], named(front, browsers) { return act("key", key, "Done.") }
@@ -1392,6 +1407,9 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
     let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
     let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
     if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !low.hasPrefix("switch to ")) { return act("open_app", app, "\(app) is open.") }
+    let sites = ["youtube": "www.youtube.com", "gmail": "mail.google.com", "google": "www.google.com", "wikipedia": "www.wikipedia.org", "github": "github.com", "reddit": "www.reddit.com",
+                 "instagram": "www.instagram.com", "facebook": "www.facebook.com", "netflix": "www.netflix.com", "tiktok": "www.tiktok.com", "linkedin": "www.linkedin.com"]
+    if let site = sites[said.lowercased()], !low.hasPrefix("switch to ") { return act("open_url", "https://" + site, "Opening \(said).") }
     if said.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.(com|org|net|io|ai|sa|dev|co)(/\\S*)?$", options: .regularExpression) != nil {
         return act("open_url", "https://" + said, "Opening \(said).")
     }
@@ -2480,6 +2498,9 @@ func selftest() {
     precondition(stepRisk(pick, "choose Edit > Paste", "Terminal", "") != nil && stepRisk(pick, "choose Script > Tidy", "Notes", "") != nil && isPrivate(["Go", "Recent Folders"]))
     for word in ["Löschen", "Jetzt kaufen", "Nachricht senden", "Supprimer", "Envoyer le message", "Eliminar", "Cerrar sesión", "Comprar ahora", "Excluir", "Lixeira", "Invia", "Svuota il Cestino", "S’abonner"] { precondition(isRisky(word), word) }
     for word in ["Abbrechen", "Annuler", "Cancelar", "Annulla", "Öffnen", "Ouvrir", "Abrir", "Apri", "Speichern", "Donald", "Virgin", "Compare", "Posters"] { precondition(!isRisky(word), word) }
+    precondition(instant("Hey Vesper, can you open Calculator please?")!.0.text == "Calculator" && instant("could you scroll down for me")!.0.kind == "scroll" && instant("من فضلك افتح الحاسبة")!.0.text == "Calculator")
+    precondition(instant("please google gifts for me")!.0.text.hasSuffix("gifts%20for%20me") && instant("open netflix") != nil && instant("can you") == nil && instant("now") == nil && instant("switch to reddit") == nil)
+    precondition(withoutManners("Can you explain this page?") == "explain this page" && withoutManners("nowhere") == "nowhere" && parseKey("ctrl+shift+tab") != nil)
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
