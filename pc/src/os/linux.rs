@@ -2233,23 +2233,20 @@ pub fn open_app(app: &App) -> Result<String, String> {
         if before.app == name {
             return opened;
         }
-        if kde() && ask(1000, async |_| plasma_raise(e).await).is_some() {
-            wait_until(2000, || front().app == name);
-            return opened;
-        }
+        let raised = kde() && ask(1000, async |_| plasma_raise(e).await).is_some();
         // only the desktop itself may raise a window of an app that is open: its switcher does
         let open = gnome() && open_apps().contains(&name);
         let started = match open.then(portal::door) {
             Some(Ok(door)) => !switch_to(&door, &name)?,
             _ => true,
         };
-        if started {
+        if started && !raised {
             start_app(e)?;
         }
         // some apps tell nothing or call themselves something else: then another window than before is in front, and stays
         let other = |now: &Front| (now.id, &now.app) != (before.id, &before.app);
         let mut since = None;
-        let came = wait_until(8000, || {
+        let came = wait_until(if raised { 2000 } else { 8000 }, || {
             let now = front();
             if !started || !other(&now) {
                 since = None;

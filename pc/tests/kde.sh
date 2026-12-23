@@ -125,6 +125,10 @@ check "and another one" 'grep -q "^front app: KWrite" "$OUT/raised2.txt" && [ "$
 check "takes a picture of the screen" 'file -b "$OUT/picture.jpg" | grep -q 1280x800 && same_panel "$OUT/picture.jpg" "$OUT/seen-$SEEN.jpg"'
 "$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
+printf '[General]\ncount=1\nrules=1\n\n[1]\nDescription=no keyboard for it\nwmclass=kcalc\nwmclassmatch=2\nacceptfocus=false\nacceptfocusrule=2\n' > "$XDG_CONFIG_HOME/kwinrulesrc"; kwin /KWin KWin.reconfigure > /dev/null; sleep 1
+"$V" step '{"kind":"open_app","text":"KCalc"}' > "$OUT/behind.txt" 2>&1; look behind
+check "says so when an app does not come to the front" 'grep -q "KCalc did not come to the front" "$OUT/behind.txt"'
+pkill -x kcalc; rm "$XDG_CONFIG_HOME/kwinrulesrc"; kwin /KWin KWin.reconfigure > /dev/null; sleep 1
 
 # with a pretend AI
 check "the app itself stays open" 'kill -0 $APP'
@@ -147,7 +151,7 @@ sleep 18; tell "go through the arrows" 5
 check "and a later command works again" 'grep -q "go through the arrows -> Went through them" "$DATA/vesper.log"'
 kill $APP; sleep 1
 check "the desktop asked only once for each" '[ "$(grep -c "presses Approve" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses OK" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
-for f in monitors asks no person look steps ai app picture editor note-1 clip-1 clip-2 note-2 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows note-3 through tray; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
+for f in monitors asks no person look steps ai app picture editor note-1 clip-1 clip-2 note-2 layout terminal typed calc sum sum-after max max2 large clicked left right other second clicked2 min raised raised2 windows behind note-3 through tray; do echo "=== $f"; head -c 3500 "$OUT/$f.txt" 2> /dev/null; echo; done
 echo "=== log"; cat "$DATA/vesper.log"; echo "=== kwin"; tail -n 60 "$OUT/kwin.txt"
 kill $(jobs -p) 2> /dev/null; pkill -x "kcalc|kwrite|konsole"
 exit $BAD
