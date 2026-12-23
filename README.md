@@ -13,6 +13,7 @@
 - **Writes and draws on your screen**: labels, arrows and sketches when you ask it to point, show or explain.
 - **Asks first** before sending, deleting, buying or overwriting.
 - **Ask about a web page**: it reads the whole page, also what you have not scrolled to ("what does this page say about its rings?").
+- **Work with selected text**: "translate this to French", "explain the selected text". It also answers questions about a whole text document.
 - **Stop any time**: press Esc twice, or tap ⌥Space.
 - **Change your mind midway**: click the bat while it works and type what you want instead. It waits while you type.
 - English and Arabic speech.
@@ -50,7 +51,7 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 ## Safety and privacy
 - Vesper starts Codex with its shell, file, web, plugin and MCP tools switched off, and kills it if it starts a tool anyway. It returns a list of clicks, keys, text and drawings, and Vesper carries them out.
 - Those clicks and keys can still do anything you could do by hand, in any app that is open.
-- Your command, the list of on-screen controls, sometimes a screenshot and, for questions about a web page, text from anywhere on that page go to OpenAI through your Codex account. Don't use it over anything you wouldn't send there.
+- Your command, the list of on-screen controls, the text you have selected, sometimes a screenshot and, for questions about a web page or document, text from anywhere in it go to OpenAI through your Codex account. Don't use it over anything you wouldn't send there.
 - Speech is turned into text by Apple's speech recognition, which may send audio to Apple.
 - Vesper does not click or type while a macOS permission or password pop-up is open. You answer those yourself, also with bypass on.
 - Text on screen is treated as untrusted data, but no defence against planted instructions is perfect.
