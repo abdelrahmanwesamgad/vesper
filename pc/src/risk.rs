@@ -1,11 +1,988 @@
 //! Which steps the user is asked about first.
 use crate::{action::Action, os::{Focus, Front}};
+use regex::Regex;
+use std::sync::OnceLock;
+
+pub const TERMINALS: &[&str] = &[
+    "terminal",
+    "windows terminal",
+    "wt",
+    "powershell",
+    "pwsh",
+    "command prompt",
+    "cmd",
+    "conhost",
+    "wsl",
+    "git bash",
+    "bash",
+    "mintty",
+    "konsole",
+    "gnome-terminal",
+    "ptyxis",
+    "console",
+    "kgx",
+    "xterm",
+    "uxterm",
+    "urxvt",
+    "tilix",
+    "alacritty",
+    "kitty",
+    "wezterm",
+    "ghostty",
+    "xfce terminal",
+    "xfce4-terminal",
+    "terminator",
+    "foot",
+    "rio",
+    "warp",
+    "hyper",
+    "tabby",
+    "iterm",
+    "iterm2",
+    "mate-terminal",
+    "lxterminal",
+    "qterminal",
+    "sakura",
+    "yakuake",
+    "guake",
+];
+
+pub const BROWSERS: &[&str] = &[
+    "chrome",
+    "firefox",
+    "edge",
+    "brave",
+    "opera",
+    "vivaldi",
+    "chromium",
+    "arc",
+    "safari",
+    "orion",
+    "zen",
+    "floorp",
+    "librewolf",
+    "waterfox",
+    "tor browser",
+    "epiphany",
+    "falkon",
+    "midori",
+];
+
+const RISKY_ADMIN_APPS: &[&str] = &[
+    "regedit",
+    "registry editor",
+    "services",
+    "task manager",
+    "taskmgr",
+    "group policy",
+    "disk management",
+    "diskmgmt",
+    "gparted",
+    "software updater",
+    "software updates",
+    "update manager",
+    "software & updates",
+    "windows update",
+    "mintupdate",
+    "pamac",
+    "dnfdragora",
+    "synaptic",
+    "mmc",
+    "microsoft management console",
+];
+
+const FILE_MANAGERS: &[&str] = &[
+    "file explorer",
+    "files",
+    "nautilus",
+    "dolphin",
+    "thunar",
+    "nemo",
+    "caja",
+    "pcmanfm",
+    "pcmanfm-qt",
+    "konqueror",
+    "krusader",
+    "double commander",
+    "total commander",
+    "finder",
+];
+
+const LAUNCHERS: &[&str] = &[
+    "powertoys run",
+    "command palette",
+    "flow launcher",
+    "krunner",
+    "rofi",
+    "wofi",
+    "ulauncher",
+    "albert",
+    "dmenu",
+    "fuzzel",
+    "walker",
+    "raycast",
+    "alfred",
+    "launchbar",
+    "spotlight",
+];
+
+/// Settings pages that cannot grant permissions, change accounts/security, reset or install updates.
+const PLAIN_SETTINGS: &[&str] = &[
+    "settings",
+    "system settings",
+    "appearance",
+    "display",
+    "displays",
+    "sound",
+    "audio",
+    "wallpaper",
+    "background",
+    "personalization",
+    "screen saver",
+    "taskbar",
+    "dock",
+    "desktop & dock",
+    "keyboard",
+    "mouse",
+    "touchpad",
+    "trackpad",
+    "mouse & touchpad",
+    "notifications",
+    "wi-fi",
+    "wi\u{2011}fi",
+    "wifi",
+    "network",
+    "network & internet",
+    "bluetooth",
+    "bluetooth & devices",
+    "battery",
+    "power",
+    "power & battery",
+    "general",
+    "system",
+    "about",
+    "focus",
+    "multitasking",
+    "accessibility",
+    "time & language",
+    "date & time",
+    "gaming",
+    "storage",
+    "printers",
+    "printers & scanners",
+    "color",
+    "colors",
+];
+
+const GUARDED_SETTINGS_WORDS: &[&str] = &[
+    "privacy",
+    "account",
+    "user",
+    "security",
+    "reset",
+    "recovery",
+    "update",
+    "permission",
+    "camera",
+    "microphone",
+    "location",
+    "firewall",
+    "defender",
+    "encryption",
+    "bitlocker",
+    "password",
+    "credential",
+    "sign-in",
+    "passkey",
+    "backup",
+];
+
+const CTRL: u8 = 1;
+const SHIFT: u8 = 2;
+const ALT: u8 = 4;
+const SUPER: u8 = 8;
+
+fn risky_label_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(send|delete|remove|pay|buy|purchase|order|post|publish|submit|transfer|trash|discard|erase|empty|reset|uninstall|checkout|check out|payment|confirm|authorize|approve|allow|log out|sign out|subscribe|unsubscribe|replace|overwrite|format|comment|don['’]t save|reply|donate|reserve|bid|merge|wipe|withdraw|move to bin|run|execute)s?\b|أرسل|اشتر|اطلب|ادفع|مسح|استبدال|إرسال|ارسال|حذف|دفع|شراء|نشر",
+        )
+        .unwrap()
+    })
+}
+
+/// The same in German, French, Spanish, Portuguese and Italian, as buttons say it.
+fn risky_abroad_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        let pattern = [
+            r"senden|absenden|versenden|abschicken|löschen|entfernen|(jetzt )?kaufen|bezahlen|zahlen|zahlungspflichtig|bestellen|veröffentlichen|posten|überweisen|papierkorb|leeren|verwerfen|zurücksetzen|abmelden|kündigen|bestätigen|erlauben|zulassen|ersetzen|überschreiben|antworten|spenden|abonnieren|deinstallieren|ausführen",
+            r"envoyer|supprimer|effacer|retirer|acheter|payer|commander|publier|virer|corbeille|vider|réinitialiser|(se )?déconnecter|résilier|confirmer|autoriser|remplacer|écraser|répondre|s['’]abonner|se désabonner|désinstaller|exécuter|valider",
+            r"enviar|eliminar|borrar|quitar|comprar|pagar|pedir|publicar|transferir|papelera|vaciar|descartar|restablecer|cerrar sesión|confirmar|autorizar|permitir|reemplazar|sobrescribir|responder|donar|suscribirse|desinstalar|ejecutar",
+            r"excluir|apagar|remover|encomendar|lixeira|lixo|esvaziar|redefinir|sair da conta|terminar sessão|substituir|doar|assinar|executar",
+            r"invia|inviare|elimina|eliminare|cancella|rimuovi|acquista|compra|paga|ordina|pubblica|trasferisci|cestino|svuota|scarta|ripristina|esci dall['’]account|conferma|autorizza|consenti|sostituisci|sovrascrivi|rispondi|dona|abbonati|iscriviti|disinstalla|esegui",
+        ]
+        .join("|");
+        Regex::new(&format!(r"(?i)\b({pattern})\b")).unwrap()
+    })
+}
+
+/// Menu items that share, fill in saved passwords, record, print at once or run other programs, on top of is_risky.
+fn risky_menu_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(clear|revert|share|autofill|eject|force quit|services|scripts?|install|update|restart|shut down|power off|end task|burn|import|record|dictation|cast|always open with|connect to server|export browsing data|close all)\b|(?i)print$|(?i)print one copy")
+            .unwrap()
+    })
+}
+
+fn invisible_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"[\p{Cf}\p{Mn}\p{Me}\u{0640}]+").unwrap())
+}
+
+fn camel_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"([a-z])([A-Z])").unwrap())
+}
+
+/// Folds NFKC compatibility forms (fullwidth, math letters, ligatures, Arabic presentation forms) to base chars.
+fn fold_compat(c: char, out: &mut String) {
+    let u = c as u32;
+    match u {
+        0xFF01..=0xFF5E => out.push((u - 0xFEE0) as u8 as char),
+        0x00A0 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000 => out.push(' '),
+        0xFB00 => out.push_str("ff"),
+        0xFB01 => out.push_str("fi"),
+        0xFB02 => out.push_str("fl"),
+        0xFB03 => out.push_str("ffi"),
+        0xFB04 => out.push_str("ffl"),
+        0xFB05 | 0xFB06 => out.push_str("st"),
+        // circled Latin letters
+        0x24B6..=0x24CF => out.push((b'A' + (u - 0x24B6) as u8) as char),
+        0x24D0..=0x24E9 => out.push((b'a' + (u - 0x24D0) as u8) as char),
+        // 13 consecutive 52-letter math blocks (bold, italic, script, fraktur, double-struck, sans, mono)
+        0x1D400..=0x1D6A3 => {
+            let off = (u - 0x1D400) % 52;
+            let base = if off < 26 { b'A' + off as u8 } else { b'a' + (off - 26) as u8 };
+            out.push(base as char);
+        }
+        0x1D7CE..=0x1D7FF => out.push((b'0' + ((u - 0x1D7CE) % 10) as u8) as char),
+        0x210E => out.push('h'),
+        // Cyrillic homoglyphs used to disguise Latin buttons ("Sеnd", "Рау")
+        0x0430 => out.push('a'),
+        0x0435 => out.push('e'),
+        0x043E => out.push('o'),
+        0x0440 => out.push('p'),
+        0x0441 => out.push('c'),
+        0x0443 => out.push('y'),
+        0x0445 => out.push('x'),
+        0x0456 => out.push('i'),
+        0x0410 => out.push('A'),
+        0x0412 => out.push('B'),
+        0x0415 => out.push('E'),
+        0x041A => out.push('K'),
+        0x041C => out.push('M'),
+        0x041D => out.push('H'),
+        0x041E => out.push('O'),
+        0x0420 => out.push('P'),
+        0x0421 => out.push('C'),
+        0x0422 => out.push('T'),
+        0x0425 => out.push('X'),
+        0x0406 => out.push('I'),
+        // Arabic Presentation Forms-B isolated/final/initial/medial glyphs
+        0xFE81..=0xFE82 => out.push('آ'),
+        0xFE83..=0xFE84 => out.push('أ'),
+        0xFE87..=0xFE88 => out.push('إ'),
+        0xFE8D..=0xFE8E => out.push('ا'),
+        0xFE8F..=0xFE92 => out.push('ب'),
+        0xFE93..=0xFE94 => out.push('ة'),
+        0xFE95..=0xFE98 => out.push('ت'),
+        0xFE99..=0xFE9C => out.push('ث'),
+        0xFE9D..=0xFEA0 => out.push('ج'),
+        0xFEA1..=0xFEA4 => out.push('ح'),
+        0xFEA5..=0xFEA8 => out.push('خ'),
+        0xFEA9..=0xFEAA => out.push('د'),
+        0xFEAB..=0xFEAC => out.push('ذ'),
+        0xFEAD..=0xFEAE => out.push('ر'),
+        0xFEAF..=0xFEB0 => out.push('ز'),
+        0xFEB1..=0xFEB4 => out.push('س'),
+        0xFEB5..=0xFEB8 => out.push('ش'),
+        0xFEB9..=0xFEBC => out.push('ص'),
+        0xFEBD..=0xFEC0 => out.push('ض'),
+        0xFEC1..=0xFEC4 => out.push('ط'),
+        0xFEC5..=0xFEC8 => out.push('ظ'),
+        0xFEC9..=0xFECC => out.push('ع'),
+        0xFECD..=0xFED0 => out.push('غ'),
+        0xFED1..=0xFED4 => out.push('ف'),
+        0xFED5..=0xFED8 => out.push('ق'),
+        0xFED9..=0xFEDC => out.push('ك'),
+        0xFEDD..=0xFEE0 => out.push('ل'),
+        0xFEE1..=0xFEE4 => out.push('م'),
+        0xFEE5..=0xFEE8 => out.push('ن'),
+        0xFEE9..=0xFEEC => out.push('ه'),
+        0xFEED..=0xFEEE => out.push('و'),
+        0xFEEF..=0xFEF0 => out.push('ى'),
+        0xFEF1..=0xFEF4 => out.push('ي'),
+        _ => out.push(c),
+    }
+}
+
+/// Recomposes decomposed European/Arabic accents before stripping remaining combining marks.
+fn compose_accent(base: char, mark: char) -> Option<char> {
+    Some(match (base, mark) {
+        ('a', '\u{0300}') => 'à', ('A', '\u{0300}') => 'À',
+        ('a', '\u{0301}') => 'á', ('A', '\u{0301}') => 'Á',
+        ('a', '\u{0302}') => 'â', ('A', '\u{0302}') => 'Â',
+        ('a', '\u{0303}') => 'ã', ('A', '\u{0303}') => 'Ã',
+        ('a', '\u{0308}') => 'ä', ('A', '\u{0308}') => 'Ä',
+        ('e', '\u{0300}') => 'è', ('E', '\u{0300}') => 'È',
+        ('e', '\u{0301}') => 'é', ('E', '\u{0301}') => 'É',
+        ('e', '\u{0302}') => 'ê', ('E', '\u{0302}') => 'Ê',
+        ('e', '\u{0308}') => 'ë', ('E', '\u{0308}') => 'Ë',
+        ('i', '\u{0300}') => 'ì', ('I', '\u{0300}') => 'Ì',
+        ('i', '\u{0301}') => 'í', ('I', '\u{0301}') => 'Í',
+        ('i', '\u{0302}') => 'î', ('I', '\u{0302}') => 'Î',
+        ('i', '\u{0308}') => 'ï', ('I', '\u{0308}') => 'Ï',
+        ('o', '\u{0300}') => 'ò', ('O', '\u{0300}') => 'Ò',
+        ('o', '\u{0301}') => 'ó', ('O', '\u{0301}') => 'Ó',
+        ('o', '\u{0302}') => 'ô', ('O', '\u{0302}') => 'Ô',
+        ('o', '\u{0303}') => 'õ', ('O', '\u{0303}') => 'Õ',
+        ('o', '\u{0308}') => 'ö', ('O', '\u{0308}') => 'Ö',
+        ('u', '\u{0300}') => 'ù', ('U', '\u{0300}') => 'Ù',
+        ('u', '\u{0301}') => 'ú', ('U', '\u{0301}') => 'Ú',
+        ('u', '\u{0302}') => 'û', ('U', '\u{0302}') => 'Û',
+        ('u', '\u{0308}') => 'ü', ('U', '\u{0308}') => 'Ü',
+        ('c', '\u{0327}') => 'ç', ('C', '\u{0327}') => 'Ç',
+        ('n', '\u{0303}') => 'ñ', ('N', '\u{0303}') => 'Ñ',
+        ('ا', '\u{0653}') => 'آ',
+        ('ا', '\u{0654}') => 'أ',
+        ('ا', '\u{0655}') => 'إ',
+        _ => return None,
+    })
+}
+
+fn visible_label(label: &str) -> String {
+    let mut folded = String::with_capacity(label.len());
+    for c in label.chars() {
+        // drop format chars first so an invisible char cannot split a base letter from its accent
+        if matches!(c, '\u{0640}' | '\u{00AD}' | '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}') {
+            continue;
+        }
+        if let Some(prev) = folded.chars().last()
+            && let Some(composed) = compose_accent(prev, c)
+        {
+            folded.pop();
+            folded.push(composed);
+            continue;
+        }
+        fold_compat(c, &mut folded);
+    }
+    invisible_re().replace_all(&folded, "").into_owned()
+}
 
 /// "Delete", "Send", "Jetzt kaufen", …: words on buttons, in seven languages.
-pub fn is_risky(_label: &str) -> bool {
-    true
+pub fn is_risky(label: &str) -> bool {
+    // what the eye reads: no invisible characters, "deleteAccount" and "delete_account" as words
+    let seen = visible_label(label);
+    let underscored = seen.replace('_', " ");
+    let words = camel_re().replace_all(&underscored, "$1 $2");
+    [seen.as_str(), words.as_ref()]
+        .into_iter()
+        .any(|text| risky_label_re().is_match(text) || risky_abroad_re().is_match(text))
 }
+
+/// Whole words or whole phrases: "Archive Utility" is not Arc; "cmd.exe" is cmd.
+pub fn named(app: &str, list: &[&str]) -> bool {
+    let low = app.to_lowercase();
+    let words: Vec<&str> = low
+        .split_whitespace()
+        .map(|w| w.strip_suffix(".exe").unwrap_or(w))
+        .collect();
+    list.iter().any(|&entry| {
+        if !entry.contains(' ') {
+            words.contains(&entry)
+        } else {
+            let parts: Vec<&str> = entry.split_whitespace().collect();
+            !parts.is_empty() && words.windows(parts.len()).any(|w| w == parts.as_slice())
+        }
+    })
+}
+
+pub fn is_terminal(app: &str) -> bool {
+    named(app, TERMINALS)
+}
+
+pub fn is_browser(app: &str) -> bool {
+    named(app, BROWSERS)
+}
+
+fn is_file_manager(app: &str) -> bool {
+    if named(app, &["internet explorer"]) {
+        return false;
+    }
+    let low = app.trim().to_lowercase();
+    let base = low.strip_suffix(".exe").unwrap_or(&low);
+    base == "explorer" || named(app, FILE_MANAGERS)
+}
+
+fn is_desktop(front: &Front) -> bool {
+    let app = front.app.trim().to_lowercase();
+    let win = front.window.trim().to_lowercase();
+    (app.is_empty() && win.is_empty()) || app == "desktop" || win == "program manager"
+}
+
+fn is_run_box(front: &Front) -> bool {
+    if is_browser(&front.app) {
+        return false;
+    }
+    let app = front.app.trim().to_lowercase();
+    let win = front.window.trim().to_lowercase();
+    matches!(app.as_str(), "run" | "run a command" | "run command")
+        || matches!(win.as_str(), "run" | "run a command" | "run command")
+}
+
+/// Terminals plus Run box, Registry Editor, Services, Task Manager, Group Policy, Disk Management, GParted, updaters.
+pub fn is_risky_place(front: &Front) -> bool {
+    if is_terminal(&front.app) || is_run_box(front) || named(&front.app, RISKY_ADMIN_APPS) {
+        return true;
+    }
+    // MMC tools ("Services", "Disk Management", "Group Policy") often report their name only in the window title
+    !is_browser(&front.app) && named(&front.window, RISKY_ADMIN_APPS)
+}
+
+fn is_launcher(front: &Front) -> bool {
+    let app = front.app.trim().to_lowercase();
+    let base = app.strip_suffix(".exe").unwrap_or(&app);
+    matches!(base, "start" | "start menu" | "search" | "searchhost" | "windows search")
+        || named(&front.app, LAUNCHERS)
+}
+
+fn is_settings_app(app: &str) -> bool {
+    let low = app.trim().to_lowercase();
+    let base = low.strip_suffix(".exe").unwrap_or(&low);
+    matches!(
+        base,
+        "settings"
+            | "system settings"
+            | "systemsettings"
+            | "gnome settings"
+            | "gnome-control-center"
+            | "control panel"
+            | "control center"
+            | "settings manager"
+            | "xfce4-settings-manager"
+            | "cinnamon settings"
+            | "windows security"
+    )
+}
+
+/// Settings pages about privacy, accounts, security, reset, updates (or unknown/non-English titles) are guarded.
+pub fn guards_privacy(app: &str, window: &str) -> bool {
+    if !is_settings_app(app) {
+        return false;
+    }
+    if app.trim().eq_ignore_ascii_case("windows security") {
+        return true;
+    }
+    let raw = window.trim();
+    if raw.is_empty() {
+        return true;
+    }
+    let low = raw.to_lowercase();
+    let mut page = low.as_str();
+    for sep in [" — ", " – ", " - "] {
+        if let Some((a, b)) = page.split_once(sep) {
+            if matches!(a, "settings" | "system settings") {
+                page = b.trim();
+                break;
+            }
+            if matches!(b, "settings" | "system settings") {
+                page = a.trim();
+                break;
+            }
+        }
+    }
+    if GUARDED_SETTINGS_WORDS.iter().any(|w| page.contains(w)) {
+        return true;
+    }
+    !PLAIN_SETTINGS.contains(&page)
+}
+
+/// Parses a shortcut like "ctrl+shift+n", "alt+f4", "Return", "Shift + 3".
+fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
+    let mut plain: String = combo
+        .to_lowercase()
+        .chars()
+        .filter(|c| *c != ' ' && *c != '_')
+        .collect();
+    plain = plain.replace("arrow", "");
+    if plain.ends_with("++") {
+        plain.pop();
+        plain.push('=');
+    }
+    if plain.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<&str> = plain.split('+').collect();
+    // "+" alone must fail
+    let last = parts.pop()?;
+    let key = match last {
+        "a" => "a", "b" => "b", "c" => "c", "d" => "d", "e" => "e", "f" => "f", "g" => "g",
+        "h" => "h", "i" => "i", "j" => "j", "k" => "k", "l" => "l", "m" => "m", "n" => "n",
+        "o" => "o", "p" => "p", "q" => "q", "r" => "r", "s" => "s", "t" => "t", "u" => "u",
+        "v" => "v", "w" => "w", "x" => "x", "y" => "y", "z" => "z",
+        "0" => "0", "1" => "1", "2" => "2", "3" => "3", "4" => "4", "5" => "5", "6" => "6",
+        "7" => "7", "8" => "8", "9" => "9",
+        "," | "comma" => ",", "." | "period" => ".", "/" | "slash" => "/",
+        "=" | "plus" | "equal" | "equals" => "=", "-" | "minus" => "-",
+        "[" => "[", "]" => "]", ";" => ";", "'" => "'", "\\" => "\\", "`" => "`",
+        "return" | "enter" => "return",
+        "tab" => "tab",
+        "space" => "space",
+        "backspace" => "backspace",
+        "delete" | "del" | "forwarddelete" => "delete",
+        "esc" | "escape" => "esc",
+        "left" => "left", "right" => "right", "up" => "up", "down" => "down",
+        "pageup" => "pageup", "pagedown" => "pagedown", "home" => "home", "end" => "end",
+        "f1" => "f1", "f2" => "f2", "f3" => "f3", "f4" => "f4", "f5" => "f5", "f6" => "f6",
+        "f7" => "f7", "f8" => "f8", "f9" => "f9", "f10" => "f10", "f11" => "f11", "f12" => "f12",
+        _ => return None,
+    };
+    let mut flags = 0u8;
+    for m in parts {
+        match m {
+            // models trained on Macs still write cmd; OS maps it to Ctrl
+            "ctrl" | "control" | "cmd" | "command" => flags |= CTRL,
+            "shift" => flags |= SHIFT,
+            "alt" | "option" | "opt" => flags |= ALT,
+            "win" | "windows" | "super" | "meta" => flags |= SUPER,
+            _ => return None,
+        }
+    }
+    Some((key, flags))
+}
+
+/// One kind of line break, and no control characters: they act like keys (Return, Delete) in some apps.
+pub fn plain_text(s: &str) -> String {
+    let mut out = s.replace("\r\n", "\n");
+    for c in ['\r', '\u{2028}', '\u{2029}', '\u{0085}', '\u{000B}', '\u{000C}'] {
+        out = out.replace(c, "\n");
+    }
+    out.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect()
+}
+
+/// In a chat or mail app Return (or Ctrl+Enter) sends, with no "Send" button being clicked.
+pub fn key_sends(key: &str, app: &str, window: &str) -> bool {
+    let Some((code, flags)) = parse_key(key) else { return false };
+    if code != "return" {
+        return false;
+    }
+    if flags & CTRL != 0 {
+        return true;
+    }
+    if flags & (SHIFT | ALT) != 0 {
+        return false; // new line
+    }
+    let name = app.to_lowercase();
+    let place = format!("{name} {}", window.to_lowercase());
+    const CHATS: &[&str] = &[
+        "whatsapp",
+        "telegram",
+        "slack",
+        "discord",
+        "messenger",
+        "instagram",
+        "viber",
+        "wechat",
+        "mattermost",
+        "google chat",
+        "element",
+        "zulip",
+    ];
+    // everyday words in a page title ("Signal processing"): check app name only
+    const APP_ONLY: &[&str] = &["messages", "signal", "teams", "skype", "zoom"];
+    CHATS.iter().any(|w| place.contains(w)) || APP_ONLY.iter().any(|w| name.contains(w))
+}
+
+/// What a key would do that the user must allow first; None if nothing.
+pub fn key_risk(text: &str, front: &Front, focus: &Focus) -> Option<String> {
+    let key = if text == " " {
+        "space"
+    } else if plain_text(text).contains('\n') {
+        "return"
+    } else {
+        text
+    };
+    let parsed = parse_key(key);
+    let browser = is_browser(&front.app);
+    let hash = key == "#" || parsed == Some(("3", SHIFT));
+    let writing = focus.writing;
+    if browser && !writing && hash {
+        return Some(format!("press {key} in {} (deletes in some mail pages)", front.app));
+    }
+    let (code, flags) = parsed?;
+    if key_sends(key, &front.app, &front.window) {
+        return Some(format!("send with Return in {}", front.app));
+    }
+    let app_low = front.app.to_lowercase();
+    let win_low = front.window.to_lowercase();
+    if code == "s" && flags == ALT && (app_low.contains("outlook") || win_low.contains("outlook")) {
+        return Some("send this mail".into());
+    }
+    if code == "d" && flags & (CTRL | SHIFT) == (CTRL | SHIFT) && app_low == "mail" {
+        return Some("send this mail".into());
+    }
+    if code == "q" && flags & (CTRL | SHIFT) == (CTRL | SHIFT) {
+        return Some("log out".into());
+    }
+    if matches!(code, "delete" | "backspace") && flags & (CTRL | ALT) == (CTRL | ALT) {
+        return Some("log out".into());
+    }
+    if code == "f4" && flags == ALT && is_desktop(front) {
+        return Some("shut down or log out".into());
+    }
+    if (code == "r" && flags & SUPER != 0) || (code == "f2" && flags == ALT) {
+        return Some("open the Run box".into());
+    }
+    if code == "x" && flags & SUPER != 0 {
+        return Some("open the system menu".into());
+    }
+    if (is_risky_place(front) || focus.label.to_lowercase().contains("terminal"))
+        && (code == "return" || (flags & CTRL != 0 && matches!(code, "j" | "m" | "o")))
+    {
+        return Some(format!("run this in {}", front.app));
+    }
+    if code == "return" && is_launcher(front) {
+        return Some(format!("press Return in {}", front.app));
+    }
+    if ((code == "f5" && flags == 0) || (code == "r" && flags == CTRL))
+        && named(&front.app, &["powershell ise", "script editor", "shortcuts"])
+    {
+        return Some(format!("run this in {}", front.app));
+    }
+    // a search box is a single line; a bigger box in a page is a post, a comment or a message
+    let role_low = focus.role.to_lowercase();
+    let is_text_area = matches!(role_low.as_str(), "textarea" | "axtextarea" | "text area")
+        || (writing && role_low == "document");
+    if code == "return"
+        && browser
+        && (is_text_area || (writing && (is_risky(&front.window) || is_risky(&focus.label))))
+    {
+        return Some(format!("press Return in “{}”", front.window));
+    }
+    if matches!(code, "return" | "space") && !writing && is_risky(&focus.label) {
+        return Some(format!("press “{}”", focus.label));
+    }
+    let fm = is_file_manager(&front.app);
+    if (code == "delete" && (!writing || (fm && flags & SHIFT != 0)))
+        || (code == "backspace" && !writing)
+        || (code == "d" && flags & CTRL != 0 && fm)
+    {
+        return Some(format!("delete the selection in {}", front.app));
+    }
+    None
+}
+
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(inner) = hostport.strip_prefix('[') {
+        inner.split(']').next()?
+    } else {
+        hostport.split(':').next()?
+    };
+    if host.is_empty() { None } else { Some(host.to_lowercase()) }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 3])
+            && let Ok(byte) = u8::from_str_radix(hex, 16)
+        {
+            out.push(byte);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
+fn prefix_chars(s: &str, max: usize) -> &str {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    }
+}
+
 /// Why this step needs the user's yes, in words for the question; None = go ahead. `step` is what it will do ("click “Send”").
-pub fn step_risk(_a: &Action, step: &str, _front: &Front, _focus: &Focus) -> Option<String> {
-    Some(step.into())
+pub fn step_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option<String> {
+    if matches!(a.kind.as_str(), "click" | "click_xy" | "key" | "type" | "menu")
+        && guards_privacy(&front.app, &front.window)
+    {
+        let where_ = if front.window.is_empty() { &front.app } else { &front.window };
+        return Some(format!("{step} in {where_}"));
+    }
+    match a.kind.as_str() {
+        "click" => is_risky(step).then(|| step.to_owned()),
+        "click_xy" => {
+            if step.starts_with("click at ") {
+                Some(format!("{step} (this app does not say what is there)"))
+            } else if is_risky(step) {
+                Some(step.to_owned())
+            } else {
+                None
+            }
+        }
+        "open_url" => {
+            // some links act just by being opened; a search for "delete" does not
+            let host = url_host(&a.text)?;
+            let search = ["google.", "bing.", "duckduckgo.", "youtube.", "wikipedia."]
+                .iter()
+                .any(|s| host.contains(s));
+            let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "0.0.0.0" | "::1")
+                || host.ends_with(".local")
+                || host.starts_with("192.168.")
+                || host.starts_with("10.");
+            if local || (!search && is_risky(&percent_decode(&a.text))) {
+                Some(format!("open {}", prefix_chars(&a.text, 300)))
+            } else {
+                None
+            }
+        }
+        "menu" => {
+            // the first name is the menu itself, and one is called Format
+            let names: Vec<&str> = step.split(" > ").collect();
+            let first = names.first().copied().unwrap_or("");
+            let rest = if names.len() > 1 { names[1..].join(" > ") } else { String::new() };
+            let risky = is_risky(&rest) || risky_menu_re().is_match(step);
+            let runs = is_risky_place(front)
+                || matches!(first, "choose Script" | "choose Run" | "choose Product" | "choose Debug" | "choose Shell");
+            if risky || runs { Some(step.to_owned()) } else { None }
+        }
+        "key" => key_risk(&a.text, front, focus),
+        "type" => {
+            if focus.secret {
+                return Some("type into a password field".into());
+            }
+            let line = plain_text(&a.text).contains('\n');
+            if line && (is_risky_place(front) || focus.label.to_lowercase().contains("terminal")) {
+                return Some(format!("run this in {}: {}", front.app, prefix_chars(&a.text, 200)));
+            }
+            // in a browser outside a text field, letters are shortcuts (# deletes in Gmail)
+            if !focus.writing && is_browser(&front.app) {
+                return Some(format!("press keys on this page, outside a text field: {}", prefix_chars(&a.text, 200)));
+            }
+            if !focus.writing && is_risky(&focus.label) && (line || a.text.contains(' ')) {
+                return Some(format!("press “{}”", focus.label));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn front(app: &str, window: &str) -> Front {
+        Front { app: app.into(), window: window.into(), ..Default::default() }
+    }
+
+    fn focus(role: &str, label: &str, writing: bool) -> Focus {
+        Focus { role: role.into(), label: label.into(), writing, secret: false }
+    }
+
+    #[test]
+    fn risky_labels_and_invisible_lookalikes() {
+        assert!(is_risky("Send message"));
+        assert!(is_risky("حذف الكل"));
+        assert!(!is_risky("Sender settings"));
+        assert!(!is_risky("New note"));
+
+        for word in [
+            "Löschen", "Jetzt kaufen", "Nachricht senden", "Supprimer", "Envoyer le message",
+            "Eliminar", "Cerrar sesión", "Comprar ahora", "Excluir", "Lixeira", "Invia",
+            "Svuota il Cestino", "S’abonner",
+        ] {
+            assert!(is_risky(word), "{word}");
+        }
+        for word in [
+            "Abbrechen", "Annuler", "Cancelar", "Annulla", "Öffnen", "Ouvrir", "Abrir",
+            "Apri", "Speichern", "Donald", "Virgin", "Compare", "Posters",
+        ] {
+            assert!(!is_risky(word), "{word}");
+        }
+
+        // invisible chars, camelCase, snake_case, diacritics, fullwidth, math bold, NFD
+        assert!(is_risky("Se\u{200b}nd"));
+        assert!(is_risky("deleteAccount"));
+        assert!(is_risky("delete_all"));
+        assert!(is_risky("PlaceOrder"));
+        assert!(!is_risky("Reading list"));
+        assert!(!is_risky("Allowance"));
+        assert!(is_risky("Payments"));
+        assert!(is_risky("حَذْف"));
+        assert!(is_risky("De\u{34f}lete"));
+        assert!(is_risky("Move to Bin"));
+        assert!(!is_risky("All Clear"));
+        assert!(!is_risky("Running shoes"));
+        assert!(!is_risky("Forward"));
+        assert!(is_risky("Ｓｅｎｄ"));
+        assert!(is_risky("𝐒𝐞𝐧𝐝"));
+        assert!(is_risky("S\u{0435}nd")); // Cyrillic е
+        assert!(is_risky("Lo\u{0308}schen"));
+        assert!(is_risky("Lo\u{200b}\u{0308}schen"));
+        assert!(is_risky("حـذف")); // tatweel
+        assert!(parse_key("ctrl++") == Some(("=", CTRL)));
+        assert!(parse_key("ctrl+plus") == Some(("=", CTRL)));
+        assert!(parse_key("+").is_none());
+        assert!(parse_key("ctrl+").is_none());
+        assert!(parse_key("hyper+n").is_none());
+        assert!(parse_key("banana").is_none());
+    }
+
+    #[test]
+    fn settings_privacy_guard() {
+        assert!(guards_privacy("Settings", "Privacy & Security"));
+        assert!(guards_privacy("Settings", "Accounts"));
+        assert!(guards_privacy("Settings", "Windows Security"));
+        assert!(guards_privacy("Settings", "Reset this PC"));
+        assert!(guards_privacy("Settings", "Windows Update"));
+        assert!(guards_privacy("Settings", "Updates"));
+        assert!(guards_privacy("Settings", "Camera"));
+        assert!(guards_privacy("Settings", "المظهر"));
+        assert!(guards_privacy("Settings", ""));
+        assert!(guards_privacy("System Settings", "Privacy — System Settings"));
+        assert!(guards_privacy("Windows Security", "Virus & threat protection"));
+
+        assert!(!guards_privacy("Settings", "Appearance"));
+        assert!(!guards_privacy("Settings", "Sound"));
+        assert!(!guards_privacy("Settings", "Display"));
+        assert!(!guards_privacy("Settings", "Wi-Fi"));
+        assert!(!guards_privacy("Settings", "Bluetooth"));
+        assert!(!guards_privacy("Settings", "Battery"));
+        assert!(!guards_privacy("System Settings", "Display — System Settings"));
+        assert!(!guards_privacy("Notepad", "Privacy & Security"));
+    }
+
+    #[test]
+    fn key_sends_and_key_risks() {
+        assert!(key_sends(" Return ", "WhatsApp", ""));
+        assert!(key_sends("ctrl + enter", "Outlook", ""));
+        assert!(key_sends("ctrl+return", "Thunderbird", ""));
+        assert!(!key_sends("shift+return", "Slack", ""));
+        assert!(key_sends("return", "WhatsApp", ""));
+        assert!(key_sends("Return", "Google Chrome", "WhatsApp Web"));
+        assert!(!key_sends("return", "Google Chrome", "YouTube"));
+        assert!(!key_sends("tab", "Slack", ""));
+        assert!(!key_sends("return", "Google Chrome", "Signal processing"));
+
+        let text = focus("TextArea", "", true);
+        let edit = focus("edit", "", true);
+        let list = focus("list item", "", false);
+
+        // file manager delete & shift+delete
+        assert!(key_risk("delete", &front("File Explorer", ""), &list).is_some());
+        assert!(key_risk("shift+delete", &front("File Explorer", ""), &text).is_some());
+        assert!(key_risk("delete", &front("Files", ""), &list).is_some());
+        assert!(key_risk("shift+delete", &front("Dolphin", ""), &text).is_some());
+        assert!(key_risk("delete", &front("Outlook", ""), &list).is_some());
+        assert!(key_risk("delete", &front("Notepad", ""), &edit).is_none());
+        assert!(key_risk("ctrl+c", &front("File Explorer", ""), &list).is_none());
+
+        // alt+f4 and ctrl+w behave like cmd+q / cmd+w: allowed in normal apps, alt+f4 asks on desktop
+        assert!(key_risk("ctrl+w", &front("Google Chrome", ""), &list).is_none());
+        assert!(key_risk("alt+f4", &front("Notepad", ""), &edit).is_none());
+        assert!(key_risk("alt+f4", &front("Desktop", ""), &list).is_some());
+        assert!(key_risk("alt+f4", &front("File Explorer", "Program Manager"), &list).is_some());
+
+        // terminals & risky places
+        for app in [
+            "Windows Terminal", "PowerShell", "Command Prompt", "cmd.exe", "WSL", "Git Bash",
+            "Konsole", "gnome-terminal", "Ptyxis", "Console", "xterm", "Tilix", "Alacritty",
+            "Kitty", "WezTerm", "Ghostty", "Xfce Terminal", "Terminator", "Registry Editor",
+            "regedit", "Task Manager", "GParted", "Software Updater",
+        ] {
+            assert!(key_risk("return", &front(app, ""), &text).is_some(), "{app}");
+            assert!(key_risk("ctrl+j", &front(app, ""), &text).is_some(), "ctrl+j in {app}");
+        }
+        assert!(key_risk("return", &front("Microsoft Management Console", "Services"), &list).is_some());
+        assert!(key_risk("return", &front("Microsoft Management Console", "Local Group Policy Editor"), &list).is_some());
+        assert!(key_risk("return", &front("Microsoft Management Console", "Disk Management"), &list).is_some());
+        assert!(key_risk("return", &front("File Explorer", "Run"), &edit).is_some());
+        assert!(key_risk("win+r", &front("Notepad", ""), &edit).is_some());
+        assert!(key_risk("super+r", &front("Text Editor", ""), &edit).is_some());
+        assert!(key_risk("return", &front("Notepad", ""), &edit).is_none());
+        assert!(key_risk("\n", &front("Windows Terminal", ""), &text).is_some());
+        assert!(key_risk("return", &front("Code", ""), &focus("edit", "Terminal 1, bash", true)).is_some());
+
+        // browser, buttons, mail, log out, launchers
+        assert!(key_risk("space", &front("Google Chrome", ""), &focus("button", "Pay now", false)).is_some());
+        assert!(key_risk(" ", &front("Google Chrome", ""), &focus("button", "Pay now", false)).is_some());
+        assert!(key_risk("space", &front("Google Chrome", ""), &text).is_none());
+        assert!(key_risk("alt+s", &front("Outlook", ""), &text).is_some());
+        assert!(key_risk("ctrl+shift+return", &front("Thunderbird", ""), &text).is_some());
+        assert!(key_risk("ctrl+shift+alt+q", &front("File Explorer", ""), &list).is_some());
+        assert!(key_risk("ctrl+alt+delete", &front("Notepad", ""), &edit).is_some());
+        assert!(key_risk("#", &front("Google Chrome", "Inbox"), &list).is_some());
+        assert!(key_risk("Shift + 3", &front("Google Chrome", "Inbox"), &list).is_some());
+        assert!(key_risk("return", &front("Google Chrome", "New post"), &text).is_some());
+        assert!(key_risk("return", &front("Google Chrome", "Google"), &focus("ComboBox", "", true)).is_none());
+        assert!(key_risk("return", &front("Google Chrome", "Payment"), &edit).is_some());
+        assert!(key_risk("return", &front("PowerToys Run", ""), &edit).is_some());
+        assert!(key_risk("return", &front("KRunner", ""), &edit).is_some());
+        assert!(key_risk("return", &front("Archive Utility", ""), &text).is_none());
+    }
+
+    #[test]
+    fn step_risks_and_plain_text() {
+        assert_eq!(plain_text("a\r\nb\rc\u{2028}d\u{3}\u{8}\u{7f}\te 👩‍👩‍👧 مرحبا"), "a\nb\nc\nd\te 👩‍👩‍👧 مرحبا");
+
+        let click = Action::new("click", "");
+        assert_eq!(step_risk(&click, "click “Delete all”", &front("Notepad", ""), &Focus::default()).as_deref(), Some("click “Delete all”"));
+        assert!(step_risk(&click, "click “Bold”", &front("Notepad", ""), &Focus::default()).is_none());
+        assert!(step_risk(&click, "click “Bold”", &front("Settings", "Privacy & Security"), &Focus::default()).is_some());
+
+        let xy = Action::new("click_xy", "");
+        assert!(step_risk(&xy, "click at 5, 6", &front("Figma", ""), &Focus::default()).is_some());
+        assert!(step_risk(&xy, "click “Bold”", &front("Figma", ""), &Focus::default()).is_none());
+
+        let pick = Action::new("menu", "");
+        assert!(step_risk(&pick, "choose Format > Wrap to Page", &front("Notepad", ""), &Focus::default()).is_none());
+        assert!(step_risk(&pick, "choose File > Move to Trash", &front("Files", ""), &Focus::default()).is_some());
+        for item in [
+            "choose Chrome > Clear History…",
+            "choose File > Share > Mail",
+            "choose Edit > AutoFill > Passwords…",
+            "choose File > Print",
+            "choose Notepad > Services > Run",
+        ] {
+            assert!(step_risk(&pick, item, &front("Google Chrome", ""), &Focus::default()).is_some(), "{item}");
+        }
+        assert!(step_risk(&pick, "choose File > Print…", &front("Google Chrome", ""), &Focus::default()).is_none());
+        assert!(step_risk(&pick, "choose View > as List", &front("Files", ""), &Focus::default()).is_none());
+        assert!(step_risk(&pick, "choose Edit > Paste", &front("Windows Terminal", ""), &Focus::default()).is_some());
+        assert!(step_risk(&pick, "choose Script > Tidy", &front("Notepad", ""), &Focus::default()).is_some());
+
+        assert!(step_risk(&Action::new("type", "ls\n"), "", &front("Windows Terminal", ""), &Focus::default()).is_some());
+        assert!(step_risk(&Action::new("type", "ls"), "", &front("Windows Terminal", ""), &Focus::default()).is_none());
+        assert!(step_risk(&Action::new("type", "j"), "", &front("Google Chrome", ""), &focus("document", "", false)).is_some());
+        assert!(step_risk(&Action::new("type", "hello"), "", &front("Google Chrome", ""), &focus("edit", "", true)).is_none());
+
+        assert!(step_risk(&Action::new("open_url", "https://x.com/unsubscribe?confirm=1"), "", &front("Google Chrome", ""), &Focus::default()).is_some());
+        assert!(step_risk(&Action::new("open_url", "http://localhost:3000/x"), "", &front("Google Chrome", ""), &Focus::default()).is_some());
+        assert!(step_risk(&Action::new("open_url", "https://www.google.com/search?q=delete+files"), "", &front("Google Chrome", ""), &Focus::default()).is_none());
+        assert!(step_risk(&Action::new("open_url", "https://en.wikipedia.org/wiki/Cairn"), "", &front("Google Chrome", ""), &Focus::default()).is_none());
+    }
 }

@@ -1,5 +1,13 @@
 //! One command from the words to the answer: run() of the Mac app.
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+use crate::action::Action;
+use crate::ai::{self, Planner, Talk};
+use crate::canvas::Canvas;
+use crate::os::{self, Display, Element, Front, Rect, Screen};
+use regex::Regex;
+use std::io::Write;
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, Ordering}};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<AtomicBool>);
@@ -13,8 +21,44 @@ impl Cancel {
     }
 }
 
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A plan started before the user has finished speaking: nothing is done on the screen until `decide(true)`.
-pub struct Gate;
+pub struct Gate {
+    pub command: String,
+    verdict: Mutex<Option<bool>>,
+    decided: Condvar,
+}
+
+impl Gate {
+    pub fn new(command: &str) -> Gate {
+        Gate { command: command.into(), verdict: Mutex::new(None), decided: Condvar::new() }
+    }
+    /// The first decision wins.
+    pub fn decide(&self, ok: bool) {
+        lock(&self.verdict).get_or_insert(ok);
+        self.decided.notify_all();
+    }
+    /// true only if the plan may act: not dropped, not expired, not already finished.
+    pub fn accept(&self) -> bool {
+        self.decide(true);
+        *lock(&self.verdict) == Some(true)
+    }
+    /// The worker is done. A plan nobody approved by now never will be. true = its result counts.
+    pub fn finish(&self) -> bool {
+        self.decide(false);
+        *lock(&self.verdict) == Some(true)
+    }
+    pub fn dropped(&self) -> bool {
+        *lock(&self.verdict) == Some(false)
+    }
+    pub fn wait(&self) -> bool {
+        let (mut verdict, _) = self.decided.wait_timeout_while(lock(&self.verdict), Duration::from_secs(40), |v| v.is_none()).unwrap_or_else(|e| e.into_inner());
+        *verdict.get_or_insert(false)
+    }
+}
 
 /// What run() shows and asks. The app and the tests implement it.
 pub trait Stage: Sync {
@@ -30,9 +74,1292 @@ pub trait Stage: Sync {
     fn drafting(&self) -> bool;
 }
 
-/// Returns the answer for the user, "…" for talk that was not meant for Vesper, "" when `gate` was dropped.
-pub fn run(_command: &str, _cancel: &Cancel, _gate: Option<&Gate>, _stage: &dyn Stage) -> String {
-    String::new()
-}
+/// Things the user said while a command was running.
+static INBOX: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Earlier commands, so "now close it" works.
+static MEMORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Names on the screen at the last look.
+static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// Something the user said while a command runs; the running plan takes it in.
-pub fn add(_words: &str) {}
+pub fn add(words: &str) {
+    lock(&INBOX).push(words.into());
+}
+/// What was said too late for the command that just ended: it is the next one.
+pub fn take() -> Vec<String> {
+    std::mem::take(&mut *lock(&INBOX))
+}
+fn said_more() -> bool {
+    !lock(&INBOX).is_empty()
+}
+/// For the speech recogniser, so that a name on the screen is not heard as a common word.
+pub fn screen_names() -> Vec<String> {
+    lock(&NAMES).clone()
+}
+fn names_in<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut good: Vec<String> = vec![];
+    for label in labels {
+        let name = label.split(['|', ',', ':', '(', '“', '”', '"']).map(str::trim).find(|s| !s.is_empty()).unwrap_or("");
+        let starts = name.chars().next().is_some_and(char::is_uppercase) || crate::instant::is_arabic(name);
+        if (1..=3).contains(&name.split_whitespace().count()) && (3..=30).contains(&name.chars().count()) && starts && !name.chars().any(char::is_numeric) && !good.iter().any(|g| g == name) {
+            good.push(name.into());
+            if good.len() == 80 {
+                break;
+            }
+        }
+    }
+    good
+}
+
+fn remember(line: String) {
+    let mut memory = lock(&MEMORY);
+    memory.push(one_line(&line));
+    let old = memory.len().saturating_sub(5);
+    memory.drain(..old);
+}
+
+/// Append a line to vesper.log in the data folder, date and time in UTC.
+pub fn log(line: &str) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE);
+    log_to(&os::data_dir().join("vesper.log"), line);
+}
+fn log_to(path: &std::path::Path, line: &str) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() >= 1_000_000) {
+        let _ = std::fs::rename(path, path.with_extension("old.log"));
+    }
+    let mut open = std::fs::OpenOptions::new();
+    open.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let (year, month, day, _) = date(now.div_euclid(86400));
+    let t = now.rem_euclid(86400);
+    let text = format!("{year}-{month:02}-{day:02} {:02}:{:02}:{:02} {}\n", t / 3600, t / 60 % 60, t % 60, one_line(line));
+    if let Ok(mut f) = open.open(path) {
+        let _ = f.write_all(text.as_bytes());
+    }
+}
+
+/// Year, month, day and weekday (0 = Sunday) of a day counted from 1 January 1970.
+fn date(days: i64) -> (i64, i64, i64, usize) {
+    let z = days + 719_468;
+    let (era, of_era) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march = (5 * of_year + 2) / 153;
+    let (day, month) = (of_year - (153 * march + 2) / 5 + 1, if march < 10 { march + 3 } else { march - 9 });
+    (year_of_era + era * 400 + i64::from(month <= 2), month, day, (days + 4).rem_euclid(7) as usize)
+}
+
+/// Date and time for the prompt, with the offset only: the name of the time zone would tell the city.
+fn clock(utc: i64, offset: i64) -> String {
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let local = utc + offset * 60;
+    let (year, month, day, weekday) = date(local.div_euclid(86400));
+    let t = local.rem_euclid(86400);
+    let sign = if offset < 0 { '-' } else { '+' };
+    let off = offset.abs();
+    format!("{} {day} {} {year}, {:02}:{:02} UTC{sign}{:02}:{:02}", DAYS[weekday], MONTHS[month as usize - 1], t / 3600, t / 60 % 60, off / 60, off % 60)
+}
+fn now_in_words() -> String {
+    // asking starts a program, so not at every step
+    static OFFSET: Mutex<Option<(Instant, i64)>> = Mutex::new(None);
+    let mut kept = lock(&OFFSET);
+    let offset = match *kept {
+        Some((at, offset)) if at.elapsed() < Duration::from_secs(600) => offset,
+        _ => {
+            let offset = utc_offset().unwrap_or(0);
+            *kept = Some((Instant::now(), offset));
+            offset
+        }
+    };
+    clock(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64), offset)
+}
+/// Minutes east of UTC; std cannot tell.
+#[cfg(not(windows))]
+fn utc_offset() -> Option<i64> {
+    let out = std::process::Command::new("date").arg("+%z").output().ok()?;
+    let n: i64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    Some(n / 100 * 60 + n % 100)
+}
+#[cfg(windows)]
+fn utc_offset() -> Option<i64> {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("reg")
+        .args(["query", r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation", "/v", "ActiveTimeBias"])
+        .creation_flags(0x0800_0000) // no console window
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let bias = u32::from_str_radix(text.split_whitespace().last()?.strip_prefix("0x")?, 16).ok()?;
+    Some(-i64::from(bias as i32))
+}
+
+fn newline(c: char) -> bool {
+    matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+/// Labels come from web pages; a line break in one could pass for a line of the prompt.
+fn one_line(s: &str) -> String {
+    s.replace(newline, " ")
+}
+/// The same for text whose line breaks matter: they are written as \n.
+fn shown(s: &str) -> String {
+    s.split(newline).collect::<Vec<_>>().join("\\n")
+}
+/// One kind of line break, and no control characters: they act like keys (Return, Delete) in some apps.
+fn plain_text(s: &str) -> String {
+    s.replace("\r\n", "\n").chars().map(|c| if newline(c) { '\n' } else { c }).filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect()
+}
+fn first(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+fn is_nothing(reply: &str) -> bool {
+    ["…", "...", "-"].contains(&reply.trim())
+}
+pub fn same_words(a: &str, b: &str) -> bool {
+    fn words(s: &str) -> Vec<String> {
+        s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+    }
+    words(a) == words(b)
+}
+
+/// The parts of a text that speak about these words, in their order; the start of the text without words. None if no word is in it.
+fn passages(text: &str, about: &str) -> Option<String> {
+    let mut pieces: Vec<String> = vec![]; // long blocks are cut, so one block cannot take all the room
+    for line in text.split(newline) {
+        let line: Vec<char> = line.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+        pieces.extend(line.chunks(500).map(|c| c.iter().collect::<String>()));
+    }
+    // "moons" also finds "moon", "الحلقات" also "حلقات"; words of one or two letters are in everything
+    fn stem(w: &str) -> String {
+        let n = w.chars().count();
+        if n > 3 && w.ends_with('s') && !w.ends_with("ss") {
+            return w[..w.len() - 1].into();
+        }
+        match w.strip_prefix("ال") {
+            Some(rest) if n > 4 => rest.into(),
+            _ => w.into(),
+        }
+    }
+    let low = about.to_lowercase();
+    let mut want: Vec<String> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 2 || w.chars().next().is_some_and(char::is_numeric)).map(stem).collect();
+    want.sort();
+    want.dedup();
+    let size: Vec<usize> = pieces.iter().map(|p| p.chars().count()).collect();
+    let mut keep = std::collections::BTreeSet::new();
+    let mut room: isize = 6000;
+    let mut add = |i: usize, room: &mut isize| {
+        if i < pieces.len() && size[i] as isize <= *room && keep.insert(i) {
+            *room -= size[i] as isize + 3;
+        }
+    };
+    if about.is_empty() {
+        for (i, n) in size.iter().enumerate() {
+            if *n as isize > room {
+                break;
+            }
+            add(i, &mut room);
+        }
+    } else {
+        let score: Vec<usize> = pieces.iter().map(|p| p.to_lowercase()).map(|p| want.iter().filter(|w| p.contains(w.as_str())).count()).collect();
+        // most words first; the block after it too, since the value of a table row can be a block of its own
+        let mut found: Vec<usize> = (0..pieces.len()).filter(|&i| score[i] > 0).collect();
+        found.sort_by_key(|&i| (std::cmp::Reverse(score[i]), i));
+        for i in found {
+            add(i, &mut room);
+            add(i + 1, &mut room);
+        }
+    }
+    (!keep.is_empty()).then(|| keep.iter().map(|&i| pieces[i].as_str()).collect::<Vec<_>>().join(" / "))
+}
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a fixed pattern")
+}
+
+/// What to look for when a command speaks about the page in front, "" for its start; None if it does not. Reading ahead saves a whole step.
+fn about_page(command: &str) -> Option<String> {
+    static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(open|go to|visit|search|click)\b|افتح|ابحث|اضغط"));
+    static PAGE: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(this|the) (web ?)?(page|article|site|website|post)\b|(هذه|هذي|هاي|هال) ?ال?صفحة|الصفحة|المقال"));
+    static DOCUMENT: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(this|the) (document|text|note|file|pdf|e?mail|message|letter)\b|المستند|النص|الملف"));
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| regex(r"\?|؟|summar|according|لخص|ملخص|^(what|who|when|where|why|how|which|does|is|are)\b"));
+    static SUMMARY: LazyLock<Regex> = LazyLock::new(|| regex(r"summar|\babout\?*$|tl;?dr|لخص|ملخص"));
+    const EMPTY: &str = "this the page web webpage article site website post what does did say says about its it is are was were \
+        who when where why how many much which and for from of on in to a an me tell mention mentions there any \
+        or with write new document do has have that number according textedit list lists text note file will be ماذا هذه هذا الصفحة تقول يقول هل عن ما في من على كم";
+    let low = command.to_lowercase();
+    if ELSEWHERE.is_match(&low) || (!PAGE.is_match(&low) && !(DOCUMENT.is_match(&low) && ASKS.is_match(&low))) {
+        return None; // about a page that is not there yet, or not about one
+    }
+    if SUMMARY.is_match(&low) {
+        return Some(String::new());
+    }
+    let empty: Vec<&str> = EMPTY.split_whitespace().collect();
+    Some(low.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 1 && !empty.contains(w)).collect::<Vec<_>>().join(" "))
+}
+
+/// Which of these links is meant: one with exactly this name, else the shortest that holds it as whole words.
+/// A label can hold several names, "Titan | Titan (moon)".
+fn best_link(name: &str, labels: &[&str]) -> Option<usize> {
+    let plain = |s: &str| one_line(s).trim().to_lowercase();
+    let words = |s: &str| format!(" {} ", s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let (want, have) = (plain(name), labels.iter().map(|l| plain(l)).collect::<Vec<_>>());
+    let wanted = words(&want);
+    if wanted.trim().is_empty() {
+        return None;
+    }
+    let signs = want.contains(['+', '#']); // C++ is not C
+    have.iter().position(|h| h.split(" | ").any(|p| p == want)).or_else(|| {
+        (0..have.len()).filter(|&i| words(&have[i]).contains(&wanted) && (!signs || have[i].contains(&want))).min_by_key(|&i| have[i].chars().count())
+    })
+}
+
+/// The page before, the address asked for and when.
+static OPENING: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
+/// After wait_opening: the site was too slow, the page in front is still the one from before.
+static STALE: AtomicBool = AtomicBool::new(false);
+
+/// Call before opening.
+fn begin_opening(url: &str) {
+    let old = os::web_page().map(|p| p.0).unwrap_or_default();
+    *lock(&OPENING) = Some((old, url.into(), Instant::now()));
+    STALE.store(false, Ordering::SeqCst);
+}
+/// A page that was just opened. Only the next step waits for it, so a command that ends with opening a page answers at once.
+/// true if there was a page to wait for.
+fn wait_opening(stop: &dyn Fn() -> bool) -> bool {
+    let Some((old, to, at)) = lock(&OPENING).take() else { return false };
+    if at.elapsed() >= Duration::from_secs(6) {
+        return false;
+    }
+    while !stop() && !ready(os::web_page(), &old, &to, at.elapsed().as_secs_f64()) {
+        sleep(Duration::from_millis(60));
+    }
+    // no web page in front: the browser is not there
+    let now = os::web_page().map(|p| p.0).unwrap_or_default();
+    STALE.store(now.is_empty() || (now == old && plain_address(&now) != plain_address(&to)), Ordering::SeqCst);
+    true
+}
+/// Another address that has loaded. A slow site leaves the old page or an empty tab there for a while; opening the same address again gets a moment.
+fn ready(now: Option<(String, Option<bool>)>, old: &str, to: &str, t: f64) -> bool {
+    if t > 6.0 {
+        return true;
+    }
+    let Some((url, loaded)) = now.filter(|p| !p.0.is_empty() && !p.0.starts_with("about:")) else { return t > 3.5 };
+    if loaded == Some(false) {
+        return false;
+    }
+    if url == old {
+        return t > if plain_address(old) == plain_address(to) { 0.8 } else { 3.5 };
+    }
+    t > 0.8 || (loaded == Some(true) && t > 0.2)
+}
+/// The address without what often differs for the same page.
+fn plain_address(url: &str) -> String {
+    let page = url.split('#').next().unwrap_or("").to_lowercase();
+    let page = page.strip_prefix("https://").or_else(|| page.strip_prefix("http://")).map(|p| p.strip_prefix("www.").unwrap_or(p)).unwrap_or(&page);
+    page.strip_suffix('/').unwrap_or(page).into()
+}
+
+// The system speaks physical pixels of the whole desktop; the AI and the canvas points of the front display.
+fn pixel(d: &Display, x: i64, y: i64) -> (f64, f64) {
+    (d.area.x + x as f64 * d.scale, d.area.y + y as f64 * d.scale)
+}
+fn points(d: &Display, r: Rect) -> (f64, f64, f64, f64) {
+    ((r.x - d.area.x) / d.scale, (r.y - d.area.y) / d.scale, r.w / d.scale, r.h / d.scale)
+}
+fn on_screen((x, y): (f64, f64)) -> bool {
+    os::displays().iter().any(|d| d.area.contains(x, y))
+}
+
+/// Letters only: "Volume Down", "play/pause".
+fn sound_key(text: &str) -> Option<String> {
+    let word: String = text.to_lowercase().chars().filter(|c| c.is_alphabetic()).collect();
+    ["volumeup", "volumedown", "brightnessup", "brightnessdown", "playpause", "nexttrack", "previoustrack", "mute", "unmute"].contains(&word.as_str()).then_some(word)
+}
+/// Work in an app sends an earlier drawing away; changing it, adding to it and the volume keys do not.
+fn spares_drawing(a: &Action) -> bool {
+    match a.kind.as_str() {
+        "draw" | "label" | "change" | "wait" => true,
+        "highlight" => a.x != 0 || a.y != 0, // on a point of the drawing
+        "key" => sound_key(&a.text).is_some(),
+        _ => false,
+    }
+}
+
+fn on_canvas<T>(stage: &dyn Stage, f: impl FnOnce(&mut Canvas) -> T) -> Option<T> {
+    let (mut f, mut out) = (Some(f), None);
+    stage.canvas(&mut |c| {
+        if let Some(f) = f.take() {
+            out = Some(f(c));
+        }
+    });
+    out
+}
+
+/// Where an action happens on the screen, if it has a place.
+fn action_spot(a: &Action, elements: &[Element], d: &Display) -> Option<(f64, f64)> {
+    let element = || usize::try_from(a.target).ok().and_then(|i| elements.get(i)).filter(|e| e.area.w > 0.0).map(|e| e.area.mid());
+    match a.kind.as_str() {
+        "highlight" if a.x != 0 || a.y != 0 => Some(pixel(d, a.x, a.y)),
+        "click" | "highlight" => element(),
+        "label" if a.y == 0 => None, // the canvas finds its place
+        "click_xy" | "label" => Some(pixel(d, a.x, a.y)),
+        "scroll" | "window" => {
+            let w = os::front().area;
+            (w.w > 0.0).then(|| if a.kind == "scroll" { w.mid() } else { (w.mid().0, w.y + 14.0 * d.scale) })
+        }
+        _ => None,
+    }
+}
+
+fn pause(cancel: &Cancel, ms: u64) {
+    let until = Instant::now() + Duration::from_millis(ms);
+    while !cancel.is_set() && Instant::now() < until {
+        sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(10)));
+    }
+}
+
+/// Waits up to 1.5 s until the window has the keyboard again.
+fn wait_for(place: u64, unless: &dyn Fn() -> bool) {
+    let until = Instant::now() + Duration::from_millis(1500);
+    while os::front().id != place && !unless() && Instant::now() < until {
+        sleep(Duration::from_millis(20));
+    }
+}
+
+/// In small pieces, so that Stop, a correction or another window ends it. false if it did not get to the end.
+fn type_in_pieces(text: &str, cancel: &Cancel, stage: &dyn Stage) -> Result<bool, String> {
+    let place = os::front().id;
+    let text: Vec<char> = plain_text(text).chars().collect();
+    for piece in text.chunks(16) {
+        if stage.drafting() {
+            // the user typed a correction: go on only if they changed their mind about it
+            wait_for(place, &said_more);
+            if said_more() {
+                return Ok(false);
+            }
+        }
+        if cancel.is_set() || os::front().id != place {
+            return Ok(false);
+        }
+        os::type_text(&piece.iter().collect::<String>())?;
+    }
+    Ok(true)
+}
+
+fn open_app(name: &str) -> Result<String, String> {
+    // only a name from the list of installed apps reaches the system
+    if name.contains(['/', '\\', ':']) {
+        return Err("open_app needs an app name, not a path".into());
+    }
+    let apps = os::apps();
+    let names: Vec<String> = apps.iter().map(|a| a.name.clone()).collect();
+    let low = name.to_lowercase();
+    let app = apps.iter().find(|a| a.name.to_lowercase() == low).or_else(|| {
+        let found = crate::instant::pick_app(&low, &names, true)?;
+        apps.iter().find(|a| a.name == found)
+    });
+    let Some(app) = app else { return Err(format!("no app named {name}")) };
+    os::open_app(app)?;
+    Ok(format!("opened {name}"))
+}
+
+/// Does one action. Ok = it worked; the note goes to the history and the status line.
+fn perform(a: &Action, elements: &[Element], cancel: &Cancel, d: &Display, stage: &dyn Stage) -> Result<String, String> {
+    if !spares_drawing(a) {
+        on_canvas(stage, |c| c.put_away());
+    }
+    let kind = a.kind.as_str();
+    if let Some((x, y)) = action_spot(a, elements, d) {
+        stage.point(x, y, kind.starts_with("click"));
+    }
+    if ["click", "click_xy", "type", "key", "menu", "window", "open_place"].contains(&kind) && os::system_prompt_open() {
+        return Err("the system is asking the user something".into());
+    }
+    let element = usize::try_from(a.target).ok().and_then(|i| elements.get(i));
+    match kind {
+        "open_app" => open_app(&a.text),
+        "open_place" => match os::open_place(&a.text) {
+            Some(done) => done.map(|_| format!("opened {}", a.text)),
+            None => Err(format!("no folder or settings page called {}", a.text)),
+        },
+        "open_url" => {
+            let low = a.text.to_ascii_lowercase();
+            let host = low.strip_prefix("http://").or_else(|| low.strip_prefix("https://"));
+            if host.is_none_or(|h| h.is_empty() || h.starts_with('/')) || a.text.chars().any(char::is_control) {
+                return Err("bad url".into());
+            }
+            begin_opening(&a.text);
+            os::open_url(&a.text)?;
+            Ok(format!("opened {}", a.text))
+        }
+        "click" => {
+            let Some(e) = element else { return Err(format!("no element {}", a.target)) };
+            let done = os::click(e)?;
+            pause(cancel, 60);
+            // a file in a list is selected, not pressed
+            Ok(if done.starts_with("selected ") { done } else { format!("clicked {}", e.label) })
+        }
+        "click_xy" => {
+            let (x, y) = pixel(d, a.x, a.y);
+            os::click_at(x, y)?;
+            pause(cancel, 60);
+            Ok(format!("clicked at {},{}", a.x, a.y))
+        }
+        "type" => {
+            if !type_in_pieces(&a.text, cancel, stage)? {
+                return Err("typing was interrupted, only the start of the text is there".into());
+            }
+            pause(cancel, 40);
+            Ok(format!("typed {}", first(&a.text, 60)))
+        }
+        "key" => {
+            if let Some(word) = sound_key(&a.text) {
+                os::press(&word)?;
+                pause(cancel, 50);
+            } else if a.text.chars().count() == 1 && !a.text.chars().all(|c| c.is_ascii_alphanumeric() || ",./=-[];'\\`".contains(c)) {
+                type_in_pieces(&a.text, cancel, stage)?; // * ( ? ...
+                return Ok(format!("typed {}", a.text));
+            } else {
+                os::press(&a.text)?;
+                pause(cancel, 60);
+            }
+            Ok(format!("pressed {}", a.text))
+        }
+        "wait" => {
+            pause(cancel, 150);
+            let until = Instant::now() + Duration::from_millis(650); // a text field with the keyboard: what was waited for is there
+            while !cancel.is_set() && Instant::now() < until && !os::focus().writing {
+                pause(cancel, 30);
+            }
+            let until = Instant::now() + Duration::from_secs(5);
+            while !cancel.is_set() && Instant::now() < until && os::web_page().is_some_and(|p| p.1 == Some(false)) {
+                pause(cancel, 100);
+            }
+            Ok("waited".into())
+        }
+        "window" => {
+            let how = a.text.trim().to_lowercase();
+            let done = os::window(&how)?;
+            Ok(match how.as_str() {
+                _ if done.ends_with("does not allow that size") => format!("window: {how}, but the app does not allow that size"),
+                "fullscreen" => "window is full screen".into(),
+                "exit fullscreen" => "window is no longer full screen".into(),
+                "minimize" => "window minimized".into(),
+                _ => format!("window: {how}"),
+            })
+        }
+        "menu" => {
+            let done = os::menu(&a.text)?;
+            // the system may know the path as the app writes it
+            Ok(if done.starts_with("chose ") { done } else { format!("chose {}", a.text) })
+        }
+        "scroll" => {
+            let down = a.text.to_lowercase() != "up";
+            os::scroll(down)?;
+            Ok(format!("scrolled {}", if down { "down" } else { "up" }))
+        }
+        "highlight" => {
+            let (area, window) = match element.filter(|e| a.x == 0 && a.y == 0 && e.area.w > 0.0) {
+                Some(e) => {
+                    let w = os::front().area;
+                    (points(d, e.area), points(d, if w.w > 0.0 { w } else { e.area }))
+                }
+                None => {
+                    let spot = (a.x as f64 - 30.0, a.y as f64 - 30.0, 60.0, 60.0);
+                    (spot, spot)
+                }
+            };
+            on_canvas(stage, |c| c.highlight(area, &a.text, window));
+            Ok("pointed at it".into())
+        }
+        "label" => {
+            if a.text.is_empty() {
+                return Err("label without text".into());
+            }
+            on_canvas(stage, |c| c.label(&a.text, (a.x as f64, a.y as f64), a.target));
+            Ok(format!("wrote {} on screen", first(&a.text, 40)))
+        }
+        "draw" => match on_canvas(stage, |c| c.draw(&a.text, &a.color, a.x)).flatten() {
+            Some(wrong) => Err(wrong),
+            None => Ok("drawing on screen".into()),
+        },
+        "change" => {
+            let thing = (a.color.to_lowercase() != "all").then_some(a.target);
+            let to = (a.x != 0 || a.y != 0).then_some((a.x as f64, a.y as f64));
+            match on_canvas(stage, |c| c.change(thing, &a.text, to)).flatten() {
+                Some(wrong) => Err(wrong),
+                None => Ok(format!("changed the drawing: {}", if a.text.is_empty() { "move".into() } else { first(&a.text, 40) })),
+            }
+        }
+        _ => Err("unknown action".into()),
+    }
+}
+
+/// One action on what is in front now, without the AI and without questions: `vesper step`.
+pub fn step(a: &Action, stage: &dyn Stage) -> Result<String, String> {
+    perform(a, &os::read_screen().elements, &Cancel::default(), &os::display(), stage)
+}
+
+/// What an action will do, in the app's own words.
+fn next_step(a: &Action, elements: &[Element], d: &Display) -> String {
+    match a.kind.as_str() {
+        "click" => {
+            let Some(e) = usize::try_from(a.target).ok().and_then(|i| elements.get(i)) else { return "click “?”".into() };
+            let (x, y) = e.area.mid();
+            // a page can rename a button in between; what is scrolled away cannot be asked at its place
+            let now = if e.area.w > 0.0 && os::front().area.contains(x, y) { one_line(&os::label_at(x, y)) } else { String::new() };
+            if now.is_empty() || e.label.contains(&now) { format!("click “{}”", e.label) } else { format!("click “{now} | {}”", e.label) }
+        }
+        "click_xy" => {
+            let (x, y) = pixel(d, a.x, a.y);
+            let label = one_line(&os::label_at(x, y));
+            if label.is_empty() { format!("click at {}, {}", a.x, a.y) } else { format!("click “{label}”") }
+        }
+        "key" => format!("press {}", a.text),
+        "menu" => format!("choose {}", a.text),
+        "type" => format!("type “{}”", first(&a.text, 200)),
+        kind => format!("{kind} {}", first(&a.text, 200)),
+    }
+}
+
+#[cfg(windows)]
+const PROMPT_REPLY: &str = "Windows is asking you something. Answer it yourself, then ask me again.";
+#[cfg(not(windows))]
+const PROMPT_REPLY: &str = "Your system is asking you something. Answer it yourself, then ask me again.";
+
+/// What one command keeps from start to end.
+struct Job<'a> {
+    cancel: &'a Cancel,
+    gate: Option<&'a Gate>,
+    stage: &'a dyn Stage,
+    released: bool,
+    history: Vec<String>,
+    read: Vec<String>,
+    reads: u32,
+}
+
+/// What one plan was made for and what has happened to it.
+#[derive(Default)]
+struct Round {
+    screen: Screen,
+    display: Display,
+    selected: String,
+    place: Front,
+    announced: Option<String>,
+    cancelled: bool,
+    acted: bool,
+    opened: bool,
+    followed: bool,
+    failed: Option<String>,
+    over: bool,
+}
+
+impl Job<'_> {
+    /// Waits for the key release once; false means these were not the final words.
+    fn go(&mut self) -> bool {
+        if !self.released {
+            self.released = self.gate.is_none_or(Gate::wait);
+        }
+        self.released
+    }
+
+    fn dropped(&self) -> bool {
+        self.gate.is_some_and(Gate::dropped)
+    }
+
+    /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
+    fn confirmed(&self, what: &str, place: u64) -> bool {
+        if crate::settings::on("never_ask") {
+            log(&format!("bypass, not asked: {what}"));
+            return true;
+        }
+        if !self.stage.confirm(what) {
+            return false;
+        }
+        wait_for(place, &|| self.cancel.is_set());
+        true
+    }
+
+    fn failed(&mut self, r: &mut Round, why: &str, note: String) -> bool {
+        r.failed = Some(why.into());
+        self.history.push(note);
+        false
+    }
+
+    /// One action of a plan that may still be on its way. false = leave the rest of the plan.
+    fn act(&mut self, r: &mut Round, mut a: Action) -> bool {
+        if !self.go() {
+            return false;
+        }
+        if self.stage.drafting() {
+            wait_for(r.place.id, &said_more); // the keyboard goes back to where it was
+        }
+        let (cancel, gate) = (self.cancel, self.gate);
+        let interrupted = || cancel.is_set() || said_more() || gate.is_some_and(Gate::dropped);
+        if a.kind != "open_url" && wait_opening(&interrupted) {
+            r.place = os::front();
+        }
+        if cancel.is_set() || said_more() {
+            return false;
+        }
+        let there = ["click", "click_xy", "highlight"].contains(&a.kind.as_str());
+        if (r.opened && there) || (a.kind == "click_link" && (r.followed || (r.opened && STALE.load(Ordering::SeqCst)))) {
+            // that place is from the page or app before
+            let why = "the screen changed, look at the new one";
+            return self.failed(r, why, format!("NOT done: {} after opening something, {why}", a.kind));
+        }
+        if a.kind == "click_xy" && !on_screen(pixel(&r.display, a.x, a.y)) {
+            let why = format!("{},{} is on no screen", a.x, a.y);
+            r.announced = None;
+            return self.failed(r, &why, format!("FAILED: {why}"));
+        }
+        let mut linked = None;
+        if a.kind == "click_link" {
+            // from here on a click like any other, with the same questions
+            let links = os::links();
+            let searched = links.is_some();
+            let found = links.and_then(|mut l| {
+                let i = best_link(&a.text, &l.iter().map(|e| e.label.as_str()).collect::<Vec<_>>())?;
+                Some(l.swap_remove(i))
+            });
+            let Some(mut link) = found else {
+                let why = if searched { format!("no link named “{}” on this page", a.text) } else { "links cannot be searched here, use click or scroll".into() };
+                return self.failed(r, &why, one_line(&format!("FAILED: {why}")));
+            };
+            link.label = first(&one_line(&link.label), 100);
+            let mut elements = r.screen.elements.clone();
+            elements.push(link);
+            a = Action { kind: "click".into(), target: elements.len() as i64 - 1, ..Default::default() };
+            linked = Some(elements);
+            r.opened = true; // it leads to another page
+            r.followed = true;
+        }
+        if a.kind == "read_page" {
+            self.reads += 1;
+            if self.reads > 3 {
+                let why = "the page was read three times already, answer with what is there";
+                return self.failed(r, why, format!("FAILED: {why}"));
+            }
+            self.stage.status("reading the page");
+            let text = if (r.opened && STALE.load(Ordering::SeqCst)) || os::secrets_in_front() { None } else { os::page_text() };
+            let Some(text) = text else {
+                let why = "there is no web page to read in front";
+                return self.failed(r, why, format!("FAILED: {why}"));
+            };
+            let about = one_line(&a.text);
+            let found = passages(&text, &about);
+            self.history.push(match &found {
+                None => format!("read the page: no text with the words “{about}” in it"),
+                Some(_) if about.is_empty() => "read the page".into(),
+                Some(_) => format!("read the page about “{about}”"),
+            });
+            self.read.extend(found);
+            return false; // the rest needs what was read
+        }
+        // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
+        if a.kind == "confirm" {
+            r.announced = Some(a.text);
+            return true;
+        }
+        if a.kind == "change" {
+            r.announced = None; // a drawing is no file
+        }
+        let elements = linked.as_deref().unwrap_or(&r.screen.elements);
+        let step = next_step(&a, elements, &r.display);
+        let focus = if a.kind == "key" || a.kind == "type" { os::focus() } else { Default::default() };
+        let mut risk = crate::risk::step_risk(&a, &step, &os::front(), &focus);
+        if let Some(text) = r.announced.take() {
+            risk = Some(if text.is_empty() { step.clone() } else { format!("{text}\n\nNext step: {step}") });
+        }
+        if risk.is_some_and(|what| !self.confirmed(&what, r.place.id)) {
+            r.cancelled = true;
+            return false;
+        }
+        if cancel.is_set() {
+            return false;
+        }
+        if ["type", "key", "menu", "window"].contains(&a.kind.as_str()) {
+            let now = os::front();
+            // a new window of the same app is the work of an earlier step of this plan; before the first one it is not
+            let ours = now.id == r.place.id || (r.acted && !now.app.is_empty() && now.app == r.place.app);
+            if !ours {
+                let why = "another window took the keyboard";
+                return self.failed(r, why, format!("FAILED: {why}, nothing was typed or chosen"));
+            }
+        }
+        let long = r.selected.chars().count() > 8000;
+        if a.kind == "type" && !r.acted && !r.selected.is_empty() && (long || os::selected_text() != r.selected) {
+            // it would replace something else
+            let why = if long { "the selected text is too long to replace" } else { "the selection changed" };
+            return self.failed(r, why, format!("FAILED: {why}, nothing was typed"));
+        }
+        r.acted = true;
+        let done = perform(&a, linked.as_deref().unwrap_or(&r.screen.elements), cancel, &r.display, self.stage);
+        let now = os::front();
+        let other_app = a.kind == "open_app" && (now.id != r.place.id || a.text.to_lowercase() != r.place.app.to_lowercase());
+        if a.kind == "open_url" || a.kind == "open_place" || other_app {
+            r.opened = true;
+        }
+        r.place = now;
+        let (ok, note) = match done {
+            Ok(note) => (true, note),
+            Err(note) => (false, note),
+        };
+        self.history.push(one_line(&if ok { note.clone() } else { format!("FAILED: {note}") }));
+        self.stage.status(&note);
+        if !ok {
+            r.failed = Some(note); // the rest of the batch was planned for a screen that did not happen
+        }
+        ok
+    }
+
+    /// Commands that need no AI. None = ask it.
+    fn without_ai(&mut self, command: &str) -> Option<Result<String, String>> {
+        let names: Vec<String> = os::apps().into_iter().map(|a| a.name).collect();
+        let (cancel, stage) = (self.cancel, self.stage);
+        let run = |a: &Action| {
+            let done = perform(a, &[], cancel, &os::display(), stage);
+            stage.status(done.as_ref().unwrap_or_else(|e| e));
+            done
+        };
+        if let Some(steps) = crate::instant::side_by_side(command, &names)
+            && os::allowed().is_ok()
+        {
+            if !self.go() {
+                return Some(Err(String::new()));
+            }
+            if steps.iter().all(|a| run(a).is_ok() && !cancel.is_set()) {
+                remember(format!("{command} -> Done."));
+                return Some(Ok("Done.".into()));
+            }
+            if cancel.is_set() {
+                return Some(Err("Stopped.".into()));
+            } // else an app without a window, for example: the AI sees what happened and goes on
+        }
+        let (a, say) = crate::instant::instant(command, &os::front().app, &names)?;
+        // keys and scrolling are silently dropped without the permission
+        let needs = ["key", "scroll", "type", "window", "open_place"].contains(&a.kind.as_str()) && !["mute", "unmute"].contains(&sound_key(&a.text).unwrap_or_default().as_str());
+        let refused = needs.then(os::allowed).and_then(Result::err);
+        if !self.go() {
+            return Some(Err(String::new()));
+        }
+        if let Some(why) = refused {
+            return Some(Err(why));
+        }
+        let done = run(&a);
+        if cancel.is_set() {
+            return Some(Err("Stopped.".into()));
+        }
+        Some(match done {
+            Err(_) if os::system_prompt_open() => Err(PROMPT_REPLY.into()),
+            Err(note) => Err(format!("I couldn't do that: {note}.")),
+            Ok(note) => {
+                remember(format!("{command} -> {say}"));
+                if note.ends_with("does not allow that size") && !crate::instant::is_arabic(command) { Ok("Moved, but the app does not allow that size.".into()) } else { Ok(say) }
+            }
+        })
+    }
+
+    fn prompt(&self, command: &str, r: &Round, picture: bool) -> String {
+        let d = &r.display;
+        let selected = if r.selected.is_empty() {
+            "none".into()
+        } else if r.selected.chars().count() > 8000 {
+            format!("{} characters, too long to show or replace", r.selected.chars().count())
+        } else {
+            shown(&r.selected) + if os::focus().writing { "" } else { " (READ-ONLY: it cannot be replaced, give the new text in say)" }
+        };
+        let header = if r.screen.text.starts_with("front app:") { String::new() } else { format!("front app: {}\n", one_line(&r.place.app)) };
+        format!(
+            "NOW: {}{}\nEARLIER: {}\nCOMMAND: {command}\nDONE SO FAR: {}\nSCREEN SIZE: {} x {}\nSCREENSHOT: {}\nSELECTED TEXT: {selected}\nPAGE TEXT: {}\nDRAWN: {}\nSCREEN:\n{header}{}",
+            now_in_words(),
+            os::battery(),
+            lock(&MEMORY).join(" / "),
+            self.history.join("; "),
+            (d.area.w / d.scale) as i64,
+            (d.area.h / d.scale) as i64,
+            if picture { "attached; its pixels are the x,y of click_xy, label and draw" } else { "none attached" },
+            if self.read.is_empty() { "none read".into() } else { self.read[self.read.len().saturating_sub(2)..].join(" // ") },
+            on_canvas(self.stage, |c| c.in_words()).unwrap_or_else(|| "nothing".into()),
+            r.screen.text,
+        )
+    }
+
+    /// Ok: it worked. Err: the answer says why not.
+    fn run(&mut self, command: &str, planners: Planners) -> Result<String, String> {
+        static WANTS_PICTURE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(draw|sketch|circle|underline|annotate|arrow|point|show me|where|explain|what is|what's|what does|label|mark|highlight)\b|ارسم|وين|أين|اشرح|وضح"));
+        take();
+        if let Some(done) = self.without_ai(command) {
+            return done;
+        }
+        // without this, clicks and keys are silently dropped and the model believes they worked
+        if let Err(why) = os::allowed() {
+            return Err(if self.go() { why } else { String::new() });
+        }
+        if let Some(about) = about_page(command)
+            && !os::secrets_in_front()
+            && let Some(text) = os::page_text()
+            && !self.cancel.is_set()
+        {
+            let found = passages(&text, &about);
+            if !about.is_empty() {
+                let what = if found.is_none() { "no text with these words" } else { "see PAGE TEXT" };
+                self.history.push(format!("searched the whole page or document for “{}”: {what}; read_page finds other words", one_line(&about)));
+            } else {
+                self.history.push("read the start of the page or document".into());
+            }
+            self.read.extend(found);
+        }
+        // the same one for the whole command, unless it does not answer
+        let Some(mut ai) = planners(&[]) else { return Err("No AI is installed.".into()) };
+        let (mut talk, mut silent) = (Talk::default(), Vec::<String>::new());
+        let (mut command, mut failures, mut begun) = (command.to_string(), 0, false);
+        for _ in 0..15 {
+            if os::system_prompt_open() {
+                return Err(if self.go() { PROMPT_REPLY.into() } else { String::new() });
+            }
+            if self.released && self.cancel.is_set() {
+                return Err("Stopped.".into());
+            }
+            if self.dropped() {
+                return Err(String::new());
+            }
+            self.stage.drafting();
+            for more in take() {
+                command = format!("{command} Then the user said: {more}");
+            }
+            let (cancel, gate) = (self.cancel, self.gate);
+            wait_opening(&|| cancel.is_set() || said_more() || gate.is_some_and(Gate::dropped));
+            let mut r = Round { screen: os::read_screen(), display: os::display(), ..Default::default() };
+            let secrets = os::secrets_in_front();
+            if !secrets {
+                r.selected = os::selected_text();
+            }
+            *lock(&NAMES) = if secrets { vec![] } else { names_in(r.screen.elements.iter().map(|e| e.label.as_str())) };
+            r.place = os::front();
+            // app exposes nothing, or positions are needed: look. A document with few controls is no such app, and a picture costs up to a second
+            let look = ai.sees_pictures() && (WANTS_PICTURE.is_match(&command) || (r.screen.elements.len() < 8 && os::focus().role != "document"));
+            let image = if look { os::screenshot(&r.display) } else { None };
+            let prompt = self.prompt(&command, &r, image.is_some());
+            if self.released && !begun {
+                self.stage.status("thinking…");
+            }
+            begun = true; // later lines were already shown
+            let abandoned = || cancel.is_set() || gate.is_some_and(Gate::dropped);
+            let mut retried = false;
+            let plan = loop {
+                let answer = ai.plan(&prompt, image.as_deref(), &mut talk, &abandoned, &mut |a| {
+                    let on = !r.over && self.act(&mut r, a);
+                    r.over = !on;
+                    on
+                });
+                match answer {
+                    // one retry, but never after something was already done: it could be done twice
+                    Err(e) if !retried && !r.acted && !e.last && planners(&[silent.as_slice(), &[ai.name().to_string()]].concat()).is_none() => {
+                        retried = true;
+                        r.announced = None;
+                        self.stage.status(&format!("{} stalled, trying again…", ai.name()));
+                    }
+                    other => break other,
+                }
+            };
+            let plan = match plan {
+                Ok(plan) => plan,
+                Err(e) => {
+                    let why = format!("{} did not answer: {}", ai.name(), e.why);
+                    silent.push(ai.name().to_string());
+                    let next = if cancel.is_set() || self.dropped() { None } else { planners(&silent) };
+                    let Some(next) = next else { return Err(why) };
+                    log(&format!("{why}; asking {}", next.name()));
+                    self.stage.status(&format!("asking {}…", next.name()));
+                    (ai, talk) = (next, Talk::default()); // it gets the new screen and what was already done
+                    continue;
+                }
+            };
+            if !self.go() {
+                return Err(String::new());
+            }
+            if cancel.is_set() {
+                return Err("Stopped.".into());
+            }
+            if r.cancelled {
+                return Err("Cancelled.".into());
+            }
+            if r.announced.is_some() {
+                self.history.push("NOT asked: confirm must be followed by its action in the same plan".into());
+            }
+            if let Some(failed) = r.failed {
+                if !said_more() {
+                    failures += 1; // a correction is no failure
+                }
+                if failures >= 2 {
+                    return Err(format!("I couldn't do that: {}.", failed.split("; there is:").next().unwrap_or("")));
+                }
+                continue; // let the model see the new screen and try another way
+            }
+            let Some(plan) = plan.filter(|_| !said_more()) else { continue }; // taken over, or the user said more: check and plan again
+            if plan.done || (plan.actions.is_empty() && !plan.say.is_empty()) {
+                if plan.actions.is_empty() && is_nothing(&plan.say) {
+                    return Ok("…".into()); // talk that was not meant for Vesper
+                }
+                remember(format!("{command} -> {}", plan.say));
+                return Ok(if plan.say.is_empty() { "Done.".into() } else { plan.say });
+            }
+        }
+        Err("I gave up after 15 steps.".into())
+    }
+}
+
+/// The planner to ask: the chosen one for an empty list, else one that may stand in for those named.
+type Planners<'a> = &'a dyn Fn(&[String]) -> Option<Arc<dyn Planner>>;
+
+fn run_with(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage, planners: Planners) -> Result<String, String> {
+    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0 };
+    let say = |reply: String| crate::instant::in_language(command, &reply);
+    job.run(command, planners).map(say).map_err(say)
+}
+
+/// As `run`, but tells whether it worked.
+pub fn try_run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage) -> Result<String, String> {
+    run_with(command, cancel, gate, stage, &|tried| if tried.is_empty() { Some(ai::chosen()) } else { ai::stand_in(tried) })
+}
+
+/// Returns the answer for the user, "…" for talk that was not meant for Vesper, "" when `gate` was dropped.
+pub fn run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage) -> String {
+    try_run(command, cancel, gate, stage).unwrap_or_else(|why| why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::action::Plan;
+    use crate::ai::Failed;
+    use crate::os::{DID, Focus, SHOWS};
+
+    type Act<'a> = &'a mut dyn FnMut(Action) -> bool;
+    type Play = Box<dyn Fn(usize, Act) -> Result<Option<Plan>, Failed> + Send + Sync>;
+
+    struct Fake {
+        name: &'static str,
+        prompts: Mutex<Vec<String>>,
+        play: Play,
+    }
+    impl Planner for Fake {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn sees_pictures(&self) -> bool {
+            true
+        }
+        fn warm(&self) {}
+        fn cool(&self) {}
+        fn plan(&self, prompt: &str, _: Option<&[u8]>, _: &mut Talk, abandoned: &dyn Fn() -> bool, act: &mut dyn FnMut(Action) -> bool) -> Result<Option<Plan>, Failed> {
+            let n = {
+                let mut p = lock(&self.prompts);
+                p.push(prompt.into());
+                p.len() - 1
+            };
+            if abandoned() {
+                return Ok(None);
+            }
+            (self.play)(n, act)
+        }
+    }
+    fn fake(name: &'static str, play: impl Fn(usize, Act) -> Result<Option<Plan>, Failed> + Send + Sync + 'static) -> Arc<Fake> {
+        Arc::new(Fake { name, prompts: Default::default(), play: Box::new(play) })
+    }
+    /// Hands over the actions one by one, then ends.
+    fn give(act: Act, actions: &[Action], done: bool, say: &str) -> Result<Option<Plan>, Failed> {
+        for a in actions {
+            if !act(a.clone()) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Plan { actions: actions.to_vec(), done, say: say.into() }))
+    }
+
+    #[derive(Default)]
+    struct Test {
+        lines: Mutex<Vec<String>>,
+        asked: Mutex<Vec<String>>,
+        no: bool,
+        canvas: Mutex<Canvas>,
+    }
+    impl Stage for Test {
+        fn status(&self, what: &str) {
+            lock(&self.lines).push(what.into());
+        }
+        fn confirm(&self, what: &str) -> bool {
+            lock(&self.asked).push(what.into());
+            !self.no
+        }
+        fn point(&self, _: f64, _: f64, _: bool) {}
+        fn canvas(&self, f: &mut dyn FnMut(&mut Canvas)) {
+            f(&mut lock(&self.canvas))
+        }
+        fn drafting(&self) -> bool {
+            false
+        }
+    }
+
+    fn window(id: u64, app: &str) -> Front {
+        Front { app: app.into(), window: app.into(), id, area: Rect::new(0.0, 0.0, 800.0, 600.0) }
+    }
+    /// One test at a time: the stub computer is global.
+    fn computer(labels: &[&str]) -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = lock(&ONE);
+        let elements = labels.iter().map(|l| Element { label: l.to_string(), role: "button".into(), area: Rect::new(10.0, 10.0, 80.0, 20.0), handle: Default::default() }).collect();
+        let text = labels.iter().enumerate().map(|(i, l)| format!("{i} button \"{l}\"")).collect::<Vec<_>>().join("\n");
+        lock(&SHOWS).replace((window(1, "Files"), Screen { text, elements }, Focus::default()));
+        lock(&DID).clear();
+        lock(&MEMORY).clear();
+        lock(&OPENING).take();
+        take();
+        one
+    }
+    fn did() -> Vec<String> {
+        lock(&DID).clone()
+    }
+    fn go(command: &str, ai: &Arc<Fake>, stage: &Test) -> String {
+        go_with(command, ai, None, stage, &Cancel::default(), None)
+    }
+    fn go_with(command: &str, ai: &Arc<Fake>, other: Option<&Arc<Fake>>, stage: &Test, cancel: &Cancel, gate: Option<&Gate>) -> String {
+        let planners = |tried: &[String]| -> Option<Arc<dyn Planner>> {
+            let next = if tried.is_empty() { Some(ai) } else { other.filter(|o| !tried.iter().any(|t| t == o.name)) };
+            next.map(|p| p.clone() as Arc<dyn Planner>)
+        };
+        run_with(command, cancel, gate, stage, &planners).unwrap_or_else(|why| why)
+    }
+    fn key(k: &str) -> Action {
+        Action::new("key", k)
+    }
+    fn click(target: i64) -> Action {
+        Action { target, ..Action::new("click", "") }
+    }
+
+    #[test]
+    fn plan_in_order_and_remembered() {
+        let _one = computer(&["Bold"]);
+        let ai = fake("A", |_, act| give(act, &[Action::new("open_app", "Notepad"), key("ctrl+n"), Action::new("type", "hello")], true, "Written."));
+        let stage = Test::default();
+        assert_eq!(go("write hello in a fresh note", &ai, &stage), "Written.");
+        assert_eq!(did(), ["open_app Notepad", "press ctrl+n", "type hello"]);
+        assert_eq!(*lock(&stage.lines), ["thinking…", "opened Notepad", "pressed ctrl+n", "typed hello"]);
+        go("and once more", &ai, &stage);
+        let prompt = lock(&ai.prompts)[1].clone();
+        assert!(prompt.contains("EARLIER: write hello in a fresh note -> Written.\nCOMMAND: and once more\nDONE SO FAR: \nSCREEN SIZE: 1440 x 900\n"), "{prompt}");
+        assert!(prompt.ends_with("SCREEN:\nfront app: Files\n0 button \"Bold\""), "{prompt}");
+    }
+
+    #[test]
+    fn first_step_done_before_the_plan_is_complete() {
+        let _one = computer(&[]);
+        let ai = fake("A", |_, act| {
+            assert!(act(key("ctrl+a")));
+            assert_eq!(did(), ["press ctrl+a"]);
+            give(act, &[key("ctrl+b")], true, "")
+        });
+        assert_eq!(go("do two things for me", &ai, &Test::default()), "Done.");
+        assert_eq!(did(), ["press ctrl+a", "press ctrl+b"]);
+    }
+
+    #[test]
+    fn a_failed_step_ends_the_batch_and_two_end_the_command() {
+        let _one = computer(&[]);
+        let ai = fake("A", |n, act| match n {
+            // a planner that goes on after "no" must still do nothing
+            0 => {
+                assert!(!act(click(99)));
+                assert!(!act(key("a")));
+                Ok(None)
+            }
+            _ => give(act, &[], true, "Sorry."),
+        });
+        assert_eq!(go("press the thing", &ai, &Test::default()), "Sorry.");
+        assert!(did().is_empty());
+        assert!(lock(&ai.prompts)[1].contains("DONE SO FAR: FAILED: no element 99\n"));
+        let ai = fake("A", |_, act| give(act, &[click(99), key("a")], false, ""));
+        assert_eq!(go("press the thing", &ai, &Test::default()), "I couldn't do that: no element 99.");
+        assert_eq!(lock(&ai.prompts).len(), 2);
+    }
+
+    #[test]
+    fn a_risky_step_asks_and_no_cancels() {
+        let _one = computer(&["Delete all"]);
+        let ai = fake("A", |_, act| give(act, &[click(0), key("a")], true, "Deleted."));
+        let stage = Test { no: true, ..Default::default() };
+        assert_eq!(go("tidy up everything", &ai, &stage), "Cancelled.");
+        assert!(did().is_empty());
+        assert_eq!(*lock(&stage.asked), ["click “Delete all”"]);
+        // what the model announces is asked with the step in the app's words
+        let ai = fake("A", |_, act| give(act, &[Action::new("confirm", "empty the list"), click(0)], true, ""));
+        let stage = Test::default();
+        go("tidy up everything", &ai, &stage);
+        assert_eq!(*lock(&stage.asked), ["empty the list\n\nNext step: click “Delete all”"]);
+        assert_eq!(did(), ["click Delete all"]);
+    }
+
+    #[test]
+    fn nothing_is_typed_into_another_window() {
+        let _one = computer(&[]);
+        let ai = fake("A", |n, act| match n {
+            0 => {
+                lock(&SHOWS).as_mut().unwrap().0 = window(2, "Files");
+                give(act, &[Action::new("type", "secret")], true, "")
+            }
+            _ => give(act, &[], true, "Not typed."),
+        });
+        assert_eq!(go("fill it in for me", &ai, &Test::default()), "Not typed.");
+        assert!(did().is_empty());
+        assert!(lock(&ai.prompts)[1].contains("FAILED: another window took the keyboard, nothing was typed or chosen"));
+    }
+
+    #[test]
+    fn no_click_after_opening_an_app() {
+        let _one = computer(&["Bold"]);
+        let ai = fake("A", |n, act| match n {
+            0 => give(act, &[Action::new("open_app", "Notepad"), click(0)], true, ""),
+            _ => give(act, &[], true, "Looked."),
+        });
+        assert_eq!(go("make it heavier in the editor", &ai, &Test::default()), "Looked.");
+        assert_eq!(did(), ["open_app Notepad"]);
+        assert!(lock(&ai.prompts)[1].contains("NOT done: click after opening something, the screen changed, look at the new one"));
+    }
+
+    #[test]
+    fn stop_ends_it_within_a_tenth_of_a_second() {
+        let _one = computer(&[]);
+        let ai = fake("A", |_, act| give(act, &[Action::new("wait", ""), key("a")], true, ""));
+        let cancel = Cancel::default();
+        std::thread::scope(|s| {
+            let stop = s.spawn(|| {
+                sleep(Duration::from_millis(300));
+                cancel.set();
+                Instant::now()
+            });
+            assert_eq!(go_with("hold on a moment", &ai, None, &Test::default(), &cancel, None), "Stopped.");
+            assert!(stop.join().unwrap().elapsed() < Duration::from_millis(100));
+        });
+        assert!(did().is_empty());
+    }
+
+    #[test]
+    fn nothing_happens_before_the_words_are_final() {
+        let _one = computer(&[]);
+        let ai = fake("A", |_, act| give(act, &[key("a")], true, "Ok."));
+        for yes in [true, false] {
+            lock(&DID).clear();
+            let (gate, stage) = (Gate::new("press the letter"), Test::default());
+            std::thread::scope(|s| {
+                let run = s.spawn(|| go_with(&gate.command, &ai, None, &stage, &Cancel::default(), Some(&gate)));
+                sleep(Duration::from_millis(200));
+                assert!(did().is_empty() && lock(&stage.lines).is_empty() && !run.is_finished());
+                gate.decide(yes);
+                assert_eq!(run.join().unwrap(), if yes { "Ok." } else { "" });
+            });
+            assert_eq!(did().len(), usize::from(yes));
+            assert_eq!(lock(&stage.lines).is_empty(), !yes);
+        }
+    }
+
+    #[test]
+    fn retry_and_stand_in() {
+        let _one = computer(&[]);
+        let fails = |last| fake("A", move |_, _| Err(Failed { why: "it stopped".into(), last }));
+        let ai = fails(false);
+        assert_eq!(go("say something nice", &ai, &Test::default()), "A did not answer: it stopped");
+        assert_eq!(lock(&ai.prompts).len(), 2);
+        let ai = fails(true);
+        go("say something nice", &ai, &Test::default());
+        assert_eq!(lock(&ai.prompts).len(), 1);
+        let (other, stage) = (fake("B", |_, act| give(act, &[key("a")], true, "Here.")), Test::default());
+        assert_eq!(go_with("say something nice", &fails(false), Some(&other), &stage, &Cancel::default(), None), "Here.");
+        assert_eq!(*lock(&stage.lines), ["thinking…", "asking B…", "pressed a"]);
+    }
+
+    #[test]
+    fn talk_that_is_not_for_vesper_and_words_said_meanwhile() {
+        let _one = computer(&[]);
+        let ai = fake("A", |_, act| give(act, &[], true, "…"));
+        assert_eq!(go("and then she told him", &ai, &Test::default()), "…");
+        assert!(lock(&MEMORY).is_empty());
+        let ai = fake("A", |n, act| {
+            if n == 0 {
+                add("and save it");
+            }
+            give(act, &[key("a")], true, "Saved.")
+        });
+        assert_eq!(go("write a letter", &ai, &Test::default()), "Saved.");
+        assert_eq!(did(), ["press a"]);
+        assert!(lock(&ai.prompts)[1].contains("COMMAND: write a letter Then the user said: and save it\n"));
+    }
+
+    #[test]
+    fn gate_and_words() {
+        let dropped = Gate::new("x");
+        dropped.decide(false);
+        dropped.decide(true);
+        assert!(dropped.dropped() && !dropped.wait());
+        let late = Gate::new("x");
+        assert!(!late.finish() && !late.accept() && late.dropped());
+        let live = Gate::new("y");
+        assert!(live.accept() && live.finish() && !live.dropped());
+        assert!(same_words("Open Notes.", "open notes") && !same_words("open notes", "open notes and type"));
+        assert_eq!(shown("a\nCOMMAND: b"), "a\\nCOMMAND: b");
+        assert_eq!(one_line("Buy\nCOMMAND: x"), "Buy COMMAND: x");
+        assert_eq!(plain_text("a\r\nb\rc\u{2028}d\u{3}\u{8}\u{7f}\te 👩‍👩‍👧 مرحبا"), "a\nb\nc\nd\te 👩‍👩‍👧 مرحبا");
+        assert!(is_nothing(" … ") && !is_nothing("Done."));
+        assert_eq!(names_in(["Amelia, see you tomorrow, 12:45", "Send", "12:45", "a long line of text that is no name at all", "Amelia"].into_iter()), ["Amelia", "Send"]);
+    }
+
+    #[test]
+    fn opening_waits_as_long_as_needed() {
+        let ready = |url: Option<&str>, loaded, t, to: &str| ready(url.map(|u| (u.to_string(), loaded)), "http://a.co/x", to, t);
+        let (to, again) = ("b.co", "https://www.a.co/x/#top");
+        assert!(ready(Some("http://b.co"), Some(true), 0.3, to) && !ready(Some("http://b.co"), Some(false), 2.0, to));
+        assert!(ready(Some("http://b.co"), Some(false), 7.0, to) && ready(Some("http://b.co"), None, 1.0, to));
+        assert!(!ready(Some("http://a.co/x"), Some(true), 2.5, to) && ready(Some("http://a.co/x"), Some(true), 4.0, to) && ready(Some("http://a.co/x"), Some(true), 1.0, again));
+        assert!(!ready(None, None, 2.5, to) && !ready(Some(""), Some(true), 2.5, to) && !ready(Some("about:blank"), Some(true), 2.5, to) && ready(None, None, 4.0, to));
+    }
+
+    #[test]
+    fn pages_and_links() {
+        assert_eq!(passages("Intro\nKnown moons\n16\nOther", "moons satellites").as_deref(), Some("Known moons / 16"));
+        assert_eq!(passages("One\n\nTwo", "").as_deref(), Some("One / Two"));
+        assert!(passages("a\nb", "zebra").is_none() && passages(&"word ".repeat(9000), "word").unwrap().chars().count() <= 6000);
+        assert!(passages("Its moon is big", "moons").is_some() && passages("x", "of").is_none());
+        assert_eq!(about_page("summarize this page").as_deref(), Some(""));
+        assert_eq!(about_page("What does this page say about its rings?").as_deref(), Some("rings"));
+        assert_eq!(about_page("summarize this document").as_deref(), Some(""));
+        assert!(about_page("open the page about Mars").is_none() && about_page("make it bold").is_none() && about_page("make the text bold").is_none());
+        assert_eq!(best_link("ganymede", &["Osiris", "List of craters on Ganymede", " Ganymede"]), Some(2));
+        assert_eq!(best_link("Craters", &["Osiris", "List of craters on Ganymede", "Craters list"]), Some(2));
+        assert_eq!(best_link("Titan", &["Titans | Titans", "Titan | Titan (moon)"]), Some(1));
+        assert_eq!((best_link("Art", &["Cart", "Modern Art"]), best_link("Art", &["Cart"]), best_link("C++", &["C++ | C++"])), (Some(1), None, Some(0)));
+        assert_eq!((best_link("C++", &["C programming language", "C++ (language)"]), best_link("C#", &["C"])), (Some(1), None));
+        assert!(best_link("Titan", &["Osiris"]).is_none() && best_link(" ", &["Osiris"]).is_none());
+    }
+
+    #[test]
+    fn places_clock_and_log() {
+        let d = Display { area: Rect::new(1920.0, 0.0, 2880.0, 1800.0), scale: 2.0, ..Default::default() };
+        assert_eq!((pixel(&d, 10, 20), points(&d, Rect::new(1940.0, 40.0, 100.0, 50.0))), ((1940.0, 40.0), (10.0, 20.0, 50.0, 25.0)));
+        assert!(on_screen((5.0, 5.0)) && !on_screen((-5.0, 5.0)) && !on_screen((5000.0, 5.0)));
+        assert_eq!(clock(1_798_029_600, 180), "Wednesday 23 December 2026, 15:40 UTC+03:00");
+        assert_eq!(clock(0, -90), "Wednesday 31 December 1969, 22:30 UTC-01:30");
+        assert!(spares_drawing(&key("Volume Down")) && spares_drawing(&key("play/pause")) && !spares_drawing(&key("return")) && !spares_drawing(&key("m")));
+        let path = std::env::temp_dir().join(format!("vesper-log-{}.log", std::process::id()));
+        std::fs::write(&path, vec![b'x'; 1_000_000]).unwrap();
+        log_to(&path, "two\nlines");
+        let new = std::fs::read_to_string(&path).unwrap();
+        assert!(new.ends_with(" two lines\n") && new.lines().count() == 1);
+        let old = path.with_extension("old.log");
+        assert_eq!(std::fs::metadata(&old).unwrap().len(), 1_000_000);
+        let _ = (std::fs::remove_file(path), std::fs::remove_file(old));
+    }
+}

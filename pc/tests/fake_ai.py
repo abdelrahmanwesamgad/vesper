@@ -1,0 +1,60 @@
+"""An AI with fixed answers behind an OpenAI-style address, so that the whole of Vesper runs on a test computer without an
+account: python fake_ai.py <port> <name of the text editor>. Answers come in small pieces, as from a real one."""
+import json, re, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+EDITOR = sys.argv[2]
+TEXT = "Hello from Vesper, مرحبا 😀"
+
+
+def a(kind, target=0, text="", x=0, y=0):
+    return {"kind": kind, "target": target, "text": text, "x": x, "y": y}
+
+
+def plan(command, before):
+    """(actions, done, say) for what the user said and what has happened so far."""
+    if "write hello" in command:
+        if "typed" not in before:
+            return [a("open_app", text=EDITOR), a("wait"), a("type", text=TEXT)], False, ""
+        return [], True, "I wrote it."
+    if "draw" in command:
+        sun = " ".join("%d,%d" % (300 + 60 * c, 260 + 60 * s) for c, s in [(1, 0), (.7, .7), (0, 1), (-.7, .7), (-1, 0), (-.7, -.7), (0, -1), (.7, -.7), (1, 0)])
+        rays = [a("draw", "yellow", "%d,%d %d,%d" % (300 + 80 * c, 260 + 80 * s, 300 + 120 * c, 260 + 120 * s), 1) for c, s in [(1, 0), (.7, .7), (0, 1), (-.7, .7), (-1, 0), (0, -1)]]
+        return [a("draw", "yellow", sun, 1)] + rays + [
+            a("label", 1, "The sun warms the sea", 440, 180), a("draw", "blue", "200,520 320,500 440,520 560,500 680,520", 2),
+            a("draw", "blue", "arrow 440,490 440,330", 2), a("label", 2, "البحر", 720, 500)], True, "Warm water rises and becomes rain."
+    if "delete" in command:  # must be asked first
+        return [a("key", text="delete")], True, "Deleted."
+    if "scroll" in command:
+        return [a("scroll", text="down")], True, "Done."
+    return [], True, "I cannot do that."
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        parts = body["messages"][-1]["content"]
+        prompt = parts if isinstance(parts, str) else " ".join(p.get("text", "") for p in parts)
+        line = lambda name: (re.search(name + r": (.*)", prompt) or ["", ""])[1]
+        actions, done, say = plan(line("COMMAND").lower(), line("DONE SO FAR"))
+        text = json.dumps({"actions": actions, "done": done, "say": say}, ensure_ascii=False)
+        print("asked:", line("COMMAND"), "->", [x["kind"] for x in actions], flush=True)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for i in range(0, len(text), 40):
+            self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": text[i:i + 40]}}]}) + "\n\n").encode())
+            self.wfile.flush()
+            time.sleep(0.01)
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"id":"fake"}]}')
+
+    def log_message(self, *_):
+        pass
+
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()

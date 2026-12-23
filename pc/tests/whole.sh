@@ -1,0 +1,45 @@
+#!/bin/bash
+# The whole of Vesper on a real desktop with a pretend AI: bash tests/whole.sh <vesper> <folder for pictures>
+# Needs a display; run by .github/workflows/pc.yml on Windows and Linux. Every check is printed, the exit code says whether all passed.
+cd "$(dirname "$0")" || exit 1
+V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0
+case "$(uname -s)" in
+  Linux) EDITOR_NAME=Mousepad; export XDG_DATA_HOME=${XDG_DATA_HOME:-$OUT/data}; DATA=$XDG_DATA_HOME/vesper; PY=python3
+    shot() { import -window root "$OUT/$1.png"; } ;;
+  *) EDITOR_NAME=Notepad; DATA="$LOCALAPPDATA/Vesper"; PY=python
+    shot() { powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location,[System.Drawing.Point]::Empty,\$b.Size); \$i.Save('$(cygpath -w "$OUT")\\$1.png')"; } ;;
+esac
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
+mkdir -p "$DATA"
+echo '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","in_recordings":true}' > "$DATA/settings.json"
+$PY fake_ai.py 8765 "$EDITOR_NAME" > "$OUT/ai.txt" 2>&1 & AI=$!
+sleep 1
+
+# commands without a window
+"$V" do "open the editor and write hello" > "$OUT/write.txt" 2>&1
+check "opens an app and writes in it" 'grep -q "I wrote it" "$OUT/write.txt"'
+"$V" screen > "$OUT/screen.txt" 2>&1
+check "reads the text back, with Arabic and the smiley" 'grep -q "Hello from Vesper, مرحبا 😀" "$OUT/screen.txt"'
+shot 1-written
+"$V" do "put this window on the left" > "$OUT/left.txt" 2>&1
+check "puts the window on the left without an AI" 'grep -qi "left" "$OUT/left.txt" && ! grep -q "left" "$OUT/ai.txt"'
+shot 2-left
+"$V" do "please delete this" > "$OUT/delete.txt" 2>&1
+check "asks before it deletes, and does not without a yes" '! grep -q "Deleted" "$OUT/delete.txt"'
+
+# the app itself
+"$V" > "$OUT/app.txt" 2>&1 & APP=$!
+sleep 6
+shot 3-bat
+check "stays open" 'kill -0 $APP'
+"$V" step '{"kind":"click_xy","x":'"${BAT_X:-512}"',"y":'"${BAT_Y:-36}"'}' > /dev/null 2>&1; sleep 1
+"$V" step '{"kind":"type","text":"draw how rain is made"}' > /dev/null 2>&1; sleep 1
+shot 4-bar
+"$V" step '{"kind":"key","text":"return"}' > /dev/null 2>&1; sleep 3
+shot 5-drawing
+sleep 9
+shot 6-drawn
+check "the pretend AI was asked for the drawing" 'grep -q "rain" "$OUT/ai.txt"'
+kill $APP $AI 2>/dev/null
+cp "$DATA/vesper.log" "$OUT/" 2>/dev/null
+exit $BAD

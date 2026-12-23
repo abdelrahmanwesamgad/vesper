@@ -13,4 +13,77 @@ mod run;
 mod settings;
 mod win;
 
-fn main() {}
+use std::process::ExitCode;
+use std::sync::Mutex;
+
+/// Commands without any window: lines on the terminal, the drawing only in memory.
+struct Terminal {
+    yes: bool,
+    canvas: Mutex<canvas::Canvas>,
+}
+
+impl Terminal {
+    fn new(yes: bool) -> Terminal {
+        let d = os::display();
+        Terminal { yes, canvas: Mutex::new(canvas::Canvas::new((d.area.w / d.scale, d.area.h / d.scale), paint::text_width)) }
+    }
+}
+
+impl run::Stage for Terminal {
+    fn status(&self, what: &str) {
+        println!("{what}");
+    }
+    fn confirm(&self, what: &str) -> bool {
+        println!("needs your OK: {what}{}", if self.yes { " (yes)" } else { " (refused in terminal mode)" });
+        self.yes
+    }
+    fn point(&self, _x: f64, _y: f64, _click: bool) {}
+    fn canvas(&self, f: &mut dyn FnMut(&mut canvas::Canvas)) {
+        f(&mut self.canvas.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    fn drafting(&self) -> bool {
+        false
+    }
+}
+
+/// Ok and Err are printed alike; they differ in the exit code.
+fn command(args: &[String]) -> Result<String, String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words[..] {
+        ["version"] => Ok(format!("vesper {}", env!("CARGO_PKG_VERSION"))),
+        ["screen"] => {
+            os::start()?;
+            os::allowed()?;
+            Ok(os::read_screen().text)
+        }
+        ["step", json] => {
+            let action = serde_json::from_str(json).ok().and_then(|v| action::Action::from_json(&v));
+            let action = action.ok_or("not an action: {\"kind\":\"key\",\"text\":\"ctrl+n\"}")?;
+            os::start()?;
+            os::allowed()?;
+            run::step(&action, &Terminal::new(false))
+        }
+        ["do", said] | ["do", said, "--yes"] | ["do", "--yes", said] if said != "--yes" => {
+            os::start()?;
+            let stage = Terminal::new(words.contains(&"--yes"));
+            let reply = run::try_run(said, &run::Cancel::default(), None, &stage);
+            println!("{}", reply.as_ref().unwrap_or_else(|e| e));
+            println!("drawn: {}", stage.canvas.lock().unwrap_or_else(|e| e.into_inner()).in_words());
+            reply.map(|_| String::new()).map_err(|_| String::new())
+        }
+        [] => Err("no window yet".into()),
+        _ => Err("usage: vesper version | screen | step '<action as JSON>' | do \"<command>\" [--yes]".into()),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    let (text, code) = match command(&args) {
+        Ok(text) => (text, ExitCode::SUCCESS),
+        Err(text) => (text, ExitCode::FAILURE),
+    };
+    if !text.is_empty() {
+        println!("{text}");
+    }
+    code
+}
