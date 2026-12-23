@@ -130,7 +130,9 @@ struct Brain {
 }
 
 fn said_in(list: &str, words: &str) -> bool {
-    crate::texts::said(crate::texts::language(), list).contains(&crate::texts::plain(words))
+    let words = crate::texts::plain(words);
+    // a no counts in both languages, a yes only in the one the ear hears: else it would be something misheard
+    [crate::texts::speech(), crate::texts::language()].iter().take(if list == "#yes" { 1 } else { 2 }).any(|l| crate::texts::said(l, list).contains(&words))
 }
 
 /// "yes" or "no" as an answer to the question.
@@ -140,8 +142,8 @@ fn answer_in(text: &str) -> Option<bool> {
     match said.as_str() {
         "yes" | "allow" | "go ahead" | "نعم" => Some(true),
         "no" | "cancel" | "stop" | "لا" => Some(false),
-        // only a no: the ear here hears English, so the yes of another language would be something misheard
         s if said_in("#no", s) => Some(false),
+        s if said_in("#yes", s) => Some(true),
         _ => None,
     }
 }
@@ -916,6 +918,7 @@ const LOOK: u32 = 200;
 const COLOR: u32 = 220;
 const SHORTCUT: u32 = 300;
 const LANGUAGE: u32 = 400;
+const SPEECH: u32 = 410;
 
 fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
     let item = |id: u32, name: &str, ticked: bool| MenuItem { id, name: tr(name), ticked, inside: vec![] };
@@ -936,6 +939,8 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
     let spoken = settings::text("language");
     let mut languages = vec![item(LANGUAGE, "Same as the computer", spoken.is_empty())];
     languages.extend(LANGUAGES.iter().enumerate().map(|(n, l)| item(LANGUAGE + 1 + n as u32, l.1, l.0 == spoken)));
+    let speech = crate::texts::speech();
+    let speeches = LANGUAGES.iter().enumerate().map(|(n, l)| item(SPEECH + n as u32, l.1, l.0 == speech)).collect();
     vec![
         item(LISTEN, "Listen until I stop it", session),
         item(TYPE, "Type a command…", false),
@@ -946,6 +951,7 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
         under("Avatar", avatar),
         under("Shortcut", keys),
         under("Language", languages),
+        under("I speak", speeches),
         line(),
         item(NEVER_ASK, "Never ask before risky steps", settings::on("never_ask")),
         item(STAND_IN, "Use another AI if this one fails", settings::on("stand_in")),
@@ -1508,6 +1514,12 @@ impl App {
                 let code = (id - LANGUAGE).checked_sub(1).map_or("", |n| LANGUAGES[n as usize].0);
                 settings::set("language", json!(code));
                 self.tray.clear(); // it is painted again in the new language
+            }
+            SPEECH..=418 => {
+                settings::set("speech", json!(LANGUAGES[(id - SPEECH) as usize].0));
+                if self.brain.voice == Voice::Dozing {
+                    self.brain.push(Do::Doze); // the model is fetched now, not at the first command
+                }
             }
             LOOK..=202 => {
                 settings::set("look", json!(LOOKS[(id - LOOK) as usize].0));
@@ -2208,6 +2220,7 @@ mod tests {
         }
         assert!(has(&did(&mut b), "learned hey besper,hey vester"));
         assert_eq!(answer_in("Vesper, stop"), Some(false));
+        assert_eq!((answer_in("ja"), answer_in("evet"), answer_in("Allow.")), (None, None, Some(true)), "the ear hears English here");
         assert!(drawing_says_it("تم.", true) && !drawing_says_it("Done.", false));
         assert_eq!(names_in(["Amelia, see you, 12:45", "Send", "12:45", "a long line of text that is no name", "Amelia", "Secret | password field"].into_iter()), ["Amelia", "Send"]);
 

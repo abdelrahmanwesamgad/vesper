@@ -187,7 +187,7 @@ fn normalize_words(text: &str) -> String {
 
 fn is_goodbye_normalized(said: &str) -> bool {
     let Some(first) = said.split(' ').next() else { return false };
-    if goodbye_in(crate::texts::language(), said) {
+    if goodbye_in(crate::texts::language(), said) || goodbye_in(crate::texts::speech(), said) {
         return true;
     }
     if !matches!(

@@ -45,6 +45,11 @@ pub fn language() -> &'static str {
     }
 }
 
+/// The language the user speaks to Vesper: English until another one is chosen, as each other one needs a big download.
+pub fn speech() -> &'static str {
+    known(&std::env::var("VESPER_SPEECH").unwrap_or_else(|_| crate::settings::text("speech")))
+}
+
 /// What stands where the pattern has {}.
 fn holes<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
     let parts: Vec<&str> = pattern.split("{}").collect();

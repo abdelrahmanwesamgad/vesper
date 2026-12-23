@@ -125,12 +125,14 @@ impl Worker {
         };
         match msg {
             Msg::Listen(hints) => {
+                self.same_language();
                 self.want = Some((false, hints));
                 self.session = None;
                 self.told = false;
                 self.retry_at = Instant::now();
             }
             Msg::Doze(hints) => {
+                self.same_language();
                 match (&mut self.session, &self.models) {
                     (Some(s), Some(_)) if s.dozing() => s.set_hints(&hints),
                     _ => self.session = None,
@@ -166,13 +168,23 @@ impl Worker {
         }
     }
 
+    /// The user may have chosen another language since: between two that the same model knows nothing has to be loaded.
+    fn same_language(&mut self) {
+        let now = crate::texts::speech();
+        if self.models.as_ref().is_some_and(|m| m.speech != now) {
+            self.session = None;
+            self.models.take_if(|m| (m.speech == "en") != (now == "en"));
+            self.models.iter_mut().for_each(|m| m.speech = now);
+        }
+    }
+
     /// Brings microphone, model and session to what is wanted.
     fn ensure(&mut self) {
         if self.want.is_none() || self.quit {
             return;
         }
         // with the model on the disk the microphone opens first: what is said while it loads is not lost
-        if self.models.is_some() || folder().missing().is_empty() {
+        if self.models.is_some() || folders(crate::texts::speech()).iter().all(|f| f.missing().is_empty()) {
             self.open();
         }
         if self.models.is_none() {
@@ -183,7 +195,7 @@ impl Worker {
                 }
                 !self.quit
             };
-            match Models::load(&folder(), &mut tick) {
+            match Models::load(crate::texts::speech(), &mut tick) {
                 Ok(models) => self.models = Some(models),
                 Err(why) => {
                     let _ = self.tell.send(Heard::Failed(why));
@@ -289,38 +301,54 @@ fn mic_error(e: cpal::Error) -> String {
 
 // The model files.
 
-const BASE: &str = "https://github.com/abdelrahmanwesamgad/vesper/releases/download/models-1/";
+type File = (&'static str, u64, &'static str);
 
-/// Name, size, SHA-256.
-const FILES: [(&str, u64, &str); 9] = [
+const BASE: &str = "https://github.com/abdelrahmanwesamgad/vesper/releases/download/models-1/";
+const MANY_BASE: &str = "https://github.com/abdelrahmanwesamgad/vesper/releases/download/models-2/";
+
+/// Name, size, SHA-256: for spoken English.
+const ENGLISH: [File; 5] = [
     ("encoder.int8.onnx", 155_278_641, "aad87c04ae3a6332f14560f602b830bafa669e6d8f0db9879debc7c5071765c8"),
     ("decoder.onnx", 11_309_084, "fd2ac10c5936a1411f7a68e669e8cfec882b17791dd2ca44ab9baf69bb8ab855"),
     ("joiner.int8.onnx", 2_581_422, "82e88dad29301e29144565cd3b7347fa163f07ddb30ea60346b7c4c536adf4ba"),
     ("tokens.txt", 59_240, "ad0df596d9cc60c90795409549ccf7d1c4f901bdc060dd6b2b067d9ef2fddfaf"),
     ("bpe.vocab", 52_207, "577ff5270e755b74f0177ab0e8db6d65204f5cb6b2d55ca86610aad81ce91be1"),
+];
+/// For its name, whatever language the user speaks.
+const NAME: [File; 4] = [
     ("kws-encoder.int8.onnx", 4_600_657, "2ca84d6bfe73e1ea3c9c49f600f7cad1c9ddd423c53c906b8bfe802444dd78d5"),
     ("kws-decoder.onnx", 759_829, "63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21"),
     ("kws-joiner.int8.onnx", 86_629, "190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1"),
     ("kws-tokens.txt", 1_928, "2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0"),
 ];
 
+/// For all other languages.
+const MANY: [File; 0] = [
+];
+
 struct Folder {
     dir: PathBuf,
     /// Ours to fill; else it is the user's and used as it is.
     fetch: bool,
+    base: &'static str,
+    files: &'static [File],
 }
 
-fn folder() -> Folder {
-    match std::env::var_os("VESPER_MODELS").filter(|d| !d.is_empty()) {
-        Some(dir) => Folder { dir: dir.into(), fetch: false },
-        None => Folder { dir: crate::os::data_dir().join("models").join("en-1"), fetch: true },
-    }
+/// What Vesper needs to hear its name and this language.
+fn folders(speech: &str) -> [Folder; 2] {
+    let one = |own: &str, name: &str, base, files| match std::env::var_os(own).filter(|d| !d.is_empty()) {
+        Some(dir) => Folder { dir: dir.into(), fetch: false, base, files },
+        None => Folder { dir: crate::os::data_dir().join("models").join(name), fetch: true, base, files },
+    };
+    let words = if speech == "en" { one("VESPER_MODELS", "en-1", BASE, &ENGLISH) } else { one("VESPER_MODELS_MANY", "many-1", MANY_BASE, &MANY) };
+    [one("VESPER_MODELS", "en-1", BASE, &NAME), words]
 }
 
 impl Folder {
-    fn missing(&self) -> Vec<(&'static str, u64, &'static str)> {
-        FILES
-            .into_iter()
+    fn missing(&self) -> Vec<File> {
+        self.files
+            .iter()
+            .copied()
             // a folder of the user's own may hold another model under these names
             .filter(|&(name, size, _)| !std::fs::metadata(self.dir.join(name)).is_ok_and(|m| m.is_file() && (!self.fetch || m.len() == size)))
             .collect()
@@ -393,7 +421,7 @@ fn fetch(dir: &Path, base: &str, files: &[(&str, u64, &str)], total: u64, tick: 
                     let _ = std::fs::remove_file(&part);
                 }
                 Some(Some(23)) => return Err("The speech model cannot be saved. Is the disk full?".into()),
-                Some(_) => return Err("The speech model could not be downloaded (about 175 MB, only once). Check the internet connection and try again.".into()),
+                Some(_) => return Err("The speech model could not be downloaded. Check the internet connection and try again.".into()),
             }
         }
         std::fs::rename(&part, dir.join(name)).map_err(|e| format!("The speech model cannot be saved: {e}"))?;
@@ -406,6 +434,8 @@ fn fetch(dir: &Path, base: &str, files: &[(&str, u64, &str)], total: u64, tick: 
 struct Models {
     rec: OnlineRecognizer,
     kws: KeywordSpotter,
+    /// What the user speaks: "en" has its own model.
+    speech: &'static str,
 }
 
 const SCORE: f32 = 1.5;
@@ -422,40 +452,59 @@ V EH1 S P ER0 S T AA1 P :3.0 #0.05 @VESPER_STOP
 ";
 
 impl Models {
-    fn load(folder: &Folder, tick: &mut dyn FnMut(f32) -> bool) -> Result<Models, String> {
-        let missing = folder.missing();
-        if !missing.is_empty() {
+    fn load(speech: &'static str, tick: &mut dyn FnMut(f32) -> bool) -> Result<Models, String> {
+        let folders = folders(speech);
+        let missing = folders.each_ref().map(Folder::missing);
+        let size = |files: &[File]| files.iter().map(|f| f.1).sum::<u64>();
+        let all = missing.iter().map(|m| size(m)).sum::<u64>().max(1);
+        let mut before = 0;
+        for (folder, missing) in folders.iter().zip(&missing).filter(|(_, m)| !m.is_empty()) {
             if !folder.fetch {
                 return Err(format!("The speech model in {} is not complete: {} is missing.", folder.dir.display(), missing[0].0));
             }
-            fetch(&folder.dir, BASE, &missing, FILES.iter().map(|f| f.1).sum(), tick)?;
+            let of = size(missing);
+            fetch(&folder.dir, folder.base, missing, of, &mut |part| tick((before as f32 + part * of as f32) / all as f32))?;
+            before += of;
         }
-        Models::create(&folder.dir, KEYWORDS).ok_or_else(|| {
-            if folder.fetch {
+        Models::create(&folders[0].dir, &folders[1].dir, speech, KEYWORDS).ok_or_else(|| {
+            for folder in folders.iter().filter(|f| f.fetch) {
                 // the sizes were right: look inside, so that the next try fetches what is broken
-                for (name, size, sha) in FILES {
+                for &(name, size, sha) in folder.files {
                     if !intact(&folder.dir.join(name), size, sha) {
                         let _ = std::fs::remove_file(folder.dir.join(name));
                     }
                 }
             }
-            format!("The speech model in {} cannot be loaded.", folder.dir.display())
+            format!("The speech model in {} cannot be loaded.", folders[1].dir.display())
         })
     }
 
-    fn create(dir: &Path, keywords: &str) -> Option<Models> {
-        let file = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
+    /// A new sentence. `hot`: the names that are more likely.
+    fn stream(&self, hot: &str) -> OnlineStream {
+        if self.speech == "en" {
+            return self.rec.create_stream_with_hotwords(hot);
+        }
+        let stream = self.rec.create_stream();
+        stream.set_option("language", self.speech);
+        stream
+    }
+
+    fn create(name: &Path, words: &Path, speech: &'static str, keywords: &str) -> Option<Models> {
+        let file = |name: &str| Some(words.join(name).to_string_lossy().into_owned());
         let mut c = OnlineRecognizerConfig::default();
         c.model_config.transducer.encoder = file("encoder.int8.onnx");
-        c.model_config.transducer.decoder = file("decoder.onnx");
+        c.model_config.transducer.decoder = file("decoder.onnx").filter(|d| Path::new(d).is_file()).or_else(|| file("decoder.int8.onnx"));
         c.model_config.transducer.joiner = file("joiner.int8.onnx");
         c.model_config.tokens = file("tokens.txt");
-        c.model_config.modeling_unit = Some("bpe".into());
-        c.model_config.bpe_vocab = file("bpe.vocab");
         c.model_config.num_threads = THREADS;
-        c.decoding_method = Some("modified_beam_search".into()); // hotwords need it
-        c.max_active_paths = PATHS;
-        c.hotwords_score = SCORE;
+        if speech == "en" {
+            c.model_config.modeling_unit = Some("bpe".into());
+            c.model_config.bpe_vocab = file("bpe.vocab");
+            c.decoding_method = Some("modified_beam_search".into()); // hotwords need it
+            c.max_active_paths = PATHS;
+            c.hotwords_score = SCORE;
+        }
+        let file = |f: &str| Some(name.join(f).to_string_lossy().into_owned());
         let mut k = KeywordSpotterConfig::default();
         k.model_config.transducer.encoder = file("kws-encoder.int8.onnx");
         k.model_config.transducer.decoder = file("kws-decoder.onnx");
@@ -463,7 +512,7 @@ impl Models {
         k.model_config.tokens = file("kws-tokens.txt");
         k.keywords_buf = Some(keywords.into());
         k.max_active_paths = 12;
-        Some(Models { rec: OnlineRecognizer::create(&c)?, kws: KeywordSpotter::create(&k)? })
+        Some(Models { rec: OnlineRecognizer::create(&c)?, kws: KeywordSpotter::create(&k)?, speech })
     }
 }
 
@@ -534,6 +583,28 @@ fn names(hints: &[String]) -> HashMap<String, String> {
         }
     }
     out
+}
+
+/// The model for all other languages writes capitals and points itself; only the names are ours.
+fn written_in_many(raw: &str, names: &HashMap<String, String>) -> String {
+    let words: Vec<&str> = raw.split_whitespace().filter(|w| !(w.starts_with('<') && w.ends_with('>'))).collect();
+    let letters = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (mut out, mut i) = (vec![], 0);
+    while i < words.len() {
+        let found = (1..=5.min(words.len() - i)).rev().find_map(|n| {
+            let run = &words[i..i + n];
+            // a point or comma inside means that it is no name; one after it stays
+            let whole = run[..n - 1].iter().all(|w| w.ends_with(char::is_alphanumeric));
+            let end = run[n - 1].trim_start_matches(|c: char| c.is_alphanumeric() || "-_'’".contains(c));
+            names.get(&run.iter().map(|w| letters(w)).collect::<String>()).filter(|_| whole).map(|name| (n, format!("{name}{end}")))
+        });
+        let (n, word) = found.unwrap_or_else(|| (1, words[i].to_string()));
+        out.push(word);
+        i += n;
+    }
+    let all = out.join(" ");
+    // a command is no sentence: "öffne Chrome."
+    all.strip_suffix(['.', '。']).filter(|s| !s.ends_with('.')).unwrap_or(&all).to_string()
 }
 
 /// The recognizer's capitals as ordinary words.
@@ -636,7 +707,7 @@ fn hush(samples: usize) -> Vec<f32> {
 impl Session {
     fn new(models: &Models, hints: &[String], doze: bool, rate: i32) -> Session {
         let hot = hotwords(hints);
-        let mode = if doze { Session::asleep(models, rate) } else { Mode::Listen { stream: models.rec.create_stream_with_hotwords(&hot), woken: false } };
+        let mode = if doze { Session::asleep(models, rate) } else { Mode::Listen { stream: models.stream(&hot), woken: false } };
         Session { mode, rate, hot, names: names(hints), before: String::new(), raw: String::new(), sent: String::new(), quiet: 0, level: (0.0, 0), voice: Voice::default(), gain: Gain::default(), fresh: false }
     }
 
@@ -665,7 +736,7 @@ impl Session {
         self.raw.clear();
         match &mut self.mode {
             Mode::Doze { .. } => self.mode = Session::asleep(models, rate),
-            Mode::Listen { stream, .. } => *stream = models.rec.create_stream_with_hotwords(&self.hot),
+            Mode::Listen { stream, .. } => *stream = models.stream(&self.hot),
         }
     }
 
@@ -701,7 +772,7 @@ impl Session {
                     let sound: Vec<f32> = ring.iter().copied().collect();
                     (self.level, self.voice) = ((0.0, 0), Voice::default());
                     self.loudness(&sound, &mut |_| {});
-                    let stream = models.rec.create_stream_with_hotwords(&self.hot);
+                    let stream = models.stream(&self.hot);
                     stream.accept_waveform(self.rate, &sound);
                     self.mode = Mode::Listen { stream, woken: true };
                     self.quiet = 0;
@@ -757,7 +828,7 @@ impl Session {
             return;
         }
         self.raw = raw;
-        let now = written(&self.raw, &self.names);
+        let now = if models.speech == "en" { written(&self.raw, &self.names) } else { written_in_many(&self.raw, &self.names) };
         let all = [self.before.as_str(), &now].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
         if all != self.sent {
             self.sent = all.clone();
@@ -816,7 +887,7 @@ pub fn hear_file(path: &str, hints: &[String], doze: bool, real: bool) -> Result
         true
     };
     let loading = Instant::now();
-    let models = Models::load(&folder(), &mut shown)?;
+    let models = Models::load(crate::texts::speech(), &mut shown)?;
     println!("model loaded in {:.2} s", loading.elapsed().as_secs_f32());
     let (rate, sound) = (wave.sample_rate(), wave.samples());
     let mut session = Session::new(&models, hints, doze, rate);
@@ -876,6 +947,16 @@ mod tests {
         assert_eq!(written("HEY VESPER OPEN POWER POINT AND V S CODE", &names), "hey Vesper open PowerPoint and VS Code");
         assert_eq!(written("OPEN NOTEPAD THEN ONE PASSWORD I'M DONE", &names), "open notepad then 1Password I'm done");
         assert_eq!(written("", &names), "");
+    }
+
+    #[test]
+    fn other_languages_keep_their_own_writing() {
+        let names = names(&list(&["PowerPoint", "Notepad++", "Chrome"]));
+        let w = |raw: &str| written_in_many(raw, &names);
+        assert_eq!(w("Hey vesper, öffne chrome."), "Hey Vesper, öffne Chrome");
+        assert_eq!(w("<de> Öffne Power Point und schließe Excel!"), "Öffne PowerPoint und schließe Excel!");
+        assert_eq!((w("افتح الإعدادات"), w("Warte..."), w("")), ("افتح الإعدادات".into(), "Warte...".into(), "".into()));
+        assert_eq!(w("Power. Point"), "Power. Point");
     }
 
     #[test]
