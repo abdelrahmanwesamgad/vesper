@@ -26,6 +26,10 @@ Vesper does not speak. Answers appear as text on the screen. It understands Engl
 |---|---|
 | ![Vesper circling the percent and divide keys in Calculator, with a label for each and a short explanation](docs/point.png) | ![Vesper asking "Delete all text in the document" with Cancel and Allow buttons, in front of TextEdit](docs/confirm.png) |
 
+| On Windows 11 | On Ubuntu 26.04 |
+|---|---|
+| ![Vesper explaining a solar eclipse on a Windows desktop: sun, moon and earth drawn by hand, with labels and a short text](docs/windows.png) | ![Vesper explaining rain on an Ubuntu desktop: sun, cloud, falling drops and sea drawn by hand, with labels and a short text](docs/linux.png) |
+
 ## Install
 ### Windows and Linux
 | Your computer | Download |
