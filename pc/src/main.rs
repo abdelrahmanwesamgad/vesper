@@ -11,5 +11,6 @@ mod risk;
 mod rules;
 mod run;
 mod settings;
+mod win;
 
 fn main() {}

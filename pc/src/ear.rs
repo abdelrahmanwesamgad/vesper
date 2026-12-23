@@ -22,6 +22,9 @@ impl Ear {
     }
     /// Turns sound into words until `stop`. `hints`: names that are more likely (apps, buttons on the screen, Vesper).
     pub fn listen(&self, _hints: Vec<String>) {}
+    /// Costs almost nothing: waits until something like "Hey Vesper" is said, then goes on by itself as after `listen`, from the
+    /// name on, so no word of "Hey Vesper, open Notepad" is lost.
+    pub fn doze(&self, _hints: Vec<String>) {}
     /// The words so far are used up: what comes next is a new sentence. Loses no sound.
     pub fn next(&self) {}
     pub fn stop(&self) {}
