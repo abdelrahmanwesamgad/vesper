@@ -668,7 +668,7 @@ final class Codex {
     }
 
     /// nil = abandoned while waiting. Codex can think for seconds without sending anything, so waiting is cut in slices.
-    private func read(abandoned: () -> Bool = { false }) throws -> [String: Any]? {
+    private func read(abandoned: () -> Bool = { false }, offline: Date? = nil) throws -> [String: Any]? {
         let limit = Date().addingTimeInterval(20)
         while true {
             if let nl = buffer.firstIndex(of: 10) {
@@ -682,6 +682,7 @@ final class Codex {
             var fd = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
             if poll(&fd, 1, 100) <= 0 {
                 if abandoned() { return nil }
+                if let offline, Date() > offline { throw Failed(why: "no connection to Codex. Check the internet", final: true) }
                 if Date() > limit { throw Failed(why: "Codex stopped answering") }
                 continue
             }
@@ -740,9 +741,16 @@ final class Codex {
         let turnId = (turn["turn"] as? [String: Any])?["id"] as? String ?? ""
         func drop() throws -> Plan? { _ = try? request("turn/interrupt", ["threadId": threadId, "turnId": turnId]); return nil }
         var reply = "", streamed = "", given = 0
+        var offline: Date? // Codex retries a lost connection for minutes; the user should hear of it sooner
         while true {
-            guard let m = try read(abandoned: abandoned), !abandoned() else { return try drop() }
+            guard let m = try read(abandoned: abandoned, offline: offline), !abandoned() else { return try drop() }
             let params = m["params"] as? [String: Any] ?? [:]
+            if m["method"] as? String == "error", params["willRetry"] as? Bool == true {
+                // the answer comes again from the start and may be a different one: never mix it with steps already done
+                if given > 0 { throw Failed(why: "the connection to Codex broke") }
+                streamed = ""
+                offline = offline ?? Date().addingTimeInterval(8)
+            }
             guard params["threadId"] as? String == threadId else { continue }
             // a stopped step of the same thread may still report
             if let of = params["turnId"] as? String ?? (params["turn"] as? [String: Any])?["id"] as? String, of != turnId { continue }
@@ -751,6 +759,7 @@ final class Codex {
                !["userMessage", "reasoning", "agentMessage", "contextCompaction"].contains(type) { throw Failed(why: "it tried to use a tool (\(type))") }
             if m["method"] as? String == "item/agentMessage/delta", let delta = params["delta"] as? String {
                 streamed += delta
+                offline = nil
                 if delta.contains("}") {
                     let ready = streamedActions(streamed)
                     while given < ready.count { if !onAction(ready[given]) { return try drop() }; given += 1 }

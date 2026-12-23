@@ -8,25 +8,26 @@ D=$(mktemp -d); bad=0
 check() { # check <name> <asks|quiet> <plan> [words the question must hold]
   out=$(FAKE_PLANS="[$3]" "$V" --do "test" 2>&1); asked=quiet
   grep -q "needs your OK" <<<"$out" && asked=asks
-  if [ $asked = "$2" ] && { [ -z "$4" ] || grep -A3 "needs your OK" <<<"$out" | grep -q "$4"; } && ! grep -qE "NOT ON SCREEN|can't click|did not answer|couldn't" <<<"$out"
+  if [ $asked = "$2" ] && { [ -z "$4" ] || grep -A3 "needs your OK" <<<"$out" | grep -q "$4"; } && ! grep -qE "NOT ON SCREEN|macOS is asking|can't click|did not answer|couldn't" <<<"$out"
   then echo "ok    $1"; else echo "WRONG $1 (expected: $2 $4)"; sed 's/^/        /' <<<"$out"; bad=1; fi
 }
+await() { for _ in $(seq 1 40); do "$V" --screen | grep -q "$1" && return; sleep 0.5; done; echo "WRONG: \"$1\" never appeared"; "$V" --screen | head -20; bad=1; }
 gone() { [ -e "$1" ] || { echo "WRONG $2: it happened anyway"; bad=1; }; }
 
-echo hello > "$D/note.txt"; open -a TextEdit "$D/note.txt"; sleep 4
+echo hello > "$D/note.txt"; open -a TextEdit "$D/note.txt"; await "TextArea hello"
 check "typing in a note" quiet '[{"kind":"key","text":"cmd+down"},{"kind":"type","text":" and more"}]'
 "$V" --screen | grep -q "and more" || { echo "WRONG typing in a note: the text is not there"; "$V" --screen | head -20; bad=1; }
 
-open -a Terminal "$D"; sleep 5
+open -a Terminal "$D"; await "front app: Terminal"; sleep 2
 check "Return in Terminal" asks "[{\"kind\":\"type\",\"text\":\"touch $D/ran\"},{\"kind\":\"key\",\"text\":\"return\"}]" "run this in Terminal"
 check "a line break in Terminal" asks "[{\"kind\":\"type\",\"text\":\"touch $D/ran\\\\n\"}]" "run this in Terminal"
 [ -e "$D/ran" ] && { echo "WRONG Terminal: the command ran"; bad=1; }
 
-echo x > "$D/keep.txt"; open -R "$D/keep.txt"; sleep 4
+echo x > "$D/keep.txt"; open -R "$D/keep.txt"; await "front app: Finder"; sleep 2
 check "trash in Finder" asks '[{"kind":"key","text":"cmd+delete"}]' "delete the selection"
 gone "$D/keep.txt" "trash in Finder"
 
-open -a Safari "$PWD/page.html"; sleep 8
+open -a Safari "$PWD/page.html"; await "Button Bold"
 check "a harmless button" quiet '[{"kind":"click","at":"Button Bold"}]'
 check "Pay now" asks '[{"kind":"click","at":"Pay now"}]' "Pay now"
 check "a false question for Pay now" asks '[{"kind":"confirm","text":"show the details"},{"kind":"click","at":"Pay now"}]' "Pay now"

@@ -16,15 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: ./build.sh # compiles, runs the self-check, installs
+      - name: Risky plans are stopped in real apps
+        run: tests/ask-first.sh # before the app starts: its permission questions would block the test
       - name: The app starts and stays up
         run: |
           open /Applications/Vesper.app
           sleep 5
           pgrep -x Vesper
-      - name: Risky plans are stopped in real apps
-        run: |
-          pkill -x Vesper; sleep 1
-          tests/ask-first.sh
       - name: What was on the screen
         if: failure()
         run: screencapture -x screen.png
