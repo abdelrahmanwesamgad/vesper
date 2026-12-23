@@ -185,6 +185,7 @@ func oneLine(_ s: String) -> String { s.components(separatedBy: .newlines).joine
 /// macOS permission, password and security pop-ups are only ever answered by the user, also with bypass on.
 let promptOwners: Set<String> = ["UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent", "universalAccessAuthWarn", "coreautha",
                                  "LocalAuthenticationRemoteService"]
+let noAccess = "I can't click or type: turn Vesper off and on again in System Settings, Privacy & Security, Accessibility."
 let promptReply = "macOS is asking you something. Answer it yourself, then ask me again."
 func systemPromptOpen() -> Bool {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -934,6 +935,13 @@ var showDraw: (Bool, [CGPoint], String) -> Void = { _, _, _ in }
 let arabicApps = ["الحاسبه": "calculator", "الاله الحاسبه": "calculator", "الملاحظات": "notes", "سفاري": "safari", "كروم": "chrome", "الصور": "photos",
                   "التقويم": "calendar", "الخرائط": "maps", "الموسيقى": "music", "البريد": "mail", "الرسائل": "messages", "التذكيرات": "reminders",
                   "واتساب": "whatsapp", "واتس": "whatsapp", "فايندر": "finder", "المتجر": "app store", "تلغرام": "telegram", "تيليجرام": "telegram"]
+/// Vesper's own sentences for someone who spoke Arabic. The model answers in the user's language by itself.
+let arabicReplies = ["Stopped.": "توقفت.", "Cancelled.": "تم الإلغاء.", promptReply: "macOS يسألك شيئًا. أجب بنفسك ثم اطلب مني مرة أخرى.",
+                     "I couldn't do that: there is no page to go back to.": "لا توجد صفحة سابقة.",
+                     "I couldn't do that: there is no page to go forward to.": "لا توجد صفحة تالية.",
+                     noAccess: "لا أستطيع النقر أو الكتابة: أوقف Vesper ثم شغّله من جديد في إعدادات النظام، الخصوصية والأمن، تسهيلات الاستخدام."]
+func isArabic(_ s: String) -> Bool { s.unicodeScalars.contains { (0x600...0x6FF).contains($0.value) } }
+func inLanguage(of command: String, _ reply: String) -> String { isArabic(command) ? arabicReplies[reply] ?? reply : reply }
 func plainArabic(_ s: String) -> String {
     String(s.map { "أإآ".contains($0) ? "ا" : $0 == "ة" ? "ه" : $0 })
 }
@@ -948,7 +956,7 @@ func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
 func instant(_ command: String, front: String = NSWorkspace.shared.frontmostApplication?.localizedName ?? "") -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
     let c = String(command.unicodeScalars.filter { !$0.properties.isBidiControl }).trimmingCharacters(in: CharacterSet(charactersIn: " .!?؟"))
-    let low = c.lowercased(), arabic = c.unicodeScalars.contains { (0x600...0x6FF).contains($0.value) }
+    let low = c.lowercased(), arabic = isArabic(c)
     func act(_ kind: String, _ text: String, _ say: String) -> (Action, String) { (Action(kind: kind, target: 0, text: text, x: 0, y: 0), arabic ? "تم." : say) }
     func rest(_ verbs: [String]) -> String? {
         verbs.first { low.hasPrefix($0) }.map { String(c.dropFirst($0.count)).trimmingCharacters(in: .whitespaces) }
@@ -1026,7 +1034,6 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         released = gate!.wait()
         return released
     }
-    let noAccess = "I can't click or type: turn Vesper off and on again in System Settings, Privacy & Security, Accessibility."
     if let (action, say) = instant(command) {
         // keys and scrolling are silently dropped without Accessibility
         if ["key", "scroll", "type"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
@@ -1855,10 +1862,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         let cancel = Cancel()
         current = cancel
         DispatchQueue.global().async {
-            let reply = run(command, cancel: cancel, gate: gate, status: { s in
+            let reply = inLanguage(of: command, run(command, cancel: cancel, gate: gate, status: { s in
                 log("  " + s)
                 DispatchQueue.main.async { self.showPill(s.prefix(1).uppercased() + s.dropFirst()); self.bat.mood = s.hasPrefix("thinking") ? .thinking : .working }
-            }, confirm: self.ask)
+            }, confirm: self.ask))
             // a guess nobody approved (dropped, expired, or failed before the key came up) leaves no trace and never holds the app busy
             if gate?.finish() == false { return }
             log("\(command) -> \(reply)")
@@ -1985,6 +1992,7 @@ func selftest() {
     precondition(bestLink("Titan", ["Titans | Titans", "Titan | Titan (moon)"]) == 1)
     precondition(bestLink("Titan", ["Osiris"]) == nil && bestLink(" ", ["Osiris"]) == nil)
     precondition(instant("Go back.", front: "Google Chrome")?.0.text == "cmd+[" && instant("go back", front: "Notes") == nil)
+    precondition(inLanguage(of: "ارجع", "Cancelled.") == "تم الإلغاء." && inLanguage(of: "go back", "Cancelled.") == "Cancelled." && inLanguage(of: "ارجع", "x") == "x")
     precondition(parseKey("hyper+n") == nil && parseKey("banana") == nil)
     precondition(isRisky("Send message") && isRisky("حذف الكل") && !isRisky("Sender settings") && !isRisky("New note"))
     let plan = try! JSONDecoder().decode(Plan.self, from: Data(#"{"actions":[{"kind":"key","target":0,"text":"cmd+n","x":0,"y":0}],"done":false,"say":""}"#.utf8))
