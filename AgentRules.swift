@@ -266,10 +266,14 @@ func freeMenu(_ step: String) -> Bool {
 func freePage(_ address: String) -> Bool {
     address.lowercased().range(of: "^(https?://|about:(blank|newtab|home|privatebrowsing)$|favorites://|[a-z]+://(newtab|new-tab-page|new-tab-page-third-party)/?$)", options: .regularExpression) != nil
 }
+/// A name the way browsers read it: other full stops and wide letters are the plain ones, and what nobody sees is left out.
+func asHost(_ text: String) -> String {
+    let wide = text.replacingOccurrences(of: "[。｡]", with: ".", options: .regularExpression).precomposedStringWithCompatibilityMapping.lowercased()
+    return String(String.UnicodeScalarView(wide.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint && $0.properties.generalCategory != .control }))
+}
 /// This computer or a private network, in every spelling a browser takes. True as well for what is no name of the internet.
 func isLocal(_ host: String) -> Bool {
-    let wide = (host.removingPercentEncoding ?? host).replacingOccurrences(of: "[。｡]", with: ".", options: .regularExpression).precomposedStringWithCompatibilityMapping.lowercased()
-    var h = String(String.UnicodeScalarView(wide.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint && $0.properties.generalCategory != .control })).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    var h = asHost(host.removingPercentEncoding ?? host).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     if let zone = h.firstIndex(of: "%") { h = String(h[..<zone]) }
     while h.hasSuffix(".") { h.removeLast() }
     func own(_ b: [UInt8]) -> Bool {
@@ -288,8 +292,8 @@ func isLocal(_ host: String) -> Bool {
 enum Goal: Equatable { case search, web(String), unknown }
 func goal(_ text: String) -> Goal {
     let s = String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint && $0.properties.generalCategory != .control })).trimmingCharacters(in: .whitespaces) // browsers leave these out as well
-    let whole = s.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]), head = String(s[(whole?.upperBound ?? s.startIndex)...].prefix { !"/?#".contains($0) })
-    if s.contains("\\") || head.contains("@") { return .unknown }
+    let whole = s.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]), head = asHost(String(s[(whole?.upperBound ?? s.startIndex)...].prefix { !"/?#".contains($0) })), more = whole != nil || s.contains { "/?#".contains($0) }
+    if s.contains("\\") || head.contains(where: { "@/\\".contains($0) }) { return .unknown }
     if whole != nil {
         guard !head.contains("%"), !head.contains(where: \.isWhitespace), let host = URLComponents(string: s)?.host, !host.isEmpty else { return .unknown }
         return .web(host)
@@ -298,7 +302,9 @@ func goal(_ text: String) -> Goal {
     if s.range(of: "^([a-z][a-z0-9+.-]*:|[/~.:\\[])", options: [.regularExpression, .caseInsensitive]) != nil { return .unknown }
     if head.contains(where: \.isWhitespace) { return .search } // several words
     if head.contains(":") { return .unknown }
-    if head == s, !head.contains("."), head.lowercased() != "localhost", head.contains(where: \.isLetter), !head.lowercased().hasPrefix("0x") { return .search } // so is one
+    if !more, !head.contains("."), head != "localhost", head.contains(where: \.isLetter), !head.hasPrefix("0x") { // so is one, if it is nothing but a word
+        return head.unicodeScalars.allSatisfy { $0 == "-" || $0.properties.isAlphabetic || [.decimalNumber, .nonspacingMark, .spacingMark].contains($0.properties.generalCategory) } ? .search : .unknown
+    }
     return .web(head)
 }
 /// The words after a search there ask nothing: "how to delete a file". Exactly these hosts; anybody can write a page on script.google.com.
@@ -523,9 +529,9 @@ func agentRulesSelftest() {
     // the address bar: Return looks at all that is in it
     let bar = at("Google Chrome", field) { $0.inPage = false }
     func sent(_ value: String?) -> Bool { asks("key", "return", { var m = bar; m.value = value; return m }()) }
-    for text in ["javascript:x()", "java\tscript:x()", " JavaScript:x()", "file:///etc/hosts", "/etc/hosts", "~/.ssh/config", "data:text/html,x", "view-source:https://a.example", "chrome://settings", "about:config", "localhost", "localhost:3000", "127.1", "2130706433", "0x7f.1", "router/", "192.168.1.1/admin", "a@127.0.0.1/x", "[::1]/", "https://a.example\\@127.0.0.1", "https://a.example/delete?item=1", "a.example:22", "8.8.8.8:x@127.0.0.1:8080/x", "user@a.example", "https://user@a.example/", "https://127%2e0.0.1/", "a.example/tool.pkg", "https://a.example/x/Tool.DMG?y", "https://a.example/a%2Ecommand", "https://script.google.com/macros/s/x/exec?action=delete", "https://google.evil.example/pay"] { precondition(sent(text), text) }
+    for text in ["javascript:x()", "java\tscript:x()", " JavaScript:x()", "file:///etc/hosts", "/etc/hosts", "~/.ssh/config", "data:text/html,x", "view-source:https://a.example", "chrome://settings", "about:config", "localhost", "localhost:3000", "127.1", "2130706433", "0x7f.1", "router/", "192.168.1.1/admin", "a@127.0.0.1/x", "[::1]/", "https://a.example\\@127.0.0.1", "https://a.example/delete?item=1", "a.example:22", "8.8.8.8:x@127.0.0.1:8080/x", "localhost。", "localhost．", "localhost｡", "ｌｏｃａｌｈｏｓｔ", "ＬＯＣＡＬＨＯＳＴ．", "printer。local", "printer．ｌｏｃａｌ", "１２７。0。0。1", "local\u{ad}host", "localhost%2e", "https://localhost。/x", "a.example：80", "a＠127.0.0.1", "user@a.example", "https://user@a.example/", "https://127%2e0.0.1/", "a.example/tool.pkg", "https://a.example/x/Tool.DMG?y", "https://a.example/a%2Ecommand", "https://script.google.com/macros/s/x/exec?action=delete", "https://google.evil.example/pay"] { precondition(sent(text), text) }
     precondition(sent(nil) && sent("http://127.0.0.1:1/x"))
-    for text in ["", "weather in Cairo", "how to delete a file", "what is this: a test", "cats", "example.com", "example.com/news?x=1", "https://example.com/a", "bücher.example", "https://www.google.com/search?q=how+to+delete+a+file", "https://en.wikipedia.org/wiki/Payment", "https://a.example/pkg/notes.html"] { precondition(!sent(text), text) }
+    for text in ["", "weather in Cairo", "how to delete a file", "what is this: a test", "cats", "Katzen-Bilder", "قطط", "हिन्दी", "猫", "example.com", "example。com", "example.com/news?x=1", "https://example.com/a", "bücher.example", "https://www.google.com/search?q=how+to+delete+a+file", "https://en.wikipedia.org/wiki/Payment", "https://a.example/pkg/notes.html"] { precondition(!sent(text), text) }
     precondition(!asks("type", "javascript", bar) && !asks("key", "cmd+l", bar) && !asks("key", "cmd+t", bar) && asks("key", "return", at("Google Chrome", Focus(role: "AXButton", label: "Open")) { $0.inPage = false }) && asks("key", "space", at("Google Chrome", Focus(role: "AXButton")) { $0.inPage = false }))
     for host in ["http://127.0.0.1", "https://box.tail1.ts.net"] { precondition(sent(host + "/x")) }
     precondition(asks("key", "return", { var m = bar; (m.value, m.goalOut) = ("example.com", false); return m }())) // looked up, and private or unknown
