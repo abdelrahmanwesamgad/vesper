@@ -5,7 +5,7 @@
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
 **New in 0.4.12**
-- Vesper also asks before menu commands like "Teilen", "Importer…", "Installa" or "Закрыть все" when your programs are in Arabic, Dutch, French, German, Italian, Polish, Portuguese, Russian, Spanish, Turkish or Ukrainian. Before, it knew many of these only in English.
+- Vesper also asks before menu commands like "Teilen", "Importer…", "Installa" or "Закрыть все" when your programs are in Arabic, Dutch, French, German, Italian, Polish, Portuguese, Russian, Spanish, Turkish or Ukrainian. Before, it knew many of these only in English. If your computer is in another language, it asks before every menu command.
 
 **New in 0.4.11**
 - Four more spellings that speech recognition gives for Dutch, Polish and Ukrainian commands, and a pause in the middle of a command ("search - on Google …") no longer hides it.

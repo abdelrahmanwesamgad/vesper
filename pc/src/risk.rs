@@ -847,7 +847,7 @@ pub fn step_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option
             let runs = is_risky_place(front)
                 || matches!(first, "choose Script" | "choose Run" | "choose Product" | "choose Debug" | "choose Shell"
                     | "choose Skript" | "choose Betik" | "choose Скрипт" | "choose Skrypt" | "choose Ausführen" | "choose Exécuter" | "choose Ejecutar" | "choose Executar" | "choose Esegui" | "choose Uitvoeren" | "choose Uruchom" | "choose Выполнить" | "choose Запуск" | "choose Çalıştır" | "choose Виконати" | "choose تشغيل");
-            if risky || runs { Some(step.to_owned()) } else { None }
+            if risky || runs || crate::texts::foreign_menus() { Some(step.to_owned()) } else { None }
         }
         "key" => key_risk(&a.text, front, focus),
         "type" => {

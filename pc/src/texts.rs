@@ -39,6 +39,18 @@ fn known(name: &str) -> &'static str {
     LANGUAGES.iter().find(|l| l.0 == short).map_or("en", |l| l.0)
 }
 
+/// "sv-SE", but not "C.UTF-8" or "POSIX": a language that Vesper has no words for.
+fn foreign(name: &str) -> bool {
+    let short = name.split(['-', '_', '.']).next().unwrap_or("").to_lowercase();
+    (2..=3).contains(&short.len()) && LANGUAGES.iter().all(|l| l.0 != short)
+}
+
+/// Menus are in the computer's language; in one without texts the risky ones cannot be told from the others.
+pub fn foreign_menus() -> bool {
+    static FOREIGN: OnceLock<bool> = OnceLock::new();
+    *FOREIGN.get_or_init(|| foreign(&crate::os::language()))
+}
+
 /// The language chosen in the menu, else the one of the computer.
 pub fn language() -> &'static str {
     static COMPUTER: OnceLock<&str> = OnceLock::new();
@@ -131,6 +143,8 @@ mod tests {
 
     #[test]
     fn patterns_and_names() {
+        assert!(["sv-SE", "ja_JP.UTF-8", "zh", "fil-PH"].into_iter().all(foreign));
+        assert!(!["en-US", "de_AT.UTF-8", "pt-BR", "C", "C.UTF-8", "POSIX", ""].into_iter().any(foreign));
         assert_eq!(translate("de", "Stopped."), translate("de-AT", "Stopped.").replace("Stopped.", &translate("de", "Stopped.")));
         for (code, ..) in LANGUAGES {
             let t = translate(code, "delete the selection in Files");
