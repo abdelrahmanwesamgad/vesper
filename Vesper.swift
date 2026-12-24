@@ -2678,6 +2678,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     /// Stop everything of the current command: steps, typing, speech, drawings, the mic.
     func stopNow() {
+        if agent != nil || !busy { agents?.halt() } // not the Stop of his own command
         current.cancel()
         _ = inbox.take()
         ahead?.decide(false); ahead = nil
@@ -3091,7 +3092,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         hidePill(after: 3)
     }
     /// The user wants Vesper: an agent gives way at once.
-    func stopAgent() { if agent != nil { agentEnded = Date(); current.cancel() } }
+    func stopAgent() { if agent != nil { agentEnded = Date(); agents?.halt(); current.cancel() } }
     /// A program could play a spoken yes to the question of its own task.
     static func byVoice(_ task: Agents.Task?) -> Bool { task == nil }
     /// "Never ask" is only for the user's own commands.

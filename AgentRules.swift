@@ -211,6 +211,21 @@ private func isMenuOpen() -> Bool {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return windows.contains { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
 }
+/// Whether a menu is open. Before `until` a no is only believed when it is said again after that.
+func menuShows(until: Date, _ look: () -> Bool) -> Bool {
+    while true {
+        let last = Date() >= until
+        if look() { return true }
+        if last { return false }
+        usleep(20_000)
+    }
+}
+/// A step that may open a menu: a click that is not into a text, and keys that press what has the keyboard or go to the menus.
+func mayOpenMenu(_ a: Action, _ m: Meets) -> Bool {
+    if a.kind.hasPrefix("click") { return !["AXTextField", "AXTextArea"].contains(m.role) }
+    guard a.kind == "key", let (code, flags) = wholeKey(a.text) else { return false }
+    return flags.contains(.maskControl) || (1...12).contains { keyCodes["f\($0)"] == code } || (!m.focus.writing && !flags.contains(.maskCommand))
+}
 /// nil: no file. The address of one that cannot be read is no answer.
 private func openFile(_ app: AXUIElement) -> String? {
     guard let window = attr(app, kAXFocusedWindowAttribute) else { return nil }
@@ -358,6 +373,7 @@ extension Agents.Task {
         let before = changes ? field.flatMap(reading) : nil, places = opensNew(key) ? Places() : nil
         var wrote = ""
         let r = work { wrote.append($0) }
+        if mayOpenMenu(a, m) { menuUntil = Date().addingTimeInterval(0.5) } // shortcut: not measured, change it when somebody has
         justTyped = a.kind == "type" && !wrote.isEmpty ? wrote : nil
         made = r.ok && key?.0 == 45 && opensNew(key) ? field.map { [$0] } : nil // no field known before: no telling whether the next one is new
         if !["scroll", "window"].contains(a.kind) { selecting = key.map { selects($0) || (selecting && keepsSelection($0)) } ?? false }
@@ -424,6 +440,8 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
         return m
     default: if !actsOnWindow(a) { return m }
     }
+    // first, so that the keyboard's place is read after it: a menu takes it
+    m.menuOpen = menuShows(until: a.kind == "type" || (a.kind == "key" && !moves(a.text)) ? task.menuUntil : .distantPast, isMenuOpen)
     let keyboard = keyboardPid(), e: AXUIElement?
     switch a.kind {
     case "click": e = elements.indices.contains(a.target) ? elements[a.target].ax : nil
@@ -437,7 +455,6 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
     let front = AXUIElementCreateApplication(keyboard)
     m.dialog = isDialog(front)
     if m.textEdit { m.document = openFile(front) }
-    m.menuOpen = isMenuOpen()
     m.focus = focus()
     m.ownCopy = task.copied == NSPasteboard.general.changeCount
     if a.kind == "menu" { m.item = findMenu(a.text, agent: true).item.flatMap(shortcut) }
@@ -868,6 +885,19 @@ func agentRulesSelftest() {
     precondition(!own(" ", "buy Milk", ["buy Milk"]) && !own("\n\n", "a\n\nb", ["a\n\nb"]) && !own("\u{fffc}", "\u{fffc}", ["\u{fffc}"]) && !own("Milk \u{fffc}", "Milk \u{fffc}", ["Milk "])) // blank, or a picture
     precondition(["cmd+a", "shift+left", "cmd+shift+home", "alt+shift+right", "shift+pagedown"].allSatisfy { selects(wholeKey($0)!) } && !["left", "a", "cmd+c", "shift+tab", "shift+a"].contains { selects(wholeKey($0)!) })
     for key in ["tab", "shift+tab"] { precondition(asks("key", key, at("Notes") { $0.foreign = true }) && !asks("key", key, at("Notes")), key) }
+    // a menu that comes late: after a step that may have opened one a single no is not believed, for ordinary typing it is
+    let opener = Agents.Task(id: 1, caller: "", text: "")
+    func opens(_ a: Action, _ m: Meets) -> Bool { opener.menuUntil = .distantPast; _ = opener.doing(a, m, nil) { _ in (false, "") }; return opener.menuUntil > Date() }
+    for role in ["AXMenuBarItem", "AXPopUpButton", "AXMenuButton", "AXButton", "AXStaticText", ""] { for kind in ["click", "click_xy"] { precondition(opens(act(kind, ""), at("Notes") { $0.role = role }), role) } }
+    for key in ["ctrl+f2", "ctrl+return", "f10"] { precondition(opens(act("key", key), at("Notes")), key) }
+    precondition(opens(act("key", "space"), at("Notes", Focus(role: "AXPopUpButton"))) && opens(act("key", "down"), at("Notes", Focus(role: "AXMenuBarItem"))))
+    for step in [act("type", "x"), act("key", "return"), act("key", "cmd+n"), act("scroll", "down")] { precondition(!opens(step, at("Notes")), step.text) }
+    precondition(!opens(act("click", ""), at("Notes") { $0.role = "AXTextArea" }) && !opens(act("key", "cmd+n"), at("Notes", Focus(role: "AXList"))))
+    var looks = 0
+    let comes = Date().addingTimeInterval(0.15), late = { () -> Bool in looks += 1; return Date() >= comes }
+    precondition(!menuShows(until: .distantPast, late) && looks == 1 && menuShows(until: Date().addingTimeInterval(0.5), late))
+    let from = Date()
+    precondition(!menuShows(until: from.addingTimeInterval(0.1)) { false } && Date().timeIntervalSince(from) >= 0.1)
     // the log names the rule that asked
     for (rule, app, change) in [(.dialog, "TextEdit", { $0.dialog = true }), (.document, "TextEdit", { $0.document = unreadable }), (.openMenu, "TextEdit", { $0.menuOpen = true }), (.foreign, "TextEdit", { $0.foreign = true }), (.otherApp, "TextEdit", { $0.other = "Tool" }), (.page, "Safari", { $0.page = nil })] as [(Rule, String, (inout Meets) -> Void)] {
         precondition(agentRisk(act("type", "x"), "type “x”", at(app).with(change))?.rule == rule, rule.rawValue)
