@@ -2345,7 +2345,21 @@ fn chromium_flatpak(id: &str, roots: &[PathBuf]) -> bool {
 }
 /// Whether the app in front is made from Chromium. A Flatpak tells a process number that counts only inside its box, so its start file is asked too.
 pub fn chromium_in_front() -> bool {
-    x().and_then(active).is_some_and(|w| chromium(&format!("/proc/{}/exe", w.pid)) || entry_of(&w.class).and_then(readable).is_some())
+    let made = |pid: u32, class: &(String, String)| chromium(&format!("/proc/{pid}/exe")) || entry_of(class).and_then(readable).is_some();
+    if !wayland() {
+        return x().and_then(active).is_some_and(|w| made(w.pid, &w.class));
+    }
+    // as in `front`: older apps go through the X server, the others at least say who they are
+    if let Some(w) = server().and_then(active).filter(|w| !w.class.1.is_empty()) {
+        return made(w.pid, &w.class);
+    }
+    let found = ask(500, async |conn| {
+        let top = front_top(conn).await?;
+        let owner = zbus::names::BusName::try_from(top.node.name_as_str()?).ok()?;
+        let pid = zbus::fdo::DBusProxy::new(conn).await.ok()?.get_connection_unix_process_id(owner).await.unwrap_or(0);
+        Some(made(pid, &(top.app_name.clone(), top.app_name)))
+    });
+    found.unwrap_or(false)
 }
 
 /// The browser the user chose for links, if it is one of these: its start line.
