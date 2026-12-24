@@ -201,6 +201,27 @@ const PLAIN_SETTINGS: &[&str] = &[
     "color",
     "colors",
     "color management",
+    // KDE
+    "display configuration",
+    "night light",
+    "night color",
+    "energy saving",
+    "power management",
+    "global theme",
+    "plasma style",
+    "window decorations",
+    "fonts",
+    "icons",
+    "cursors",
+    "splash screen",
+    "sound theme",
+    "system sounds",
+    "animations",
+    "virtual desktops",
+    "desktop effects",
+    "screen edges",
+    "window behavior",
+    "task switcher",
 ];
 
 const GUARDED_SETTINGS_WORDS: &[&str] = &[

@@ -212,3 +212,21 @@ fn the_settings_tell_their_page() {
     let (asks, page) = guarded("display");
     assert!(page.is_empty() || !asks, "{page}");
 }
+
+/// KDE's settings in the language of the desktop.
+#[test]
+#[ignore]
+fn the_settings_of_kde_tell_their_page() {
+    start().unwrap();
+    for (name, asks) in [("kcm_users", true), ("kcm_kscreen", false), ("kcm_pulseaudio", false), ("kcm_keyboard", false)] {
+        let mut settings = std::process::Command::new("systemsettings").arg(name).spawn().unwrap();
+        wait_until(15_000, || front().window.contains(" — "));
+        let began = Instant::now();
+        let page = front_page();
+        println!("{name}: {page:?} in {:?}", began.elapsed());
+        settings.kill().unwrap();
+        settings.wait().unwrap();
+        assert!(wait_until(5000, || !front().window.contains(" — ")));
+        assert_eq!(crate::risk::guards_privacy(&page.app, &page.window), asks, "{page:?}");
+    }
+}

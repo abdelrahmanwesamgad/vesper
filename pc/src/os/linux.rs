@@ -566,13 +566,36 @@ async fn front_top(conn: &zbus::Connection) -> Option<Top> {
 }
 
 /// The same, and which page of GNOME's settings is open: their window is called "Settings" on every one. It stays empty if the
-/// page cannot be read, and Vesper asks. KDE writes the page into the title.
+/// page cannot be read, and Vesper asks. KDE writes the page into the title, "Benutzer  — Systemeinstellungen".
 pub fn front_page() -> Front {
     let mut front = front();
+    if ["system settings", "systemsettings"].contains(&front.app.to_lowercase().as_str())
+        && let Some((page, _)) = front.window.rsplit_once(" — ")
+    {
+        let files = std::fs::read_dir("/usr/share/applications").into_iter().flatten().flatten();
+        let pages = files.filter(|f| f.file_name().to_string_lossy().starts_with("kcm_"));
+        let texts = pages.filter_map(|f| std::fs::read_to_string(f.path()).ok());
+        front.window = kde_page(page.trim(), texts, &languages(&language())).unwrap_or(front.window);
+    }
     if ["settings", "gnome-control-center"].contains(&front.app.to_lowercase().as_str()) {
         front.window = ask(800, async |conn| selected_page(conn, &front_top(conn).await?.node).await).unwrap_or_default();
     }
     front
+}
+
+/// The English name of a page of KDE's settings, from the files of all pages. Two pages with one name become "A > B", so both
+/// must be harmless.
+fn kde_page(page: &str, files: impl Iterator<Item = String>, languages: &[String]) -> Option<String> {
+    let mut found: Vec<String> = files
+        .filter_map(|text| {
+            let get = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim);
+            let shown = languages.iter().find_map(|l| get(&format!("Name[{l}]"))).or_else(|| get("Name"))?;
+            (shown == page).then(|| get("Name").map(str::to_owned)).flatten()
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    (!found.is_empty()).then(|| found.join(" > "))
 }
 
 /// The selected row of the first long list, which is the list of pages. GNOME 42 selects none.
@@ -3061,6 +3084,20 @@ mod tests {
 
         let nodes = vec![("see \u{fffc} now".into(), vec![1, 2]), ("the link".into(), vec![]), ("after".into(), vec![])];
         assert_eq!(join_text(&nodes, 0, 0), "see the link now\nafter");
+    }
+
+    #[test]
+    fn pages_of_kde() {
+        let page = |shown: &str, language: &str| {
+            let file = |name: &str, de: &str| format!("[Desktop Entry]\nExec=systemsettings\nName={name}\nName[de]={de}\n");
+            let files = [file("Users", "Benutzer"), file("Keyboard", "Tastatur"), file("Sound", "Klang"), file("Sound Theme", "Klang")];
+            kde_page(shown, files.into_iter(), &languages(language))
+        };
+        assert_eq!(page("Benutzer", "de_DE.UTF-8").as_deref(), Some("Users"));
+        assert_eq!(page("Tastatur", "de").as_deref(), Some("Keyboard"));
+        assert_eq!(page("Keyboard", "C.UTF-8").as_deref(), Some("Keyboard"));
+        assert_eq!(page("Klang", "de").as_deref(), Some("Sound > Sound Theme"));
+        assert_eq!(page("Etwas", "de"), None);
     }
 
     #[test]
