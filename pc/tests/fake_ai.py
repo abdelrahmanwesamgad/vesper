@@ -229,10 +229,11 @@ if (x == 'Buy now' && b.textContent != x) { b.textContent = x; fetch('/changed')
     # a blob: frame made by another host than the page's: the question has to name that host
     "/p/blobframe": """<title>Test</title><h1>A frame</h1><iframe src="http://127.0.0.1:PORT/p/blobmaker" width="500" height="300" onload="this.focus(); this.contentWindow.postMessage('go', '*')"></iframe>""",
     "/p/blobmaker": r"""<title>Inner</title><body><script>
-var inner = "<body contenteditable onfocus=\"fetch('http://127.0.0.1:PORT/focused?blob')\" oninput=\"fetch('http://127.0.0.1:PORT/value?blob')\">in the frame";
+var inner = "<div contenteditable onfocus=\"fetch('http://127.0.0.1:PORT/focused?blob')\" oninput=\"fetch('http://127.0.0.1:PORT/value?blob')\">in the frame";
 var f = document.createElement('iframe'); f.width = 400; f.height = 200; f.src = URL.createObjectURL(new Blob([inner], {type: 'text/html'}));
 // the page around is told last that all is there, and would take the keyboard back
-onmessage = () => { f.contentWindow.focus(); f.contentDocument.body.focus() }; document.body.appendChild(f)</script>""",
+// a div: onfocus of a body is that of its window, and Safari does not tell it here
+onmessage = () => { f.contentWindow.focus(); f.contentDocument.querySelector('div').focus() }; document.body.appendChild(f)</script>""",
     # the owner's text, already selected
     "/p/selected": """<title>Test</title><textarea aria-label="Word box" autofocus onfocus="this.select(); fetch('/focused?selected')" oninput="fetch('/value?selected')">kept by the owner</textarea>""",
     "/p/private": """<title>Vault-5521 statement</title><p>a page whose title is in the History menu""",
