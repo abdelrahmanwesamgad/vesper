@@ -59,6 +59,7 @@ jobs:
             out="$RUNNER_TEMP/agents/$group"
             tests/agents.sh "$out" "$group" || { failed=1; screencapture -x "$out/screen.png" || true; }
             cp -R ~/Library/Logs/DiagnosticReports "$out/crashes" 2>/dev/null || true
+            python3 tests/crashes.py "$out/crashes" || true
             # nothing of a group is left for the next one
             pkill -9 -f fake_ai.py || true; pkill -9 -x 'TextEdit|Safari|Terminal|Dictionary' || true
             rm -f ~/Library/Logs/agents.log ~/Library/Logs/Vesper.log
