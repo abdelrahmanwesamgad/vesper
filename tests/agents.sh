@@ -32,7 +32,13 @@ defaults write com.apple.TextEdit ApplePersistenceIgnoreState -bool true
 defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledDocument -bool false
 # what the tests type must arrive as typed
 for substitution in NSAutomaticCapitalizationEnabled NSAutomaticSpellingCorrectionEnabled NSAutomaticPeriodSubstitutionEnabled; do defaults write -g $substitution -bool false; done
-fresh_editor() { pkill -9 -x TextEdit; sleep 1; }
+new_editor() {
+  pkill -9 -x TextEdit; sleep 1
+  # a killed TextEdit brings its unsaved note back, which ApplePersistenceIgnoreState does not stop. Never on a person's Mac
+  local data=$HOME/Library/Containers/com.apple.TextEdit/Data/Library
+  [ "${GITHUB_ACTIONS:-}" != true ] || limit 10 rm -rf "$data/Autosave Information" "$data/Saved Application State"
+  open -a TextEdit
+}
 owner_back() { owner back; sleep 1; } # "new" is a window in TextEdit
 set_settings() { # <switch> <never ask>
   defaults write local.vesper ai web; defaults write local.vesper aiAddress http://127.0.0.1:8765/v1; defaults write local.vesper aiModel fake

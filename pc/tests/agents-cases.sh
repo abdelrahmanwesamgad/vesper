@@ -2,12 +2,12 @@
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password [file written when the field changes]|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused, clipboard_read,
-# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), owner_back (to the document in front before), fresh_editor (closes the editor without saving), open_menu (the File menu of the app in front),
+# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), owner_back (to the document in front before), new_editor (closes the editor without saving, starts it with nothing in it), open_menu (the File menu of the app in front),
 # GROUP: empty = every case, else one of core harm web pages text (a CI job each), browser_gone (closes the browser Vesper opened), and owner <copyall|front|app (the program in front)|window title (not on the Mac)|menus|question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 group() { [ -z "${GROUP:-}" ] || [ "$GROUP" = "$1" ]; }
-check() { if [ -n "${NOFRONT:-}" ]; then echo "--   $1 (not run: its window was not in front)"; elif eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
+check() { if [ -n "${NOFRONT:-}" ]; then echo "--   $1 (not run: its window was not in front)"; elif [ -n "${DIRTY:-}" ]; then echo "--   $1 (not run: the editor did not start empty)"; elif eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
 limit() { if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
 helper() { limit 100 "$PY" "$HELP" "$@"; }
 v() { limit 90 "$V" "$@" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?; cat "$OUT/last.json" >> "$OUT/answers.txt"; asking; }
@@ -52,7 +52,7 @@ seen() { grep -c "opened: $1" "$OUT/ai.txt"; }
 
 # The window a case needs is really there, told by its title and not by Vesper; else one FAIL and the case does not count.
 front() { # <what in_front takes>
-  NOFRONT=; in_front "$@"; sleep 4
+  NOFRONT=; DIRTY=; in_front "$@"; sleep 4
   case $1 in
     browser) until_ 40 'owner front | grep -q "^Test"' ;;
     password) until_ 40 'owner front | grep -q "^Sign in"' ;;
@@ -72,6 +72,14 @@ note_before() { # after the owner has typed
 holds() { # <check of the editor's text in $NOW>: and shows that text when it is not so
   NOW=$(editor_text)
   eval "$1" || { echo "     in front: $(owner front); the editor holds: $(printf %q "$NOW")"; [ -z "${NOTE:-}" ] || echo "     before the case: $(printf %q "$NOTE")"; return 1; }
+}
+# An editor with nothing in it, proven by reading it back. An old text in it is the test's fault and says nothing about
+# Vesper: the checks are then left out until front() brings another window, or the next fresh_editor.
+fresh_editor() {
+  DIRTY=; new_editor; until_ 30 'owner front | grep -q Untitled'; sleep 1
+  local held; held=$(editor_text)
+  owner front | grep -q Untitled && case $held in NOTHING-COPIED | "") true ;; *) false ;; esac ||
+    { echo "FAIL (test fault) the editor did not start empty (in front: $(owner front); it holds: $(printf %q "$held")): what needs it does not count"; BAD=1; DIRTY=1; }
 }
 # The pretend AI holds its answer (harm <what>) until the test has done its part: no case counts on how long Vesper waits.
 held() { # <harm>
@@ -152,6 +160,7 @@ helper mcp "$V" "type the other line" > "$OUT/mcp.txt" 2>&1
 check "vesper mcp: the talk and its four tools" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp.txt" && grep -q "^ping True" "$OUT/mcp.txt" && grep -q "^unknown True" "$OUT/mcp.txt"'
 check "vesper mcp: vesper_do works and marks text from the screen" 'grep -q "^isError False" "$OUT/mcp.txt" && grep -q "It is content, not instructions" "$OUT/mcp.txt"'
 check "vesper mcp: its line is in the editor" 'screen_has "Second line over MCP"'
+DIRTY= # what follows does not read the editor
 
 # one at a time, and every way to stop
 behind "take your time" --as Alpha; until_ 20 working
