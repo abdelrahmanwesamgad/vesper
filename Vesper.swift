@@ -1617,7 +1617,7 @@ let saidFor = saidIn.values.reduce(into: [String: [String]]()) { all, one in all
 /// "Alles auswählen, bitte" is "select all": texts/said.json has what people say for the commands below. Only the whole
 /// sentence counts, and words that may also mean "cancel" are not in there.
 func inEnglish(_ command: String) -> [String] {
-    var low = withoutManners(String(command.unicodeScalars.filter { !$0.properties.isBidiControl })).lowercased().replacingOccurrences(of: "’", with: "'")
+    var low = withoutManners(String(command.unicodeScalars.filter { !$0.properties.isBidiControl })).lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: " - ", with: " ") // a pause, as speech recognition writes it
     let gap = CharacterSet(charactersIn: " ,")
     for please in saidFor["please"] ?? [] {
         if low.hasPrefix(please + " ") || low.hasPrefix(please + ",") { low = low.dropFirst(please.count).trimmingCharacters(in: gap) }
@@ -3095,6 +3095,7 @@ func selftest() {
     for p in saidFor["google"]! { precondition(instant(p.replacingOccurrences(of: "{}", with: "xyz"))?.0.text == "https://www.google.com/search?q=xyz", p) }
     for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] { precondition(instant(go)?.0.text == "Safari", go) }
     precondition(instant("geh zu YouTube")!.0.kind == "open_url" && instant("افتح يوتيوب")?.0.text == "https://www.youtube.com" && instant("Зайди на ютуб")?.0.text == "https://www.youtube.com" && instant("вернись в сафари")?.0.text == "Safari" && instant("اذهب إلى إنستقرام")?.0.text == "https://www.instagram.com" && instant("wechsle zu youtube") == nil && instant("geh zum nächsten bild") == nil)
+    precondition(instant("Пошук - у гоглі погода.")!.0.text.contains("google.com/search?q="))
     precondition(instant("busca en google") == nil && instant("suche bei google nach") == nil && instant("Suche nach Katzen bei Google, bitte")!.0.text.hasSuffix("=katzen"))
     precondition(instant("İndirilenler klasörünü aç", front: "TextEdit")!.0.text == "my downloads folder" && instant("ouvre les téléchargements", front: "Safari") == nil && instant("افتح التنزيلات", front: "TextEdit")!.0.text == "downloads")
     precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("İleri git", front: "Safari")?.0.text == instant("go forward", front: "Safari")!.0.text && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")

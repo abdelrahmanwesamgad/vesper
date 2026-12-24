@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.11**
+- Four more spellings that speech recognition gives for Dutch, Polish and Ukrainian commands, and a pause in the middle of a command ("search - on Google …") no longer hides it.
+
 **New in 0.4.10**
 - Vesper asks before many more buttons, in all twelve languages: "Call", "Accept", "Sign", "Start free trial", "Upgrade", "Invite", "Block", "Leave group", "Close account", "Book now", and order buttons in French, Spanish, Italian, Turkish and Arabic that it did not know.
 - Dutch, Polish and Ukrainian: better texts, more ways to say the short commands, and more buttons that pay, send or delete ask first. Words that people also say without giving permission ("jasne", "дозвольте") no longer count as yes.

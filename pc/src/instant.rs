@@ -288,7 +288,7 @@ fn read_said() -> HashMap<String, Vec<String>> {
 fn in_english(command: &str) -> Vec<String> {
     let said = said_for();
     let words = |of: &str| said.get(of).into_iter().flatten().map(String::as_str);
-    let mut low = without_manners(&strip_bidi(command)).to_lowercase().replace('’', "'");
+    let mut low = without_manners(&strip_bidi(command)).to_lowercase().replace('’', "'").replace(" - ", " "); // a pause, as speech recognition writes it
     for please in words("please") {
         let rest = low.strip_prefix(please).filter(|r| r.starts_with([' ', ','])).or_else(|| low.strip_suffix(please).filter(|r| r.ends_with([' ', ','])));
         if let Some(rest) = rest {
@@ -604,6 +604,7 @@ mod tests {
         for one in said["google"].iter().map(|p| p.replace("{}", "xyz")) {
             assert_eq!(instant(&one, "", &list).unwrap().0.text, "https://www.google.com/search?q=xyz", "{one}");
         }
+        assert!(instant("Пошук - у гоглі погода.", "", &list).unwrap().0.text.contains("google.com/search?q="));
         assert!(["busca en google", "suche bei google nach", "cerca su google"].iter().all(|s| instant(s, "", &list).is_none()));
         for (one, place) in [("Abre la carpeta de descargas", "my downloads folder"), ("Abra as configurações de Wi Fi.", "wifi settings"), ("Открой настройки вай-фай.", "wifi settings"), ("İndirilenler klasörünü aç", "my downloads folder"), ("ouvre les réglages du son", "sound settings"), ("افتح التنزيلات", "downloads")] {
             assert_eq!(instant(one, "Notepad", &list).unwrap().0.text, place, "{one}");
