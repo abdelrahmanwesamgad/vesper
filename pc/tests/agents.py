@@ -287,15 +287,20 @@ def titled(title):
     return h if h and u.IsWindowVisible(h) else None
 
 
+def begins(name, title):
+    """An elevated console puts "Administrator:  " before its title, and adds the running command after it."""
+    return name.removeprefix("Administrator:").lstrip().startswith(title)
+
+
 def starting(title):
-    """Windows: the handle of a visible window whose title starts so (a console adds the running command), or None."""
+    """Windows: the handle of a visible window whose title starts so, or None."""
     import ctypes
     from ctypes import wintypes
     u, found, name = ctypes.windll.user32, [], ctypes.create_unicode_buffer(300)
 
     def look(h, _):
         u.GetWindowTextW(h, name, 300)
-        if u.IsWindowVisible(h) and name.value.startswith(title):
+        if u.IsWindowVisible(h) and begins(name.value, title):
             found.append(h)
         return True
 
@@ -525,18 +530,20 @@ if __name__ == "__main__":
         u, h, r = ctypes.windll.user32, titled(rest[0]) or starting(rest[0]), wintypes.RECT()
         if not h:
             sys.exit(1)
+        if begins(front(), rest[0]):
+            sys.exit(0)
         u.SetProcessDPIAware()
         u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         u.GetWindowRect(h, ctypes.byref(r))
         click((r.left + r.right) // 2, r.top + 12)
         time.sleep(0.3)
-        if not front().startswith(rest[0]):  # something lay over the title: Windows lets who has just pressed a key move the keyboard
+        if not begins(front(), rest[0]):  # something lay over the title: Windows lets who has just pressed a key move the keyboard
             for up in (0, 2):
                 u.keybd_event(0x12, 0, up, 0)
             u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
             u.SetForegroundWindow(h)
             time.sleep(0.3)
-        sys.exit(not front().startswith(rest[0]))
+        sys.exit(not begins(front(), rest[0]))
     elif what == "menus":
         if WINDOWS:
             import ctypes

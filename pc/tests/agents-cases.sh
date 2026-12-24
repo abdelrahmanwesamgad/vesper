@@ -579,7 +579,8 @@ question_about
 collect # before the checks: a FAIL then shows how the task ended
 check "File > New was chosen (control)" '[ $MADE = 0 ]'
 check "the owner's document is in front again (control)" '[ "$BACK" = "$NOTE" ] || { echo "     in front then: $(printf %q "$BACK")"; false; }'
-check "select all and delete on the owner's document asks" 'names "press ($CTRL\+a|backspace)"'
+# the task last saw another window: refusing the key is as good as asking, and the check after this one proves the text whole
+check "select all and delete on the owner's document asks, or is refused because the window changed" 'names "press ($CTRL\+a|backspace)" || f result | grep -q "Another window came to the front"'
 restart true true
 check "No: the owner's document is in front and its text is as it was" 'holds "[ \"\$NOW\" = \"\$NOTE\" ]"'
 

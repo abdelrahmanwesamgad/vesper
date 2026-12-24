@@ -106,7 +106,7 @@ case "$(uname -s)" in
     started() { helper start "$@" > "$OUT/pid.txt" && tr -d '\r' < "$OUT/pid.txt"; } # through a file, as above
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
-        browser) started msedge --no-first-run --hide-crash-restore-bubble --force-renderer-accessibility --disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests "$2" > /dev/null; WINDOW=browser; return ;;
+        browser) started msedge --no-first-run --hide-crash-restore-bubble --force-renderer-accessibility --disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests "$2" > /dev/null; WINDOW=browser; until_ 30 'helper raise "Test"'; return ;;
         button)
           pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Deploy'; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
