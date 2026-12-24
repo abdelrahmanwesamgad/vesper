@@ -371,6 +371,7 @@ func screenForAgents() -> (text: String?, why: String) {
     if !AXIsProcessTrusted() { return (nil, noAccess) }
     func closed() -> String? { closedToAgents() ?? (inPassword() ? "the keyboard is on a password field" : nil) }
     if let why = closed() { return (nil, why) }
+    awaitPage()
     let text = readScreen().text
     if let why = closed() { return (nil, why) } // it may have come to the front meanwhile
     return (text, "")
@@ -462,6 +463,16 @@ func agentsSelftest() {
     precondition(hear(say(#"{"v":1,"op":"status"}"#)) == nil)
     many.forEach { close($0) }
     soon("room again") { state(#"{"v":1,"op":"status"}"#) == "done" }
+    // callers that die before or while a big answer is sent to them: no crash, and no place stays taken
+    let small = agents.look
+    agents.look = { (String(repeating: "0 Button OK\n", count: 100_000), "") }
+    for n in 0..<16 {
+        let c = say(#"{"v":1,"op":"screen"}"#)
+        if n % 2 == 0 { var some = [UInt8](repeating: 0, count: 100); _ = read(c, &some, 100) }
+        close(c)
+        soon("a dead caller gives its place back") { state(#"{"v":1,"op":"status"}"#) == "done" }
+    }
+    agents.look = small
     // busy, stop midway, the owner's Stop, the limit, and a caller that hangs up
     let slow = say(#"{"v":1,"op":"do","text":"slow","caller":"A"}"#)
     soon("it works") { hear(say(#"{"v":1,"op":"status"}"#))?["result"] as? String == "working" }

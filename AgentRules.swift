@@ -159,6 +159,11 @@ private func pageAddress(_ area: AXUIElement) -> String? {
     }
     return nil
 }
+/// Safari can be a moment late with the parts of its page.
+func awaitPage(_ stop: () -> Bool = { false }) {
+    let until = Date().addingTimeInterval(browserInFront() ? 1 : 0)
+    while Date() < until, webArea().flatMap({ attr($0, kAXChildrenAttribute) as? [AXUIElement] })?.isEmpty != false, !stop() { usleep(50_000) }
+}
 func browserInFront() -> Bool { isBrowser(NSRunningApplication(processIdentifier: keyboardPid())?.bundleIdentifier ?? "") }
 /// Whether the browser says what has the keyboard, and the address of the page it is in.
 func keyboardKnown() -> Bool {

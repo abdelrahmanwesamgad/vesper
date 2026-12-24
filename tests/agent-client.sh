@@ -14,7 +14,7 @@ home.wait = Double(env["AGENT_WAIT"]!)!
 home.grace = Double(env["AGENT_GRACE"]!)!
 agentClient(Array(CommandLine.arguments.dropFirst()), home: home)
 SWIFT
-swiftc -swift-version 5 ../Client.swift ../Mcp.swift "$D/main.swift" -o "$D/vesper" || exit 1
+swiftc -O -swift-version 5 ../Client.swift ../Mcp.swift "$D/main.swift" -o "$D/vesper" || exit 1
 cat > "$D/test.py" <<'PY'
 import json, os, queue, socket, subprocess, sys, threading, time
 D = sys.argv[1]
@@ -43,6 +43,7 @@ def serve_one(c):
     if what == "half": c.sendall(b'{"v":1,"state":"do')
     elif what == "nothing": pass
     elif what == "junk": c.sendall(b"hello\n")
+    elif what == "big": c.sendall(answer(result="0 Button \u0645\u0631\u062d\u0628\u0627 \U0001F600\n" * 50000))
     elif what == "odd": c.sendall(answer("dancing"))
     elif what == "slow":
         c.settimeout(20)
@@ -94,6 +95,14 @@ for op in ("status", "stop"):
     check(op, r == (0, "Done.\n", "") and q["op"] == op and q["v"] == 1 and "text" not in q, r, q)
 r = run("screen"); sent()
 check("screen, escape codes removed", r == (0, "Window ]0;x one\nbutton \u0645\u0631\u062d\u0628\u0627\n", ""), r)
+
+# `vesper screen | head -1`: the reader leaves early, or was never there
+for args in (["do", "big"], ["do", "big", "--json"], ["screen"], ["screen", "--json"]):
+    for early in (True, False):
+        p = subprocess.Popen([D + "/vesper", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env())
+        if early: p.stdout.read(10)
+        p.stdout.close(); err = p.stderr.read(); p.wait(30); sent()
+        check("%s, the reader leaves %s" % (" ".join(args), "early" if early else "at once"), p.returncode == 0 and err == b"", p.returncode, err)
 
 for what, name in (("half", "dies midway"), ("nothing", "closes without answering"), ("junk", "answers junk"), ("odd", "unknown state")):
     r = run("do", what, "--json"); sent()
