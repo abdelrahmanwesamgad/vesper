@@ -1573,6 +1573,8 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
 }
 /// texts/said.json: for each language what people say for a command; and all languages together.
 let saidIn: [String: [String: [String]]] = Bundle.main.url(forResource: "said", withExtension: "json", subdirectory: "texts").flatMap { try? JSONDecoder().decode([String: [String: [String]]].self, from: Data(contentsOf: $0)) } ?? [:]
+/// These are parts of a sentence, the others whole ones.
+func isPart(_ command: String) -> Bool { ["please", "google", "go to", "switch to"].contains(command) || command.hasPrefix("open") }
 let saidFor = saidIn.values.reduce(into: [String: [String]]()) { all, one in all.merge(one) { $0 + $1 } }
 /// "Alles auswählen, bitte" is "select all": texts/said.json has what people say for the commands below. Only the whole
 /// sentence counts, and words that may also mean "cancel" are not in there.
@@ -1592,20 +1594,25 @@ func inEnglish(_ command: String) -> [String] {
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
     func sound(_ s: String) -> String { Texts.plain(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
     let heard = sound(low)
-    if let whole = saidFor.first(where: { !["please", "google"].contains($0.key) && !$0.key.hasPrefix("open") && $0.value.contains { sound($0) == heard } }) { return [whole.key] }
-    return saidFor["open"]?.filter { low.hasPrefix($0 + " ") }.max { $0.count < $1.count }.map { names(String(low.dropFirst($0.count + 1))) }
-        ?? low.range(of: " (aç|açın|açar mısın|başlat)$", options: .regularExpression).map { names(String(low[..<$0.lowerBound])) } ?? []
+    if let whole = saidFor.first(where: { !isPart($0.key) && $0.value.contains { sound($0) == heard } }) { return [whole.key] }
+    let verbs = ["open", "go to", "switch to"].flatMap { verb in (saidFor[verb] ?? []).map { (verb, $0) } }
+    if let (verb, words) = verbs.filter({ low.hasPrefix($0.1 + " ") }).max(by: { $0.1.count < $1.1.count }) { return names(String(low.dropFirst(words.count + 1)), verb) }
+    // Turkish puts the verb last
+    for (verb, words) in [("open", "aç|açın|açar mısın|başlat"), ("go to", "git"), ("switch to", "geç|dön")] {
+        if let end = low.range(of: " (\(words))$", options: .regularExpression) { return names(String(low[..<end.lowerBound]), verb) }
+    }
+    return []
 }
 /// "open" with the name as it was said, and without its ending: you open "музыку" and "Safari'yi", but they are called "Музыка" and "Safari".
-private func names(_ said: String) -> [String] {
-    let endings = [("у$", "а"), ("ю$", "я"), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", "")]
+private func names(_ said: String, _ verb: String) -> [String] {
+    let endings = [("у$", "а"), ("ю$", "я"), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", ""), ("[ea]$", ""), ("y[ea]$", "")]
     let bare = said.replacingOccurrences(of: "'[a-zığüşöç]+$", with: "", options: .regularExpression) // speech also writes "makinesini'ni"
     let others = [bare] + endings.map { bare.replacingOccurrences(of: $0.0, with: $0.1, options: .regularExpression) }
     let all = [said] + others.filter { $0 != said }
     // "open documents" and the like: what a folder or a page of the settings is called, after any word for "open"
     func sound(_ s: String) -> String { Texts.plain(s.filter { !" -".contains($0) }) } // "Wi Fi", "wi-fi"
     let place = saidFor.first { of, words in of.hasPrefix("open ") && words.contains { word in all.contains { sound($0) == sound(word) } } }?.key
-    return (place.map { [$0] } ?? []) + all.map { "open " + $0 }
+    return (place.map { [$0] } ?? []) + all.map { verb + " " + $0 }
 }
 private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
@@ -1654,7 +1661,7 @@ private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     if said.lowercased().hasPrefix("my "), said.lowercased() != "my music" { said = String(said.dropFirst(3)) } // "open my notes" is the app Notes
     let name = arabicApps[plainArabic(said)] ?? said.lowercased()
     let files = appFolders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
-    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !back) ?? ownApp(said.lowercased(), arabic ? "ar" : Texts.language) { return act("open_app", app, "\(app) is open.") }
+    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !back) ?? ownApp(said.lowercased(), arabic ? "ar" : Texts.language), !(back && app == "Home") { return act("open_app", app, "\(app) is open.") }
     let sites = ["youtube": "www.youtube.com", "gmail": "mail.google.com", "google": "www.google.com", "wikipedia": "www.wikipedia.org", "github": "github.com", "reddit": "www.reddit.com",
                  "instagram": "www.instagram.com", "facebook": "www.facebook.com", "netflix": "www.netflix.com", "tiktok": "www.tiktok.com", "linkedin": "www.linkedin.com"]
     if let site = sites[said.lowercased()], !back { return act("open_url", "https://" + site, "Opening \(said).") }
@@ -3018,7 +3025,7 @@ func selftest() {
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
-    for (english, all) in saidFor where !["please", "google"].contains(english) && !english.hasPrefix("open") {
+    for (english, all) in saidFor where !isPart(english) {
         let front = english.contains("full screen") ? "TextEdit" : "Safari", wanted = instant(english, front: front)!.0
         for one in all { let does = instant(one, front: front)?.0; precondition(does?.kind == wanted.kind && does?.text == wanted.text, one) }
     }
@@ -3026,6 +3033,8 @@ func selftest() {
         for one in all { let does = instant("öffne " + one, front: "TextEdit")?.0; precondition(does?.kind == "open_place" && does?.text == String(english.dropFirst(5)), one) }
     }
     for p in saidFor["google"]! { precondition(instant(p.replacingOccurrences(of: "{}", with: "xyz"))?.0.text == "https://www.google.com/search?q=xyz", p) }
+    for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] { precondition(instant(go)?.0.text == "Safari", go) }
+    precondition(instant("geh zu YouTube")!.0.kind == "open_url" && instant("wechsle zu youtube") == nil && instant("geh zum nächsten bild") == nil)
     precondition(instant("busca en google") == nil && instant("suche bei google nach") == nil && instant("Suche nach Katzen bei Google, bitte")!.0.text.hasSuffix("=katzen"))
     precondition(instant("İndirilenler klasörünü aç", front: "TextEdit")!.0.text == "my downloads folder" && instant("ouvre les téléchargements", front: "Safari") == nil && instant("افتح التنزيلات", front: "TextEdit")!.0.text == "downloads")
     precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("İleri git", front: "Safari")?.0.text == instant("go forward", front: "Safari")!.0.text && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")

@@ -6,6 +6,8 @@
   "go forward": ["forwards", "forward"]
 },
 "de": {
+  "go to": ["geh zu", "geh auf", "gehe zu", "gehe auf", "geh zum", "geh zur", "gehe zum", "gehe zur"],
+  "switch to": ["wechsle zu", "wechsle zum", "wechsle zur", "wechsel zu", "wechsel zum", "wechsel zur", "zurück zu", "zurück zum", "zurück zur"],
   "google": ["suche {} bei google", "suche nach {} bei google", "such {} bei google", "such nach {} bei google", "suche bei google nach {}", "suche {} auf google", "suche auf google nach {}"],
   "open my downloads folder": ["downloads ordner", "downloads-ordner", "download-ordner", "download ordner"],
   "open my documents folder": ["dokumente", "dokumente ordner", "dokumente-ordner"],
@@ -49,6 +51,8 @@
   "exit full screen": ["vollbild beenden", "vollbild verlassen"]
 },
 "es": {
+  "go to": ["ve a", "ve al", "ir a"],
+  "switch to": ["cambia a", "cambia al", "vuelve a", "vuelve al"],
   "google": ["busca {} en google", "busca en google {}", "buscar {} en google", "buscar en google {}"],
   "open my downloads folder": ["carpeta descargas", "carpeta de descargas"],
   "open my documents folder": ["documentos", "carpeta documentos", "carpeta de documentos"],
@@ -92,6 +96,8 @@
   "exit full screen": ["salir de pantalla completa", "sal de pantalla completa"]
 },
 "fr": {
+  "go to": ["va sur", "va à", "va au", "allez sur", "allez à"],
+  "switch to": ["passe à", "passe au", "passe sur", "reviens à", "reviens au", "reviens sur", "retourne à", "retourne au", "retourne sur"],
   "google": ["cherche {} sur google", "recherche {} sur google", "cherche sur google {}", "recherche sur google {}"],
   "open my downloads folder": ["dossier téléchargements", "dossier téléchargement", "dossier de téléchargements"],
   "open my documents folder": ["documents", "dossier documents"],
@@ -136,6 +142,8 @@
   "exit full screen": ["quittez le plein écran", "quitte le plein écran", "quitter le plein écran"]
 },
 "it": {
+  "go to": ["vai a", "vai al", "vai su"],
+  "switch to": ["passa a", "passa al", "torna a", "torna al", "torna su"],
   "google": ["cerca {} su google", "cerca su google {}"],
   "open my downloads folder": ["cartella download", "cartella dei download"],
   "open my documents folder": ["documenti", "cartella documenti"],
@@ -179,6 +187,8 @@
   "exit full screen": ["esci da schermo intero"]
 },
 "pt": {
+  "go to": ["vá para", "vá para o", "vá para a", "vai para", "vai para o", "vai para a"],
+  "switch to": ["mude para", "mude para o", "mude para a", "muda para", "volte para", "volte para o", "volte para a", "volta para"],
   "google": ["pesquise {} no google", "pesquisa {} no google", "pesquisar {} no google", "procure {} no google", "busque {} no google", "pesquise no google {}", "procure no google {}"],
   "open my downloads folder": ["pasta downloads", "pasta de downloads"],
   "open my documents folder": ["documentos", "pasta documentos", "pasta de documentos"],
@@ -221,6 +231,8 @@
   "exit full screen": ["sair da tela cheia", "sai da tela cheia"]
 },
 "ru": {
+  "go to": ["перейди в", "перейди на", "зайди в", "зайди на"],
+  "switch to": ["переключись на", "вернись в", "вернись на"],
   "google": ["найди {} в гугле", "найди в гугле {}", "найди {} в google", "найди в google {}", "поищи {} в гугле", "поищи в гугле {}", "поищи {} в google", "поищи в google {}", "загугли {}"],
   "open my downloads folder": ["папку загрузки", "папку загрузок"],
   "open my documents folder": ["документы", "папку документы"],
@@ -307,6 +319,8 @@
   "exit full screen": ["tam ekrandan çık"]
 },
 "ar": {
+  "go to": ["اذهب إلى", "اذهب الى", "روح على"],
+  "switch to": ["انتقل إلى", "انتقل الى", "ارجع إلى", "ارجع الى"],
   "google": ["ابحث عن {} في جوجل", "ابحث في جوجل عن {}", "ابحث عن {} في google", "ابحث في google عن {}", "ابحث عن {} في قوقل", "ابحث في قوقل عن {}"],
   "open my downloads folder": ["مجلد التنزيلات"],
   "open my documents folder": ["المستندات", "مجلد المستندات"],

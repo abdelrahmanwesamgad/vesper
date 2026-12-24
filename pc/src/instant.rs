@@ -261,6 +261,10 @@ fn said_for() -> &'static HashMap<String, Vec<String>> {
     static SAID: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     SAID.get_or_init(read_said)
 }
+/// These are parts of a sentence, the others whole ones.
+fn is_part(command: &str) -> bool {
+    ["please", "google", "go to", "switch to"].contains(&command) || command.starts_with("open")
+}
 fn read_said() -> HashMap<String, Vec<String>> {
     let by_language: HashMap<String, HashMap<String, Vec<String>>> = serde_json::from_str(include_str!("../../texts/said.json")).unwrap_or_default();
     let mut all = HashMap::<String, Vec<String>>::new();
@@ -290,19 +294,22 @@ fn in_english(command: &str) -> Vec<String> {
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
     let sound = |s: &str| crate::texts::plain(&s.replace(' ', "")).replace("tap", "tab").replace("dap", "tab");
     let heard = sound(&low);
-    let whole = said.iter().find(|(of, all)| !["please", "google"].contains(&of.as_str()) && !of.starts_with("open") && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
+    let whole = said.iter().find(|(of, all)| !is_part(of) && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
     if let Some(whole) = whole {
         return vec![whole];
     }
-    let first = words("open").filter_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).min_by_key(|what| what.len());
-    first.or_else(|| [" aç", " açın", " açar mısın", " başlat"].iter().find_map(|v| low.strip_suffix(v))).map(names).unwrap_or_default()
+    let verbs = ["open", "go to", "switch to"].into_iter().flat_map(|verb| words(verb).map(move |w| (verb, w)));
+    let first = verbs.filter_map(|(verb, w)| Some((verb, low.strip_prefix(w)?.strip_prefix(' ')?))).min_by_key(|(_, what)| what.len());
+    // Turkish puts the verb last
+    let last = || [("open", " aç"), ("open", " açın"), ("open", " açar mısın"), ("open", " başlat"), ("go to", " git"), ("switch to", " geç"), ("switch to", " dön")].iter().find_map(|(verb, w)| Some((*verb, low.strip_suffix(w)?)));
+    first.or_else(last).map(|(verb, what)| names(what, verb)).unwrap_or_default()
 }
 
 /// "open" with the name as it was said, and without its ending: you open "музыку" and "Safari'yi", but they are called "Музыка" and "Safari".
-fn names(said: &str) -> Vec<String> {
+fn names(said: &str, verb: &str) -> Vec<String> {
     static ENDINGS: OnceLock<Vec<(Regex, &str)>> = OnceLock::new();
     let endings = ENDINGS.get_or_init(|| {
-        [("у$", "а"), ("ю$", "я"), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", "")].into_iter().map(|(end, name)| (Regex::new(end).expect("a fixed pattern"), name)).collect()
+        [("у$", "а"), ("ю$", "я"), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", ""), ("[ea]$", ""), ("y[ea]$", "")].into_iter().map(|(end, name)| (Regex::new(end).expect("a fixed pattern"), name)).collect()
     });
     let bare = said.rsplit_once('\'').map_or(said, |(name, _)| name); // speech also writes "makinesini'ni"
     let others = endings.iter().filter(|(end, _)| end.is_match(bare)).map(|(end, name)| end.replace(bare, *name).into_owned());
@@ -310,7 +317,7 @@ fn names(said: &str) -> Vec<String> {
     // "open documents" and the like: what a folder or a page of the settings is called, after any word for "open"
     let sound = |s: &str| crate::texts::plain(&s.replace([' ', '-'], "")); // "Wi Fi", "wi-fi"
     let place = said_for().iter().find(|(of, words)| of.starts_with("open ") && words.iter().any(|word| all.iter().any(|one| sound(one) == sound(word))));
-    place.map(|(of, _)| of.clone()).into_iter().chain(all.iter().map(|name| format!("open {name}"))).collect()
+    place.map(|(of, _)| of.clone()).into_iter().chain(all.iter().map(|name| format!("{verb} {name}"))).collect()
 }
 
 fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, String)> {
@@ -572,7 +579,7 @@ mod tests {
         // every sentence there means a command that both programs know
         let said = said_for();
         assert!(said.len() > 30);
-        for (of, all) in said.iter().filter(|(of, _)| !["please", "google"].contains(&of.as_str()) && !of.starts_with("open")) {
+        for (of, all) in said.iter().filter(|(of, _)| !is_part(of)) {
             let front = if of.contains("full screen") { "Notepad" } else { "Google Chrome" };
             let wanted = in_words(of, front, &list).unwrap_or_else(|| panic!("{of}")).0;
             for one in all {
@@ -706,6 +713,11 @@ mod tests {
         for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка"), ("Takvimi aç", "Takvim"), ("müziği aç", "Müzik"), ("Hesap makinesini'ni aç", "Hesap Makinesi"), ("Safari'yi aç", "Safari"), ("Safariyi açar mısın", "Safari")] {
             assert_eq!(instant(go, "", &apps(&["Notizen", "Calendrier", "Safari", "Calculadora", "Музыка", "Takvim", "Müzik", "Hesap Makinesi"])).unwrap().0.text, app, "{go}");
         }
+        for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "ve a safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] {
+            assert_eq!(instant(go, "", &apps(&["Safari"])).unwrap().0.text, "Safari", "{go}");
+        }
+        assert_eq!(instant("geh zu YouTube", "", &apps(&[])).unwrap().0.kind, "open_url");
+        assert!(["wechsle zu youtube", "geh zum nächsten bild", "vuelve a home"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
         assert_eq!(instant("افتح التقويم", "", &apps(&["التقويم"])).unwrap().0.text, "التقويم");
         assert_eq!(instant("افتح التقويم", "", &apps(&["Calendar"])).unwrap().0.text, "Calendar");
         assert!(["go back to youtube", "go back to home", "go back to the list"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
