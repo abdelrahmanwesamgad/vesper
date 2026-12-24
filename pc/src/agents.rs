@@ -43,18 +43,28 @@ struct Book {
     count: u64,
     /// the one that runs, else the last one
     task: Option<Task>,
-    /// no tasks before this moment
-    paused: Option<Instant>,
+    /// no tasks before this moment; whether the program itself made the pause, by ending a task while a question was open
+    paused: Option<(Instant, bool)>,
     /// the owner's last No
     no: Option<Instant>,
+    /// what `status` said last: only another answer gets a line in the log
+    said: Value,
 }
 
 impl Book {
-    fn pause(&mut self, until: Instant) {
-        self.paused = self.paused.max(Some(until));
+    fn pause(&mut self, until: Instant, by_agent: bool) {
+        // never shorter, and the owner's own stop is never called the program's
+        let same = self.paused.filter(|p| p.0 > Instant::now());
+        self.paused = Some(same.map_or((until, by_agent), |(t, agent)| (t.max(until), agent && by_agent)));
     }
     fn refuses(&self) -> Option<Value> {
-        self.paused.filter(|t| Instant::now() < *t).map(|_| wrong("refused", "The owner stopped agents. Try again later."))
+        let (until, by_agent) = self.paused?;
+        let left = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        Some(if by_agent {
+            wrong("refused", &format!("This task was cancelled by the program that sent it. Wait {} seconds.", left.as_secs_f64().ceil()))
+        } else {
+            wrong("refused", "The owner stopped agents. Try again later.")
+        })
     }
 }
 
@@ -119,14 +129,17 @@ impl Desk {
     }
     /// The owner stopped an agent's task.
     pub fn halt(&self, now: Instant) {
-        self.book().pause(now + 5 * MINUTE);
+        self.book().pause(now + 5 * MINUTE, false);
     }
     /// The owner said no.
     pub fn no(&self, now: Instant) {
+        self.refused(now, false);
+    }
+    fn refused(&self, now: Instant, by_agent: bool) {
         let mut book = self.book();
         let again = book.no.is_some_and(|t| now.saturating_duration_since(t) < 10 * MINUTE);
         book.no = Some(now);
-        book.pause(now + if again { 10 } else { 1 } * MINUTE);
+        book.pause(now + if again { 10 } else { 1 } * MINUTE, by_agent);
     }
     #[cfg(test)]
     pub fn paused(&self) -> bool {
@@ -194,7 +207,7 @@ impl Desk {
     fn withdraw(&self, id: u64) {
         let asked = self.book().task.as_ref().is_some_and(|t| t.id == id && t.asked.is_some() && !t.cancel.is_set());
         if asked {
-            self.no(Instant::now());
+            self.refused(Instant::now(), true);
         }
         self.stop(id, false);
     }
@@ -269,6 +282,9 @@ impl Desk {
                 }
             }
         };
+        if request.op == "status" && std::mem::replace(&mut self.book().said, a.clone()) == a {
+            return tell(&mut caller, &a);
+        }
         self.reply(&mut caller, &a, &by, &request.op, "");
     }
 
@@ -506,9 +522,11 @@ impl Door {
     pub fn open(desk: Arc<Desk>, path: PathBuf) -> Result<Door, String> {
         let shut = Arc::new(AtomicBool::new(false));
         let (seats, over, at) = (Arc::default(), shut.clone(), desk.clone());
-        line::listen(&path, over, move |stream| {
-            // one too many is hung up on
-            let Some(seat) = Seat::take(&seats) else { return };
+        line::listen(&path, over, move |mut stream| {
+            let Some(seat) = Seat::take(&seats) else {
+                let _ = stream.read(&mut vec![0; LONGEST]); // what it says has to be out of the way, or the answer can get lost
+                return tell(&mut stream, &busy("other programs"));
+            };
             let desk = at.clone();
             let _ = std::thread::Builder::new().spawn(move || {
                 let _seat = seat;
@@ -979,7 +997,7 @@ mod tests {
         o.desk.finish(id, Err("Stopped.".into()));
         assert!(hear(l)["state"] == "stopped" && !o.desk.paused());
         let now = Instant::now();
-        let until = |o: &Office| o.desk.book().paused.unwrap().saturating_duration_since(now).as_secs();
+        let until = |o: &Office| o.desk.book().paused.unwrap().0.saturating_duration_since(now).as_secs();
         o.desk.no(now);
         assert!(until(&o) == 60 && refused(&o, "do") && refused(&o, "screen"));
         assert_eq!(o.ask(r#"{"v":1,"op":"status"}"#)["state"], "done");
@@ -991,7 +1009,7 @@ mod tests {
         o.desk.halt(now);
         assert_eq!(until(&o), 600, "never shorter");
         // it ends by itself
-        o.desk.book().paused = Some(now);
+        o.desk.book().paused = Some((now, false));
         assert!(!o.desk.paused());
         // and with the switch
         o.desk.halt(now);
@@ -1024,7 +1042,36 @@ mod tests {
             }
             o.ask(r#"{"v":1,"op":"stop"}"#);
             assert_eq!(o.desk.paused(), !owner_first);
+            if !owner_first {
+                // it is told what it did, and how long it has to wait
+                let why = || o.ask(std::str::from_utf8(DO).unwrap().trim())["error"].as_str().unwrap().to_string();
+                let wait: u64 = why().strip_prefix("This task was cancelled by the program that sent it. Wait ").unwrap().strip_suffix(" seconds.").unwrap().parse().unwrap();
+                assert!((50..=60).contains(&wait), "{wait}");
+                o.desk.halt(Instant::now());
+                assert_eq!(why(), "The owner stopped agents. Try again later.");
+                o.desk.refused(Instant::now(), true);
+                assert_eq!(why(), "The owner stopped agents. Try again later.", "still the owner's");
+            }
         }
+    }
+
+    #[test]
+    fn the_same_status_is_logged_once() {
+        let o = office();
+        let status = || (0..3).for_each(|_| drop(o.ask(r#"{"v":1,"op":"status"}"#)));
+        let lines = || std::fs::read_to_string(&o.log).unwrap().matches("| status |").count();
+        status();
+        assert_eq!(lines(), 1);
+        let _l = o.call(DO);
+        let (id, ..) = o.work();
+        status();
+        assert_eq!(lines(), 2);
+        o.desk.step(id, "opened Notes");
+        status();
+        assert_eq!(lines(), 3);
+        o.desk.finish(id, Ok("Done.".into()));
+        status();
+        assert_eq!(lines(), 4);
     }
 
     #[test]
@@ -1046,13 +1093,16 @@ mod tests {
         o.desk.finish(id, Ok("…".into()));
         assert_eq!(hear(l)["state"], "failed");
 
-        // eight that say nothing: the ninth is hung up on, and after five seconds there is room again
+        // eight that say nothing: the ninth is told so, and after five seconds there is room again
         let began = Instant::now();
         let silent: Vec<Line> = (0..CALLERS).map(|_| o.call(b"{\"v\"")).collect();
         sleep(Duration::from_millis(300));
+        for ninth in [&b""[..], DO] {
+            let a = hear(o.call(ninth));
+            assert_eq!((&a["state"], &a["by"]), (&json!("busy"), &json!("other programs")));
+        }
+        assert!(o.orders.try_recv().is_err() && began.elapsed() < Duration::from_secs(4));
         let mut all = vec![];
-        let _ = o.call(b"").read_to_end(&mut all);
-        assert!(all.is_empty() && began.elapsed() < Duration::from_secs(30));
         for mut l in silent {
             let _ = l.read_to_end(&mut all);
         }
