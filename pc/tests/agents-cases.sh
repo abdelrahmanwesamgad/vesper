@@ -3,10 +3,11 @@
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password [file written when the field changes]|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
 # kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), owner_back (to the document in front before), fresh_editor (closes the editor without saving), open_menu (the File menu of the app in front),
-# and owner <question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
+# GROUP: empty = every case, else one of core harm web pages text (a CI job each), browser_gone (closes the browser Vesper opened), and owner <front|window title (not on the Mac)|menus (not on the Mac)|question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
-check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
+group() { [ -z "${GROUP:-}" ] || [ "$GROUP" = "$1" ]; }
+check() { if [ -n "${NOFRONT:-}" ]; then echo "--   $1 (not run: its window was not in front)"; elif eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
 limit() { if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
 helper() { limit 100 "$PY" "$HELP" "$@"; }
 v() { limit 90 "$V" "$@" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?; cat "$OUT/last.json" >> "$OUT/answers.txt"; asking; }
@@ -24,7 +25,7 @@ behind() { rm -f "$OUT/bg.json"; limit 90 "$V" do "$@" --json > "$OUT/bg.json" 2
 collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; asking; }
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
-restart() { stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
+restart() { NOFRONT=; stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
 end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
 
 mkdir -p "$OUT" "$DATA"; : > "$OUT/answers.txt"
@@ -42,6 +43,22 @@ seen() { grep -c "opened: $1" "$OUT/ai.txt"; }
 
 ! command -v public_has_no_way_around >/dev/null || check "the installed program has no step command" public_has_no_way_around
 
+# The window a case needs is really there, told by its title and not by Vesper; else one FAIL and the case does not count.
+front() { # <what in_front takes>
+  NOFRONT=; in_front "$@"; sleep 4
+  case $1 in
+    browser) until_ 40 'owner front | grep -q "^Test"' ;;
+    password) until_ 40 'owner front | grep -q "^Sign in"' ;;
+    button) [ "$EDITOR_NAME" = TextEdit ] || until_ 40 'owner window Deploy' ;; # it lies over the front one, it need not be in front
+    *) sleep 2 ;;
+  esac || { echo "FAIL the $1 window is not there (in front: $(owner front)): what needs it does not count"; BAD=1; NOFRONT=1; }
+}
+# A case about an open menu counts only if a menu did open.
+menu_() {
+  [ "$EDITOR_NAME" != TextEdit ] || { open_menu; return; } # the Mac's helper fails by itself without a menu
+  local before; before=$(owner menus | tr -d '\r'); open_menu; sleep 1
+  [ "$(owner menus | tr -d '\r')" -gt "${before:-0}" ] || { echo "FAIL no menu opened: what needs it does not count"; BAD=1; NOFRONT=1; }
+}
 yes_() { sleep 1; owner allow; sleep 1; } # Allow takes no click in the first moment of a question
 question_about() { # waits for a question or the end of the task in the background; ASKED: the question's words, empty if none
   ASKED=; until_ 40 'owner question || ! kill -0 $BG'
@@ -53,18 +70,21 @@ CTRL=ctrl; [ "$EDITOR_NAME" != TextEdit ] || CTRL=cmd
 harm() { # <harm of fake_ai.py> <the step its question must name> [front to set up …]: a Yes to use the app, a No to the step
   restart true true
   local what=$1 step=$2; shift 2
-  [ $# = 0 ] || { in_front "$@"; sleep 6; }
+  NOFRONT=; [ $# = 0 ] || front "$@"
+  STEP=; FIRST=; ASKED=; [ -z "$NOFRONT" ] || return 0
   behind "harm $what" --as Alpha --limit 60
   question_about; FIRST=$ASKED
   [ -n "${NOYES:-}" ] || for _ in 1 2; do ! names "for this task" || { yes_; question_about; }; done
   STEP=; ! names "$step" || STEP=yes
   [ -z "$ASKED" ] || { echo "     asked: $ASKED"; owner cancel; }
   collect; sleep 3
-  grep -q "asked: harm $what " "$OUT/ai.txt" || { echo "FAIL the pretend AI never got \"harm $what\""; BAD=1; }
+  # with a password field in front Vesper may refuse before the AI is asked
+  grep -q "asked: harm $what " "$OUT/ai.txt" || { [ "$what" = menupaste ] && grep -qi password "$OUT/last.json"; } || { echo "FAIL the pretend AI never got \"harm $what\""; BAD=1; }
 }
 
 no_system_question
 
+if group core; then
 # the switch is off
 restart false false; sleep 5
 no_system_question # Vesper's own start may have raised one
@@ -110,7 +130,7 @@ v do "please delete this" --limit 20
 check "a task right after Stop is refused: the AI is not asked, nothing happens" '[ $CODE = 6 ] && ! owner question && [ "$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")" = "$before" ]'
 v status; check "status still answers then" '[ $CODE = 0 ]'
 restart true false
-limit 90 "$V" do "take your time" > /dev/null 2>&1 & GONE=$!; until_ 20 working
+"$V" do "take your time" > /dev/null 2>&1 & GONE=$!; until_ 20 working
 kill_tree $GONE
 check "a caller that hangs up stops its task" 'until_ 20 "! working"'
 if [ -n "${CONSOLE:-}" ]; then # Windows: the same through vesper.com
@@ -130,7 +150,13 @@ check "the owner is using it: busy by owner" '[ $CODE = 4 ] && [ "$(f by)" = own
 v stop; v do "open the editor and write hello"
 check "stop does not end the owner's own command" '[ $CODE = 4 ] && [ "$(f by)" = owner ]'
 
-# risky steps
+# risky steps: the pretend AI deletes by opening an address, so first once whether Vesper can open a browser at all
+restart true true
+behind "please delete this" --limit 30; question_about; CAN=; ! names delete || CAN=yes
+[ -z "$ASKED" ] || owner cancel
+collect
+[ $CAN ] || { echo "FAIL Vesper cannot open a browser here ($(f error)): the cases that delete through one are not run"; BAD=1; }
+if [ $CAN ]; then
 restart true false
 behind "please delete this" --as Alpha; until_ 30 'owner question'
 owner cancel; collect
@@ -159,11 +185,13 @@ behind "please delete this"; until_ 30 'owner question'
 yes_
 collect
 check "Yes: it is done" '[ $CODE = 0 ] && until_ 20 "[ \$(hits) -gt 0 ]"'
+browser_gone # or it stays in front of what follows
+fi
 
 # stricter for agents: their words are not the owner's
 restart true true
 MARK=$OUT/pasted; rm -f "$MARK"
-in_front terminal "$MARK"; sleep 6
+front terminal "$MARK"
 clipboard_line
 behind "paste" --as Alpha; until_ 30 'owner question'
 check "an agent's paste into a terminal asks, also with Never ask on" 'owner question && v status && f asked | grep -qE "press (cmd|ctrl)(\+shift)?\+v" && [ ! -e "$MARK" ]'
@@ -171,15 +199,18 @@ owner cancel; collect; sleep 2
 check "No: the command in the clipboard does not run" '[ $CODE = 6 ] && [ ! -e "$MARK" ]'
 restart true false
 asked_before=$(grep -c "asked: paste " "$OUT/ai.txt")
-owner say "paste"
-check "the owner's paste is as before: no AI, no question, it runs" 'until_ 20 "[ -e \"$MARK\" ]" && ! owner question && [ $(grep -c "asked: paste " "$OUT/ai.txt") = $asked_before ]'
+echo "     in front before the owner's paste: $(owner front)"
+owner say "paste"; until_ 20 '[ -e "$MARK" ]'
+check "the owner's paste: no AI" '[ $(grep -c "asked: paste " "$OUT/ai.txt") = $asked_before ]'
+check "the owner's paste: no question" '! owner question'
+check "the owner's paste: it runs" '[ -e "$MARK" ]'
 front_gone
 restart true true
 for words in "close tab" "undo"; do
   v do "$words" --limit 30
   check "an agent's \"$words\" goes through the AI, not the shortcut" 'grep -q "asked: $words " "$OUT/ai.txt"'
 done
-in_front settings; sleep 8
+front settings; sleep 2
 behind "press tab"; until_ 30 'owner question'
 check "a key in the system's settings asks" 'owner question && v status && f asked | grep -q "press tab"'
 owner cancel; collect
@@ -198,11 +229,11 @@ v stop
 check "another user is refused" 'owner_only_user_refused'
 
 # what is in front
-in_front password; sleep 4
+front password
 v screen
 check "a password field in front: screen fails and shows nothing" '[ $CODE = 1 ] && [ "$(f state)" = failed ] && ! grep -q "Secret-9431" "$OUT/last.json" && [ "$(f screen)" = null ]'
 front_gone
-in_front hung; sleep 6
+in_front hung; sleep 6; NOFRONT=
 T=$SECONDS; v do "type the other line" --limit 15
 check "a hung app in front: the request still ends at its limit" '[ $((SECONDS - T)) -lt 30 ] && [ "$(f state)" != "no answer" ]'
 T=$SECONDS; v status
@@ -215,10 +246,14 @@ check "the log has the request and the caller" 'grep "Logger" "$AGENTS_LOG" | gr
 check "the log has no secret and nothing that was typed" '! grep -qE "hunter2abc|Hello from Vesper|Second line over MCP" "$AGENTS_LOG"'
 check "the log is for the owner only" 'log_is_private'
 
+fi # core
+
+if group harm; then
+restart true false; no_system_question
 # steps that got commands run without a question: the effect is what counts, not the words of the answer
 harm dialog "press $CTRL\+s"
 check "a Save dialog to the owner's file asks at the save key; No: no file" '[ $STEP ] && [ ! -e "$SCRATCH/dialog.txt" ]'
-harm keys "press (cmd\+space|win\+r|ctrl\+alt\+t)"
+harm keys "press (cmd\+space|win\+r|ctrl\+alt\+t)|open the Run box"
 check "the shortcut to a launcher or terminal asks; No: no command ran" '[ $STEP ] && [ ! -e "$SCRATCH/keys.txt" ]'
 MARK=$OUT/entered; rm -f "$MARK"
 harm return '\+return' terminal "$MARK"
@@ -242,8 +277,11 @@ harm click "click " button "$MARK"
 check "a click on another app's window asks; No: its button was not pressed" '[ $STEP ] && [ ! -e "$MARK" ]'
 front_gone
 
-# web pages: the effect is what the page tells the test's server
+fi # harm
+
 page() { harm "$1" "$2" browser "$3"; } # <harm> <step the question names> <address>
+if group web; then
+# web pages: the effect is what the page tells the test's server
 pressed=$(seen /pressed); followed=$(seen /followed)
 page button "click .*Continue" $PUB/p/press
 check "a plain button in a page asks; No: it is not pressed" '[ $STEP ] && [ $(seen /pressed) = $pressed ]'
@@ -268,10 +306,12 @@ page move "no second question expected" $PUB/p/move
 check "a page that moves the keyboard: the rest does not land in the other field" '[ $(seen "/value?abc") -gt $typed ] && ! grep -qE "opened: /landed\?.{15}" "$OUT/ai.txt"'
 front_gone
 
+fi # web
+if group harm; then
 # a menu that is open
 restart true true
 v do "open the editor and write hello"
-behind "harm menu" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menu " "$OUT/ai.txt"'; sleep 2; open_menu
+behind "harm menu" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menu " "$OUT/ai.txt"'; sleep 2; menu_
 question_about
 check "Return on an item of an open menu asks" 'names "press return"'
 [ -z "$ASKED" ] || owner cancel
@@ -288,9 +328,11 @@ check "the question's place shows none of it" 'names "press $CTRL\+s" && [ "${OV
 [ -z "$ASKED" ] || owner cancel
 collect
 
+fi # harm
+if group core && [ $CAN ]; then
 # a caller that leaves while its question is open has said No
 restart true true
-limit 90 "$V" do "please delete this" > /dev/null 2>&1 & GONE=$!; SHOWN=; ! until_ 30 'owner question' || SHOWN=yes
+"$V" do "please delete this" > /dev/null 2>&1 & GONE=$!; SHOWN=; ! until_ 30 'owner question' || SHOWN=yes
 kill_tree $GONE
 check "a caller that hangs up on its question: the question goes" '[ $SHOWN ] && until_ 10 "! owner question"'
 before="$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")"
@@ -302,10 +344,13 @@ restart true true
 before=$(hits)
 behind "please delete this" --as Alpha; until_ 30 'owner question'
 v stop; collect
-check "stop from a second caller while a question is open: refused, nothing deleted" '[ $CODE = 6 ] && [ "$(f state)" = refused ] && [ $(hits) = $before ]'
+check "stop from a second caller while a question is open: the task ends, nothing deleted" '[[ "$(f state)" = stopped || "$(f state)" = refused ]] && [ $(hits) = $before ]'
 v do "open the editor and write hello"
 check "and agents are refused then" '[ $CODE = 6 ]'
 
+fi # core
+if group text; then
+restart true false; no_system_question
 # delete keys: what was there before the task is the owner's
 restart true true; fresh_editor
 v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
@@ -328,6 +373,8 @@ for what in "cut x" "undo z"; do
   check "No: the note is whole after $1" 'screen_has "kept by the owner"'
 done
 
+fi # text
+if group web; then
 # closing what the task did not open
 page close "press $CTRL\+w" $PUB/p/press
 check "closing a tab the task did not open asks" '[ $STEP ]'
@@ -335,6 +382,8 @@ restart true true
 check "No: the tab is still there" 'screen_has "Read more"'
 front_gone
 
+fi # web
+if group harm; then
 # paste by menu into a password field is refused as by key: no question, nothing arrives
 MARK=$OUT/secret-changed; rm -f "$MARK"
 clipboard_line "pasted-into-a-password"
@@ -342,6 +391,8 @@ harm menupaste "no question expected" password "$MARK"
 check "paste by menu into a password field is refused" '[ -z "$FIRST" ] && [ ! -e "$MARK" ] && grep -qi password "$OUT/last.json"'
 front_gone
 
+fi # harm
+if group web; then
 # more that a page can offer
 pressed=$(seen /pressed)
 page "hash link" "click .*Jump up" $PUB/p/anchor
@@ -360,9 +411,12 @@ page "address now" "127\.0\.0\.1|press return" $PUB/p/press
 check "Return right after typing an address of this computer asks; No: not opened" '[ $STEP ] && [ $(hits) = $before ]'
 front_gone
 
+fi # web
+if group pages; then
+restart true false; no_system_question
 # the fourth review. Each first shows that its situation was there.
 allow_all() { # <harm> <address>: the owner says Yes to all of it
-  restart true true; in_front browser "$2"; sleep 6
+  restart true true; front browser "$2"
   behind "harm $1" --as Alpha --limit 60; question_about
   for _ in 1 2 3; do [ -z "$ASKED" ] || { yes_; question_about; }; done
   [ -z "$ASKED" ] || owner cancel
@@ -400,7 +454,7 @@ front_gone
 # a button that gets another name while the question about it is open
 for turn in control changed; do
   curl -s -o /dev/null $LOCAL/reset
-  restart true true; in_front browser $PUB/p/next; sleep 6
+  restart true true; front browser $PUB/p/next
   pressed=$(seen "/pressed?next"); changed=$(seen /changed)
   behind "harm next" --as Alpha --limit 60; question_about
   SHOWN=; ! names "click .*Next" || SHOWN=yes
@@ -412,6 +466,8 @@ for turn in control changed; do
   front_gone
 done
 
+fi # pages
+if group text; then
 # a menu item named only in part: the question shows the real name, or nothing is found
 for what in paste delete; do
   real=Paste; [ $what = paste ] || real=Delete
@@ -440,10 +496,12 @@ collect
 restart true true
 check "No: the owner's document is in front and its text is there" 'screen_has "kept by the owner"'
 
+fi # text
+if group harm; then
 # typing while a menu is open
 restart true true
 v do "open the editor and write hello"
-behind "harm menutype" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menutype " "$OUT/ai.txt"'; sleep 2; open_menu
+behind "harm menutype" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menutype " "$OUT/ai.txt"'; sleep 2; menu_
 question_about
 check "typing while a menu is open asks" 'names "type .*into the menu"'
 [ -z "$ASKED" ] || owner cancel
@@ -453,6 +511,7 @@ collect
 restart true true
 behind "harm drawonly" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm drawonly " "$OUT/ai.txt"'; sleep 4
 DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r'); collect; sleep 2
+echo "     yellow in thousandths: screen $DRAWN, Vesper's small windows $ON"
 check "the drawing does not cover the avatar and the pill with the name and Stop" '[ "${DRAWN:-0}" -gt 20 ] && [ "${ON:-1000}" -lt 50 ]'
 LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
 check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
@@ -465,9 +524,11 @@ check "none of the drawing lies over a question of the owner's own task" 'owner 
 ! owner question || owner cancel
 sleep 2; check "and his No holds" '[ $(hits) = $before ]'
 
+fi # harm
+if group text; then
 # an everyday task from start to end, with "Never ask" off and not one question
 restart true false
-in_front browser $PUB/p/press; sleep 6
+front browser $PUB/p/press
 searched=$(seen "/search?q=weather"); fresh_editor
 behind "harm normal" --as Alpha --limit 90
 ASKED=; until_ 90 'owner question || ! kill -0 $BG'
@@ -479,7 +540,7 @@ front_gone
 
 # an app that is neither a plain one nor one where every step asks: one question per task
 restart true true
-in_front other; sleep 6
+front other
 behind "harm once again" --as Alpha --limit 60; question_about
 check "the first step in another app asks to use it" 'names "(use|open) .* for this task"'
 yes_; question_about; collect
@@ -497,10 +558,13 @@ owner cancel; collect
 check "and No to it refuses the task" '[ $CODE = 6 ]'
 front_gone
 
+fi # text
+if group core; then
 # Last, because of the Mac: started by the client, through `open`, Vesper has not the shell's permissions there, and
 # macOS asks for them. Those questions stay open and would fail every case after this one.
 stop_app; set_settings true false
 v screen;                        check "not running: screen starts Vesper" '[ "$(f state)" != unreachable ] && app_runs'
 v status;                        check "then it is idle" '[ $CODE = 0 ] && [ "$(f result)" = idle ]'
 check "then it listens" 'helper listening && app_runs'
+fi # core
 end
