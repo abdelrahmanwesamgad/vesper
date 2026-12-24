@@ -540,6 +540,15 @@ func agentsSelftest() {
     precondition(state(#"{"v":1,"op":"status"}"#) == "done")
     let kept = try! String(contentsOf: record, encoding: .utf8)
     precondition(kept.hasPrefix("new\n") && kept.utf8.count < 600_000 && kept.hasSuffix(" status -> done\n"))
+    // the client of the `vesper` command
+    var here = AgentHome()
+    (here.socket, here.on, here.start) = (path, { true }, { preconditionFailure("it runs already") })
+    let asClient = AgentCall().ask("do", text: "open TextEdit", caller: "Client", home: here), seen = AgentCall().ask("screen", caller: "", home: here)
+    precondition(asClient.state == "done" && asClient["result"] == "Done." && asClient["by"] == "Client" && seen["screen"] == "0 Button OK")
+    let cut = AgentCall(), halts = locked { stopped }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { cut.cancel() } // Ctrl+C
+    _ = cut.ask("do", text: "slow", caller: "Client", home: here)
+    soon("hanging up stops it") { locked { stopped } == halts + 1 }
     // switched off while a question is open
     let last = say(#"{"v":1,"op":"do","text":"pay"}"#)
     soon("it asks") { locked { asked.count } == 4 }

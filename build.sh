@@ -46,7 +46,7 @@ C=$(git rev-parse HEAD 2>/dev/null || true)
 [ -n "$C" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && /usr/libexec/PlistBuddy -c "Add :VesperCommit string $C" Vesper.app/Contents/Info.plist
 mkdir -p Vesper.app/Contents/Resources
 rm -rf Vesper.app/Contents/Resources/texts && cp -R texts Vesper.app/Contents/Resources/
-swiftc -O -swift-version 5 Vesper.swift AI.swift Hearing.swift Settings.swift Avatar.swift Texts.swift Agents.swift $(ls Client.swift Mcp.swift 2>/dev/null) -parse-as-library -o Vesper.app/Contents/MacOS/Vesper
+swiftc -O -swift-version 5 Vesper.swift AI.swift Hearing.swift Settings.swift Avatar.swift Texts.swift Agents.swift Client.swift Mcp.swift -parse-as-library -o Vesper.app/Contents/MacOS/Vesper
 # the icon is drawn by the app itself
 I=$(mktemp -d)/icon.iconset; mkdir -p "$I"
 ./Vesper.app/Contents/MacOS/Vesper --icon "$I/big.png"

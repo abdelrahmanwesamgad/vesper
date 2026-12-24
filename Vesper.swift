@@ -3395,8 +3395,12 @@ func selftest() {
     let screenWords = ["draw an arrow to the save button", "Where is the printer?", "explain this page", "ارسم دائرة"]
     precondition(screenWords.allSatisfy { wantsPicture.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil })
     precondition(wantsPicture.firstMatch(in: "open Notes", range: NSRange(location: 0, length: 10)) == nil)
+    precondition(startsApp(nil) && startsApp("-AppleLanguages") && ["do", "stauts", "--selftst", ""].allSatisfy { !startsApp($0) })
     print("ok")
 }
+
+/// A misspelled word must not open a second Vesper. macOS itself hands over only things like -psn_0_1 or -AppleLanguages.
+func startsApp(_ word: String?) -> Bool { word.map { $0.hasPrefix("-") && !$0.hasPrefix("--") } ?? true }
 
 @main enum Vesper {
     static func main() {
@@ -3449,6 +3453,7 @@ func selftest() {
                       status: { print(String(format: "%5.1fs  ", Date().timeIntervalSince(t)) + $0) },
                       confirm: { print("needs your OK: \($0) (refused in terminal mode)"); return false }))
             print(String(format: "total %.1fs", Date().timeIntervalSince(t)))
+        case let word where !startsApp(word): agentClient(args) // do, screen, status, stop, mcp; it explains itself for any other word
         default:
             let app = NSApplication.shared
             let delegate = App()
