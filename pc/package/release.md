@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.13**, for computers that are not in English
+- Vesper asks before it runs a command in a terminal whose name is translated, like "Терминал" or "Terminale", and in the Windows box "Run", and before steps in the system settings ("Einstellungen", "Réglages"). Before, it knew these programs only by their English names.
+
 **New in 0.4.12**
 - Vesper also asks before menu commands like "Teilen", "Importer…", "Installa" or "Закрыть все" when your programs are in Arabic, Dutch, French, German, Italian, Polish, Portuguese, Russian, Spanish, Turkish or Ukrainian. Before, it knew many of these only in English. If your computer is in another language, it asks before every menu command.
 

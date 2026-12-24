@@ -537,11 +537,15 @@ func plainText(_ s: String) -> String {
     return String(String.UnicodeScalarView(out.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || $0.properties.generalCategory != .control }))
 }
 
+/// The checks know apps by their English names, but Terminal is "Терминал" on a Russian Mac.
+func plainName(_ id: String?, _ shown: String?) -> String {
+    ["com.apple.systempreferences": "System Settings", "com.apple.Terminal": "Terminal", "com.apple.Safari": "Safari", "com.apple.finder": "Finder"][id ?? ""] ?? shown ?? ""
+}
 func frontPlace() -> (app: String, window: String) {
     // the app that has the keyboard: Spotlight does not count as the app in front
     guard let app = NSRunningApplication(processIdentifier: keyboardPid()) ?? NSWorkspace.shared.frontmostApplication else { return ("", "") }
     let w = attr(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)
-    return (app.bundleIdentifier == "com.apple.systempreferences" ? "System Settings" : app.localizedName ?? "", w.flatMap { attr($0 as! AXUIElement, kAXTitleAttribute) as? String } ?? "")
+    return (plainName(app.bundleIdentifier, app.localizedName), w.flatMap { attr($0 as! AXUIElement, kAXTitleAttribute) as? String } ?? "")
 }
 
 /// The process that gets the keyboard right now. Differs from the app in front when Spotlight or the Apps screen covers it.
@@ -1605,7 +1609,7 @@ func withoutManners(_ command: String) -> String {
     if let r = c.range(of: "([ ,]+(please|for me|thanks|thank you|now|من فضلك|لو سمحت))+$", options: [.regularExpression, .caseInsensitive]) { c.removeSubrange(r) }
     return c.trimmingCharacters(in: ends)
 }
-func instant(_ command: String, front: String = NSWorkspace.shared.frontmostApplication?.localizedName ?? "") -> (Action, String)? {
+func instant(_ command: String, front: String = { let app = NSWorkspace.shared.frontmostApplication; return plainName(app?.bundleIdentifier, app?.localizedName) }()) -> (Action, String)? {
     if let done = inWords(command, front) { return done }
     guard let (action, say) = inEnglish(command).lazy.compactMap({ inWords($0, front) }).first else { return nil }
     return (action, isArabic(command) ? "تم." : say)
@@ -3036,6 +3040,7 @@ func selftest() {
     precondition(parseKey("cmd+shift+n")! == (45, [.maskCommand, .maskShift]))
     precondition(parseKey("Return")!.0 == 36)
     precondition(Codex.explain(["codexErrorInfo": "usageLimitExceeded", "message": "x"]).final && !Codex.explain(["message": "stream lost"]).final)
+    precondition(isTerminal(plainName("com.apple.Terminal", "Терминал")) && plainName("com.apple.Notes", "Заметки") == "Заметки")
     precondition(guardsPrivacy(app: "System Settings", window: "Privacy & Security") && !guardsPrivacy(app: "System Settings", window: "Appearance"))
     precondition(keySends(" Return ", app: "WhatsApp", window: "") && keySends("cmd + enter", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
     precondition(parseKey("Backspace")!.0 == 51 && parseKey("cmd + Left Arrow")! == (123, .maskCommand) && parseKey("page_down")!.0 == 121)

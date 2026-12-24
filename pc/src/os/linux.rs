@@ -568,7 +568,7 @@ async fn front_top(conn: &zbus::Connection) -> Option<Top> {
 pub fn front() -> Front {
     if let Some(x) = x() {
         let Some(w) = active(x) else { return Front::default() };
-        return Front { app: app_name(&w.class, w.pid), window: w.title, id: w.id as u64, area: w.area };
+        return Front { app: front_name(app_name(&w.class, w.pid), &w.class), window: w.title, id: w.id as u64, area: w.area };
     }
     let read = ask(500, async |conn| {
         let t = front_top(conn).await?;
@@ -576,12 +576,13 @@ pub fn front() -> Front {
         let mut hash = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&(t.node.name_as_str(), t.node.path_as_str()), &mut hash);
         let id = std::hash::Hasher::finish(&hash).max(1);
-        Some(Front { app: known_name(&t.app_name), window: t.title, id, area })
+        let app = front_name(known_name(&t.app_name), &(t.app_name.clone(), t.app_name));
+        Some(Front { app, window: t.title, id, area })
     });
     // X11 apps run on a Wayland desktop too, and their X server knows which of them is in front. A window without a class is
     // the desktop's own: GNOME 50 calls it active while a Wayland app is in front.
     match (server().and_then(active).filter(|w| !w.class.1.is_empty()), read) {
-        (Some(w), read) => Front { app: said_name(&app_name(&w.class, w.pid)), window: w.title, id: w.id as u64, area: read.map(|f| f.area).unwrap_or_default() },
+        (Some(w), read) => Front { app: front_name(said_name(&app_name(&w.class, w.pid)), &w.class), window: w.title, id: w.id as u64, area: read.map(|f| f.area).unwrap_or_default() },
         (None, Some(read)) => read,
         (None, None) => Front { app: UNKNOWN.into(), ..Default::default() },
     }
@@ -2146,11 +2147,20 @@ fn said_name(app: &str) -> String {
     ["Microsoft ", "Google ", "Adobe "].iter().find_map(|p| app.strip_prefix(p)).unwrap_or(app).to_owned()
 }
 
+fn entry_of(class: &(String, String)) -> Option<&'static Entry> {
+    let all = entries();
+    all.iter().find(|e| !e.wm_class.is_empty() && e.wm_class.eq_ignore_ascii_case(&class.1)).or_else(|| all.iter().find(|e| owns(e, class)))
+}
+
+/// The app in front, by a name that the questions before risky steps know.
+fn front_name(shown: String, class: &(String, String)) -> String {
+    let Some(e) = entry_of(class) else { return shown };
+    crate::risk::plain_name(shown, &[&e.english, e.stem.rsplit('.').next().unwrap_or(""), &e.program])
+}
+
 /// The name people know for the app of a window.
 fn app_name(class: &(String, String), pid: u32) -> String {
-    let all = entries();
-    let found = all.iter().find(|e| !e.wm_class.is_empty() && e.wm_class.eq_ignore_ascii_case(&class.1)).or_else(|| all.iter().find(|e| owns(e, class)));
-    if let Some(e) = found {
+    if let Some(e) = entry_of(class) {
         return e.name.clone();
     }
     let name = if class.1.is_empty() { program(pid) } else { class.1.clone() };

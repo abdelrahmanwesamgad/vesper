@@ -518,8 +518,20 @@ fn is_run_box(front: &Front) -> bool {
     }
     let app = front.app.trim().to_lowercase();
     let win = front.window.trim().to_lowercase();
-    matches!(app.as_str(), "run" | "run a command" | "run command")
-        || matches!(win.as_str(), "run" | "run a command" | "run command")
+    // the box behind Windows+R, as Windows calls it in the languages of the menu
+    let run = |s: &str| {
+        matches!(s, "run" | "run a command" | "run command" | "ausführen" | "exécuter" | "ejecutar" | "esegui" | "executar" | "uitvoeren" | "uruchamianie"
+            | "выполнить" | "çalıştır" | "виконати" | "запуск" | "تشغيل")
+    };
+    run(&app) || run(&win)
+}
+
+/// The checks here know programs by their English names. "Терминал" and "Einstellungen" are known by one of their other names, which then stands for them.
+pub fn plain_name(shown: String, others: &[&str]) -> String {
+    let known = |n: &str| {
+        is_terminal(n) || is_browser(n) || is_file_manager(n) || is_settings_app(n) || named(n, RISKY_ADMIN_APPS) || named(n, LAUNCHERS)
+    };
+    if known(&shown) { shown } else { others.iter().find(|n| known(n)).map_or(shown, |n| n.to_string()) }
 }
 
 /// Terminals plus Run box, Registry Editor, Services, Task Manager, Group Policy, Disk Management, GParted, updaters.
@@ -950,6 +962,14 @@ mod tests {
 
     #[test]
     fn settings_privacy_guard() {
+        let name = |shown: &str, others: &[&str]| plain_name(shown.into(), others);
+        assert_eq!(name("Терминал", &["Terminal", "gnome-terminal"]), "Terminal");
+        assert_eq!(name("Einstellungen", &["Settings"]), "Settings");
+        assert_eq!(name("Registrierungs-Editor", &["Regedit"]), "Regedit");
+        assert_eq!(name("Google Chrome", &["Chrome"]), "Google Chrome");
+        assert_eq!(name("Rechner", &["Calculator", "gnome-calculator"]), "Rechner");
+        assert!(guards_privacy("Settings", "Einstellungen"));
+        assert!(is_risky_place(&Front { app: "File Explorer".into(), window: "Ausführen".into(), ..Default::default() }));
         assert!(guards_privacy("Settings", "Privacy & Security"));
         assert!(guards_privacy("Settings", "Accounts"));
         assert!(guards_privacy("Settings", "Windows Security"));

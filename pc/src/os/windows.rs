@@ -353,7 +353,9 @@ pub fn front() -> Front {
     if h == 0 {
         return Front::default();
     }
-    Front { app: program(h).0, window: title_of(h), id: h as u64, area: frame_rect(h).map(rect).unwrap_or_default() }
+    let (name, exe) = program(h);
+    let app = crate::risk::plain_name(name, &[&app_name(&exe, None)]);
+    Front { app, window: title_of(h), id: h as u64, area: frame_rect(h).map(rect).unwrap_or_default() }
 }
 
 // ---------------------------------------------------------------- reading the screen
