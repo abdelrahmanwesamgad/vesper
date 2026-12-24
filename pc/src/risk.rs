@@ -897,9 +897,14 @@ fn prefix_chars(s: &str, max: usize) -> &str {
     }
 }
 
+/// What clicks, presses or types in the window in front.
+pub fn touches_window(a: &Action) -> bool {
+    matches!(a.kind.as_str(), "click" | "click_xy" | "key" | "type" | "menu")
+}
+
 /// Why this step needs the user's yes, in words for the question; None = go ahead. `step` is what it will do ("click “Send”").
 pub fn step_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option<String> {
-    if matches!(a.kind.as_str(), "click" | "click_xy" | "key" | "type" | "menu")
+    if touches_window(a)
         && guards_privacy(&front.app, &front.window)
     {
         let where_ = if front.window.is_empty() { &front.app } else { &front.window };

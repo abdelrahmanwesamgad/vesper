@@ -799,6 +799,9 @@ impl Job<'_> {
         let step = next_step(&a, elements, &r.display);
         let focus = if a.kind == "key" || a.kind == "type" { os::focus() } else { Default::default() };
         let mut risk = crate::risk::step_risk(&a, &step, &os::front_page(), &focus);
+        if risk.is_none() && crate::risk::touches_window(&a) && os::secrets_in_front() {
+            risk = Some(format!("{step} in {}", os::front().app)); // "Copy" copies a password there
+        }
         if let Some(text) = r.announced.take() {
             risk = Some(if text.is_empty() { step.clone() } else { format!("{text}\n\nNext step: {step}") });
         }
@@ -1244,6 +1247,19 @@ mod tests {
         go("tidy up everything", &ai, &stage);
         assert_eq!(*lock(&stage.asked), ["empty the list\n\nNext step: click “Delete all”"]);
         assert_eq!(did(), ["click Delete all"]);
+    }
+
+    #[test]
+    fn a_password_app_is_only_touched_after_a_yes() {
+        for (app, asked) in [("KeePass", vec!["click “Copy” in KeePass"]), ("Files", vec![])] {
+            let _one = computer(&["Copy"]);
+            lock(&SHOWS).as_mut().unwrap().0 = window(1, app);
+            let ai = fake("A", |_, act| give(act, &[click(0)], true, ""));
+            let stage = Test::default();
+            go("copy it", &ai, &stage);
+            assert_eq!(*lock(&stage.asked), asked);
+            assert_eq!(did(), ["click Copy"]);
+        }
     }
 
     #[test]

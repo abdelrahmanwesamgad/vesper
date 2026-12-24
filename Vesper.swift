@@ -512,9 +512,11 @@ func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> String {
     }
 }
 
+/// What clicks, presses or types in the window in front.
+func touchesWindow(_ a: Action) -> Bool { ["click", "click_xy", "key", "type", "menu"].contains(a.kind) }
 /// Why this action needs the user's yes; nil if it does not.
 func stepRisk(_ a: Action, _ step: String, _ app: String, _ window: String) -> String? {
-    if ["click", "click_xy", "key", "type", "menu"].contains(a.kind), guardsPrivacy(app: app, window: window) { return "\(step) in \(window)" }
+    if touchesWindow(a), guardsPrivacy(app: app, window: window) { return "\(step) in \(window)" }
     switch a.kind {
     case "click": return isRisky(step) ? step : nil
     case "click_xy": return isRisky(step) || step.hasPrefix("click at ") ? step + (step.hasPrefix("click at ") ? " (this app does not say what is there)" : "") : nil
@@ -1886,6 +1888,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if a.kind == "change" { announced = nil } // a drawing is no file
                 let at = frontPlace(), step = nextStep(a, elements, area.origin)
                 var risk = stepRisk(a, step, at.app, at.window)
+                if risk == nil, touchesWindow(a), secretsInFront() { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
                 if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }

@@ -133,7 +133,7 @@ pub fn system_prompt_open() -> bool {
 }
 /// The front app keeps passwords (a password manager): its words are not given to the speech recogniser.
 pub fn secrets_in_front() -> bool {
-    false
+    front().app == "KeePass"
 }
 pub fn pointer() -> (f64, f64) {
     (0.0, 0.0)
