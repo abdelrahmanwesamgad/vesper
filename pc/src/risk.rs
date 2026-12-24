@@ -248,10 +248,10 @@ const GUARDED_SETTINGS_WORDS: &[&str] = &[
     "backup",
 ];
 
-const CTRL: u8 = 1;
-const SHIFT: u8 = 2;
-const ALT: u8 = 4;
-const SUPER: u8 = 8;
+pub const CTRL: u8 = 1;
+pub const SHIFT: u8 = 2;
+pub const ALT: u8 = 4;
+pub const SUPER: u8 = 8;
 
 fn risky_label_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -548,7 +548,7 @@ pub fn is_browser(app: &str) -> bool {
     named(app, BROWSERS)
 }
 
-fn is_file_manager(app: &str) -> bool {
+pub fn is_file_manager(app: &str) -> bool {
     if named(app, &["internet explorer"]) {
         return false;
     }
@@ -557,7 +557,7 @@ fn is_file_manager(app: &str) -> bool {
     base == "explorer" || named(app, FILE_MANAGERS)
 }
 
-fn is_desktop(front: &Front) -> bool {
+pub fn is_desktop(front: &Front) -> bool {
     let app = front.app.trim().to_lowercase();
     let win = front.window.trim().to_lowercase();
     (app.is_empty() && win.is_empty()) || app == "desktop" || win == "program manager"
@@ -595,14 +595,14 @@ pub fn is_risky_place(front: &Front) -> bool {
     !is_browser(&front.app) && named(&front.window, RISKY_ADMIN_APPS)
 }
 
-fn is_launcher(front: &Front) -> bool {
+pub fn is_launcher(front: &Front) -> bool {
     let app = front.app.trim().to_lowercase();
     let base = app.strip_suffix(".exe").unwrap_or(&app);
     matches!(base, "start" | "start menu" | "search" | "searchhost" | "windows search")
         || named(&front.app, LAUNCHERS)
 }
 
-fn is_settings_app(app: &str) -> bool {
+pub fn is_settings_app(app: &str) -> bool {
     let low = app.trim().to_lowercase();
     let base = low.strip_suffix(".exe").unwrap_or(&low);
     matches!(
@@ -681,23 +681,25 @@ pub fn guards_privacy(app: &str, window: &str) -> bool {
     parts.last().is_none_or(|p| SYSTEM.contains(p)) || !parts.iter().all(|p| PLAIN_SETTINGS.contains(p) || PLAIN_SETTINGS_ABROAD.contains(p))
 }
 
-/// Parses a shortcut like "ctrl+shift+n", "alt+f4", "Return", "Shift + 3".
-fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
-    let mut plain: String = combo
-        .to_lowercase()
-        .chars()
-        .filter(|c| *c != ' ' && *c != '_')
-        .collect();
-    plain = plain.replace("arrow", "");
+/// Models also write "Page Down", "left arrow", "forward_delete", and "ctrl++", which zooms in: + is on the key of =.
+fn plain_key(combo: &str) -> String {
+    let mut plain = combo.to_lowercase().replace([' ', '_'], "").replace("arrow", "");
     if plain.ends_with("++") {
         plain.pop();
         plain.push('=');
     }
-    if plain.is_empty() {
-        return None;
-    }
-    let mut parts: Vec<&str> = plain.split('+').collect();
-    // "+" alone must fail
+    plain
+}
+/// Whether something is missing between the plus signs: "+return", "super++r".
+pub fn has_empty_part(combo: &str) -> bool {
+    plain_key(combo).split('+').any(str::is_empty)
+}
+/// Parses a shortcut like "ctrl+shift+n", "alt+f4", "Return", "Shift + 3".
+/// The checks here and the systems, which press it, both take what this says. Empty parts are left out, "+return" is Return;
+/// guard::readable_key refuses them to agents.
+pub fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
+    let plain = plain_key(combo);
+    let mut parts: Vec<&str> = plain.split('+').filter(|p| !p.is_empty()).collect();
     let last = parts.pop()?;
     let key = match last {
         "a" => "a", "b" => "b", "c" => "c", "d" => "d", "e" => "e", "f" => "f", "g" => "g",
@@ -713,7 +715,8 @@ fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
         "tab" => "tab",
         "space" => "space",
         "backspace" => "backspace",
-        "delete" | "del" | "forwarddelete" => "delete",
+        "delete" => "delete",
+        "del" | "forwarddelete" => "del",
         "esc" | "escape" => "esc",
         "left" => "left", "right" => "right", "up" => "up", "down" => "down",
         "pageup" => "pageup", "pagedown" => "pagedown", "home" => "home", "end" => "end",
@@ -812,7 +815,7 @@ pub fn key_risk(text: &str, front: &Front, focus: &Focus) -> Option<String> {
     if code == "q" && flags & (CTRL | SHIFT) == (CTRL | SHIFT) {
         return Some("log out".into());
     }
-    if matches!(code, "delete" | "backspace") && flags & (CTRL | ALT) == (CTRL | ALT) {
+    if matches!(code, "delete" | "del" | "backspace") && flags & (CTRL | ALT) == (CTRL | ALT) {
         return Some("log out".into());
     }
     if code == "f4" && flags == ALT && is_desktop(front) {
@@ -851,7 +854,7 @@ pub fn key_risk(text: &str, front: &Front, focus: &Focus) -> Option<String> {
         return Some(format!("press “{}”", focus.label));
     }
     let fm = is_file_manager(&front.app);
-    if (code == "delete" && (!writing || (fm && flags & SHIFT != 0)))
+    if (matches!(code, "delete" | "del") && (!writing || (fm && flags & SHIFT != 0)))
         || (code == "backspace" && !writing)
         || (code == "d" && flags & CTRL != 0 && fm)
     {
@@ -872,7 +875,7 @@ fn url_host(url: &str) -> Option<String> {
     if host.is_empty() { None } else { Some(host.to_lowercase()) }
 }
 
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -1008,80 +1011,9 @@ pub fn is_vespers(a: &Action, step: &str, front: &Front) -> bool {
     }
 }
 
-/// What an agent's task must ask on top of `step_risk`: its words are not the user's, and the agent may be locked in where Vesper is not.
-pub fn agent_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option<String> {
-    static DOWNLOADS: OnceLock<Regex> = OnceLock::new();
-    static PROGRAM: OnceLock<Regex> = OnceLock::new();
-    static ADDRESS: OnceLock<Regex> = OnceLock::new();
-    static PASTE: OnceLock<Regex> = OnceLock::new();
-    let regex = |pattern| Regex::new(pattern).expect("a fixed pattern");
-    if !touches_window(a) {
-        return None;
-    }
-    let browser = is_browser(&front.app);
-    let runs = is_risky_place(front) || focus.label.to_lowercase().contains("terminal") || is_launcher(front) || is_desktop(front)
-        || named(&front.app, &["script editor", "shortcuts", "automator", "powershell ise"]);
-    let kind = a.kind.as_str();
-    let click = kind.starts_with("click");
-    let key = if kind == "key" { parse_key(if plain_text(&a.text).contains('\n') { "return" } else { &a.text }) } else { None };
-    // no window tells which folder of the disk it shows, and a mounted one can have any name: opening asks in all of them
-    let opens = click || kind == "menu" || matches!(key, Some(("return", _) | ("o", CTRL) | ("down", _)));
-    let downloads = || {
-        DOWNLOADS.get_or_init(|| regex(r"(?i)download|загруз|завантаж|descarga|télécharg|pobran|pobieran|indir|transferênc|scaricat|تنزيل|تحميل")).is_match(&front.window)
-    };
-    let program = || {
-        PROGRAM.get_or_init(|| regex(r"(?i)\.(exe|msi|msix|bat|cmd|com|ps1|vbs|js|jar|scr|lnk|reg|hta|iso|img|vhdx?|appimage|deb|rpm|run|sh|py|desktop|flatpakref|dmg|pkg)\b|open file")).is_match(step)
-    };
-    let address = || {
-        ADDRESS.get_or_init(|| regex(r"(?i)^\s*(~?/|\\\\|[a-z]:[\\/]|(file|javascript|data|vbscript|shell|about|chrome|edge|brave|opera|vivaldi|view-source|ms-[a-z-]+):|([a-z][a-z0-9+.-]*)://)")).captures(&a.text)
-            .is_some_and(|c| !c.get(3).is_some_and(|s| matches!(s.as_str().to_lowercase().as_str(), "http" | "https")))
-    };
-    // what is on the clipboard is not looked at: it may hold a line break, which is Return outside a text field
-    let pastes = (click || kind == "menu") && PASTE.get_or_init(|| regex(r"(?i)\b(paste|einfügen|coller|pegar|incolla|plakken|wklej|colar|yapıştır)\b|встав|لصق|الصق")).is_match(step)
-        || matches!(key, Some(("v", f)) if f & (CTRL | SUPER) != 0)
-        || (kind == "key" && a.text.to_lowercase().contains("insert"));
-    let asks = runs
-        || is_settings_app(&front.app)
-        || (opens && (is_file_manager(&front.app) || (browser && downloads())))
-        || (click && program())
-        || (browser && kind == "type" && address())
-        || (pastes && !focus.writing);
-    let place = if front.app.is_empty() { &front.window } else { &front.app };
-    asks.then(|| if place.is_empty() { step.to_owned() } else { format!("{step} in {place}") })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_agent_is_asked_more_than_the_owner() {
-        let text = focus("TextField", "", true);
-        let ask = |kind: &str, words: &str, app: &str, window: &str, f: &Focus| {
-            let step = match kind { "click" => format!("click “{words}”"), "key" => format!("press {words}"), "menu" => format!("choose {words}"), _ => format!("{kind} {words}") };
-            let (a, at) = (Action::new(kind, words), front(app, window));
-            (step_risk(&a, &step, &at, f).is_some(), agent_risk(&a, &step, &at, f).is_some())
-        };
-        // (the owner is not asked, the agent is)
-        for (kind, words, app, window) in [
-            ("type", "ls -la", "Terminal", "~"), ("key", "a", "Konsole", "~"), ("click", "Tab 2", "Windows Terminal", "~"),
-            ("type", "ls", crate::os::UNKNOWN, ""), ("type", "notepad", "Search", "Search"), ("type", "notepad", "Explorer", "Run"), ("type", "x", "KRunner", ""), ("key", "down", "", ""),
-            ("click", "Night light", "Settings", "Display"), ("key", "tab", "Settings", "Display"),
-            ("key", "return", "Files", "Downloads"), ("key", "ctrl+o", "File Explorer", "USB"), ("click", "holiday", "Files", "tmp"), ("click", "holiday", "Google Chrome", "Загрузки - Google Chrome"),
-            ("click", "setup.exe", "Google Chrome", "A page"), ("type", "file:///tmp/a.html", "Firefox", "New tab"), ("type", "ftp://a.co/x", "Firefox", "New tab"), ("type", "/tmp/a.html", "Firefox", "New tab"),
-        ] {
-            assert_eq!(ask(kind, words, app, window, &text), (false, true), "{kind} {words} in {app}");
-        }
-        let elsewhere = focus("List", "", false);
-        for (kind, words) in [("key", "ctrl+v"), ("key", "ctrl+shift+v"), ("key", "shift+insert"), ("menu", "Edit > Paste"), ("click", "Einfügen")] {
-            assert_eq!(ask(kind, words, "Tool", "x", &elsewhere), (false, true), "{words}");
-            assert_eq!(ask(kind, words, "Tool", "x", &text), (false, false), "{words} into a text field");
-        }
-        // everyday steps ask neither
-        for (kind, words, app) in [("type", "hello\nyou", "Notepad"), ("key", "ctrl+a", "Notepad"), ("click", "Bold", "Writer"), ("type", "https://example.org", "Firefox"), ("type", "note: buy milk", "Firefox"), ("open_app", "Terminal", "Files"), ("key", "ctrl+a", "Files")] {
-            assert_eq!(ask(kind, words, app, "x", &text), (false, false), "{kind} {words} in {app}");
-        }
-    }
 
     #[test]
     fn vesper_is_no_target() {

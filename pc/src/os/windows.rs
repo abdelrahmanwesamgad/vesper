@@ -270,16 +270,16 @@ fn app_name(exe: &str, description: Option<String>) -> String {
         }
     }
 }
+/// Where the program of a window is, and whether it is a Store app: they sit in a frame that another program owns.
+fn program_path(h: isize) -> (String, bool) {
+    let framed = class_of(h) == FRAME;
+    let core = if framed { child_windows(h).into_iter().find(|&c| class_of(c) == CORE) } else { None };
+    (exe_path(pid_of(core.unwrap_or(h))), framed)
+}
 /// (name for people, program name) of the program a window belongs to.
 fn program(h: isize) -> (String, String) {
     static NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-    let mut pid = pid_of(h);
-    // Store apps sit in a frame that another program owns
-    let framed = class_of(h) == FRAME;
-    if framed && let Some(core) = child_windows(h).into_iter().find(|&c| class_of(c) == CORE) {
-        pid = pid_of(core);
-    }
-    let path = exe_path(pid);
+    let (path, framed) = program_path(h);
     let exe = stem(&path);
     if framed && !title_of(h).is_empty() {
         return (title_of(h), exe);
@@ -354,14 +354,17 @@ fn run_box(h: isize) -> bool {
     class_of(h) == "#32770" && unsafe { GetDlgItem(Some(hwnd(h)), 12298) }.is_ok()
 }
 pub fn front() -> Front {
-    let h = foreground();
+    front_of(foreground())
+}
+fn front_of(h: isize) -> Front {
     if h == 0 {
         return Front::default();
     }
     let (name, exe) = program(h);
     let app = crate::risk::plain_name(name, &[&app_name(&exe, None)]);
     let window = if exe == "explorer" && run_box(h) { "Run".into() } else { title_of(h) };
-    Front { app, window, id: h as u64, area: frame_rect(h).map(rect).unwrap_or_default() }
+    // the class of every dialog of Windows, those for files and printing too
+    Front { app, window, id: h as u64, area: frame_rect(h).map(rect).unwrap_or_default(), program: program_path(h).0, dialog: class_of(h) == "#32770" }
 }
 
 /// The same, and which page of the settings is open: their window is called "Settings" on every one, so the window becomes
@@ -928,6 +931,74 @@ pub fn label_at(x: f64, y: f64) -> String {
     ask(Duration::from_millis(600), move |uia| words_at(uia, x as i32, y as i32)).unwrap_or_default()
 }
 
+/// The window that a click at this place reaches; a menu counts as the window it belongs to. None: nothing tells.
+pub fn under(x: f64, y: f64) -> Option<Front> {
+    let (at, me, own) = (POINT { x: x as i32, y: y as i32 }, std::process::id(), foreground());
+    let mut h = unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) }.0 as isize;
+    if h != 0 && pid_of(h) == me {
+        // the avatar lets clicks through; the list has the top one first
+        h = top_windows().into_iter().find(|&w| pid_of(w) != me && outer_rect(w).map(rect).is_some_and(|r| r.contains(x, y))).unwrap_or(0);
+    }
+    (h != 0).then(|| front_of(if popups(own).contains(&h) { own } else { h }))
+}
+
+/// Where in a browser this is. The address comes from the outermost page around it: a page can hold others.
+pub fn part(of: Spot) -> Part {
+    let h = foreground();
+    let (element, at) = match of {
+        Spot::On(e) => (Some(e.handle.clone()), None),
+        Spot::At(x, y) => (None, Some(POINT { x: x as i32, y: y as i32 })),
+        Spot::Keyboard => (None, None),
+    };
+    ask(Duration::from_millis(700), move |uia| {
+        let element = element; // the whole of it: only Handle may change threads, not what is inside
+        let mut e = match (element, at) {
+            (Some(e), _) => e.element.clone()?,
+            (None, Some(at)) => unsafe { uia.ElementFromPoint(at) }.ok()?,
+            (None, None) => unsafe { uia.GetFocusedElement() }.ok()?,
+        };
+        let walker = unsafe { uia.ControlViewWalker() }.ok()?;
+        let mut page = None;
+        for _ in 0..60 {
+            if unsafe { e.CurrentNativeWindowHandle() }.is_ok_and(|w| w.0 as isize == h) {
+                return Some(match page {
+                    Some(page) => {
+                        let value = pattern::<IUIAutomationValuePattern>(&page, UIA_ValuePatternId).and_then(|v| unsafe { v.CurrentValue() }.ok());
+                        Part::Page(value.map(|v| v.display().to_string()).unwrap_or_default())
+                    }
+                    None => Part::Around,
+                });
+            }
+            if unsafe { e.CurrentControlType() }.is_ok_and(|kind| kind == UIA_DocumentControlTypeId) {
+                page = Some(e.clone());
+            }
+            e = unsafe { walker.GetParentElement(&e) }.ok()?;
+        }
+        None
+    })
+    .flatten()
+    .unwrap_or_default()
+}
+
+/// The whole text of the field that has the keyboard, never of one for a password.
+pub fn field() -> Option<String> {
+    ask(Duration::from_millis(600), |uia| {
+        let e = unsafe { uia.GetFocusedElement() }.ok()?;
+        if unsafe { e.CurrentIsPassword() }.map_or(true, |b| b.as_bool()) {
+            return None;
+        }
+        let value: IUIAutomationValuePattern = pattern(&e, UIA_ValuePatternId)?;
+        unsafe { value.CurrentValue() }.ok().map(|v| v.display().to_string())
+    })
+    .flatten()
+}
+
+/// A number that is another one after every change of the clipboard. None: nothing tells.
+pub fn copies() -> Option<u64> {
+    let n = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+    (n != 0).then_some(n as u64)
+}
+
 // ---------------------------------------------------------------- hands
 
 fn send(events: &[INPUT]) -> bool {
@@ -1197,6 +1268,7 @@ pub fn type_text(text: &str) -> Result<String, String> {
         plain = plain.replace('\n', " ");
     }
     let start = foreground();
+    reaches(|| start as u64)?;
     let_go();
     let done = || Ok(format!("typed {}", text.chars().take(60).collect::<String>()));
     let field = focus_window();
@@ -1220,21 +1292,15 @@ pub fn type_text(text: &str) -> Result<String, String> {
 
 /// Modifiers and key code of "ctrl+shift+t". None: not a key.
 fn parse_key(combo: &str) -> Option<(Vec<u16>, u16)> {
-    // models also write "Page Down", "left arrow", "forward_delete"
-    let mut plain = combo.to_lowercase().replace([' ', '_'], "").replace("arrow", "");
-    if plain.ends_with("++") {
-        plain.pop();
-        plain.push('='); // cmd++ zooms in, + is on that key
-    }
-    let mut parts: Vec<&str> = plain.split('+').filter(|p| !p.is_empty()).collect();
-    let last = parts.pop()?;
-    let code = match last {
-        "return" | "enter" => 0x0D,
+    use crate::risk;
+    let (key, held) = risk::parse_key(combo)?;
+    let code = match key {
+        "return" => 0x0D,
         "tab" => 0x09,
         "space" => 0x20,
         "delete" | "backspace" => 0x08,
-        "del" | "forwarddelete" => 0x2E,
-        "esc" | "escape" => 0x1B,
+        "del" => 0x2E,
+        "esc" => 0x1B,
         "left" => 0x25,
         "up" => 0x26,
         "right" => 0x27,
@@ -1243,36 +1309,23 @@ fn parse_key(combo: &str) -> Option<(Vec<u16>, u16)> {
         "pagedown" => 0x22,
         "home" => 0x24,
         "end" => 0x23,
-        "=" | "plus" | "equal" | "equals" => 0xBB,
-        "-" | "minus" => 0xBD,
-        "," | "comma" => 0xBC,
-        "." | "period" => 0xBE,
-        "/" | "slash" => 0xBF,
+        "=" => 0xBB,
+        "-" => 0xBD,
+        "," => 0xBC,
+        "." => 0xBE,
+        "/" => 0xBF,
         ";" => 0xBA,
         "`" => 0xC0,
         "[" => 0xDB,
         "\\" => 0xDC,
         "]" => 0xDD,
         "'" => 0xDE,
-        _ => match last.as_bytes() {
-            // by code, so that shortcuts also work under an Arabic layout
-            [c] if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u16,
-            [b'f', ..] => 0x6F + last[1..].parse::<u16>().ok().filter(|n| (1..=12).contains(n))?,
-            _ => return None,
-        },
+        // by code, so that shortcuts also work under an Arabic layout
+        k if k.len() == 1 => k.as_bytes()[0].to_ascii_uppercase() as u16,
+        k => 0x6F + k.strip_prefix('f')?.parse::<u16>().ok()?,
     };
-    let mut modifiers = vec![];
-    for m in parts {
-        modifiers.push(match m {
-            "cmd" | "command" | "ctrl" | "control" => 0x11,
-            "alt" | "option" | "opt" => 0x12,
-            "shift" => 0x10,
-            "win" | "super" => 0x5B,
-            _ => return None,
-        });
-    }
-    modifiers.dedup();
-    Some((modifiers, code))
+    let modifiers = [(risk::CTRL, 0x11), (risk::SHIFT, 0x10), (risk::ALT, 0x12), (risk::SUPER, 0x5B)];
+    Some((modifiers.iter().filter(|m| held & m.0 != 0).map(|m| m.1).collect(), code))
 }
 
 /// The keyboard layout that is on in this window.
@@ -1420,6 +1473,7 @@ pub fn press(keys: &str) -> Result<String, String> {
     if matches!(vk, 0x0D | 0x1B) && in_notepads_rest() {
         *locked(&CLOSING) = Some(Instant::now());
     }
+    reaches(|| foreground() as u64)?;
     // ctrl+f, g and h open a box in the new Notepad, the first time after 0.2 s: until then letters would go into the text
     let opens = modifiers == [0x11] && matches!(vk, 0x46..=0x48) && class_of(focus_window()) == NOTEPAD_FIELD;
     // "/" alone starts a search in many pages: the key of an English keyboard would be "#" on a German one
@@ -1491,6 +1545,10 @@ pub fn apps() -> Vec<App> {
         *kept = tidy(shell(Duration::from_secs(10), || installed().unwrap_or_default()).unwrap_or_default());
     }
     kept.clone()
+}
+/// What stands for the program of an installed app: the id that Windows gives it.
+pub fn opens_program(app: &App) -> String {
+    app.id.clone()
 }
 /// Names of the apps that have a window open.
 pub fn open_apps() -> Vec<String> {

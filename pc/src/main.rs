@@ -6,6 +6,7 @@ mod ai;
 mod canvas;
 mod client;
 mod ear;
+mod guard;
 mod hearing;
 mod instant;
 mod mcp;

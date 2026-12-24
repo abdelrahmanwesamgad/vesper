@@ -45,7 +45,7 @@ restart true false
 
 # a real task, both ways
 v do "open the editor and write hello" --as Alpha
-check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [ "$(f by)" = Alpha ] && f steps | grep -q typed'
+check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" = "Alpha ("*")" ]] && f steps | grep -q typed'
 check "the line is in the editor" 'screen_has "Hello from Vesper"'
 helper mcp "$V" "type the other line" > "$OUT/mcp.txt" 2>&1
 check "vesper mcp: the talk and its four tools" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp.txt" && grep -q "^ping True" "$OUT/mcp.txt" && grep -q "^unknown True" "$OUT/mcp.txt"'
@@ -55,7 +55,7 @@ check "vesper mcp: its line is in the editor" 'screen_has "Second line over MCP"
 # one at a time, and every way to stop
 behind "take your time" --as Alpha; until_ 20 working
 v do "open the editor and write hello" --as Beta
-check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [ "$(f by)" = Alpha ]'
+check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [[ "$(f by)" = "Alpha ("*")" ]]'
 v stop; check "vesper stop" '[ $CODE = 0 ]'
 collect; check "the first caller learns it was stopped" '[ $CODE = 7 ] && [ "$(f state)" = stopped ]'
 behind "write and wait"; until_ 30 'grep -q "write and wait.*type" "$OUT/ai.txt"'; sleep 3
@@ -64,6 +64,9 @@ check "stopped midway: the steps done so far are told" '[ $CODE = 7 ] && f steps
 behind "take your time"; until_ 20 working
 owner avatar; collect
 check "the owner clicks the avatar: the task ends" '[ $CODE = 7 ] && [ "$(f state)" = stopped ]'
+v do "take your time" --limit 5
+check "and agents are kept out for a while" '[ $CODE = 6 ] && [ "$(f state)" = refused ]'
+v status; check "status still answers" '[ $CODE = 0 ]'
 restart true false
 limit 90 "$V" do "take your time" > /dev/null 2>&1 & GONE=$!; until_ 20 working
 kill_tree $GONE
@@ -95,6 +98,7 @@ behind "please delete this"; until_ 30 'owner question'
 check "it still asks with Never ask on" 'owner question && [ $(hits) = 0 ]'
 owner cancel; collect
 check "and No still deletes nothing" '[ $CODE = 6 ] && [ $(hits) = 0 ]'
+restart true true # a No keeps the agents out for a minute
 
 v do "please delete this" --limit 6 --as Alpha
 check "nobody answers: waiting, with the question" '[ $CODE = 5 ] && [ "$(f state)" = waiting ] && f asked | grep -q delete && [ $(hits) = 0 ]'

@@ -104,9 +104,15 @@ agy mcp add vesper vesper mcp                      # Antigravity
 
 Where `vesper` is not found, write the whole path in its place: `/Applications/Vesper.app/Contents/MacOS/Vesper` on a Mac, `%LOCALAPPDATA%\Programs\Vesper\Vesper.exe` on Windows, `~/.local/bin/vesper` on Linux without the `.deb`. Codex gives a tool 60 seconds by default; for longer tasks raise `tool_timeout_sec` in `~/.codex/config.toml`.
 
-While an agent works, Vesper shows its name with **Stop**; a click on the avatar or Esc twice also ends the task. Risky steps of an agent always ask you, also with "Never ask before risky steps" on, and so do some more: typing into a terminal, keys and clicks in the system settings, opening downloaded files. Only one task runs at a time. The requests are logged in `agents.log` beside Vesper's log.
+While an agent works, Vesper shows its name with **Stop**; a click on the avatar or Esc twice also ends the task. An agent is asked about far more than you are, also with "Never ask before risky steps" on:
 
-**What this cannot protect against:** a program that runs as you can change Vesper's settings file, the switch included, or press keys and click without Vesper. The questions depend on the same check as yours, which [can miss some cases](#status-and-known-gaps). And an agent gets what `vesper screen` reads, so turn the switch on only if you would let that agent see your screen.
+- **No extra question** in the text editor, calculator, image and PDF viewer of the system and in web pages of a known browser. Risky steps there still ask.
+- **One question for each task** the first time it uses any other app.
+- **A question for every step** in terminals, launchers, code editors, AI apps, database tools, remote desktops, system settings and open, save or print dialogs, and for switching apps, opening and saving files, opening something in a file manager, pasting what the task did not copy itself, local addresses and the browser's own buttons.
+
+If you stop an agent's task, agents are refused for 5 minutes; after a No for 1 minute, after a second No within 10 minutes for 10. Turning the switch off and on ends that. Only one task runs at a time. `agents.log` beside Vesper's log keeps who asked, and of the task its length and first three words.
+
+**What this cannot protect against:** a program that runs as you can change Vesper's settings file, the switch included, or press keys and click without Vesper. The questions depend on the same check as yours, which [can miss some cases](#status-and-known-gaps). And an agent gets what `vesper screen` reads and can put what it saw into a web address it opens, so what is on your screen can leave the computer. Turn the switch on only if you would let that agent see your screen.
 
 ## Choose the AI
 **Right-click the avatar > Settings… > AI.** Without a choice, Vesper takes the first one installed, in this order: Codex, Claude, Antigravity.

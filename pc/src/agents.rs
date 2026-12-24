@@ -14,6 +14,7 @@ const CALLERS: usize = 8;
 const SILENCE: Duration = Duration::from_secs(5);
 /// How long a question to the owner stays open.
 pub const PATIENCE: Duration = Duration::from_secs(600);
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// What the window's thread is asked to do.
 pub enum Order {
@@ -42,6 +43,19 @@ struct Book {
     count: u64,
     /// the one that runs, else the last one
     task: Option<Task>,
+    /// no tasks before this moment
+    paused: Option<Instant>,
+    /// the owner's last No
+    no: Option<Instant>,
+}
+
+impl Book {
+    fn pause(&mut self, until: Instant) {
+        self.paused = self.paused.max(Some(until));
+    }
+    fn refuses(&self) -> Option<Value> {
+        self.paused.filter(|t| Instant::now() < *t).map(|_| wrong("refused", "The owner stopped agents. Try again later."))
+    }
 }
 
 pub struct Desk {
@@ -103,6 +117,21 @@ impl Desk {
     pub fn turn_away(&self, id: u64) {
         self.with(id, |t| t.end = Some(("busy", "Vesper is busy: owner".into())));
     }
+    /// The owner stopped an agent's task.
+    pub fn halt(&self, now: Instant) {
+        self.book().pause(now + 5 * MINUTE);
+    }
+    /// The owner said no.
+    pub fn no(&self, now: Instant) {
+        let mut book = self.book();
+        let again = book.no.is_some_and(|t| now.saturating_duration_since(t) < 10 * MINUTE);
+        book.no = Some(now);
+        book.pause(now + if again { 10 } else { 1 } * MINUTE);
+    }
+    #[cfg(test)]
+    pub fn paused(&self) -> bool {
+        self.book().refuses().is_some()
+    }
     pub fn step(&self, id: u64, what: &str) {
         let waits = what == "thinking…" || what.ends_with("trying again…") || what.starts_with("asking ");
         if !waits {
@@ -136,6 +165,9 @@ impl Desk {
         let mut book = self.book();
         if !book.open {
             return Err(wrong("off", "The owner does not let other programs control Vesper."));
+        }
+        if let Some(a) = book.refuses() {
+            return Err(a);
         }
         if let Some(t) = book.task.as_ref().filter(|t| t.end.is_none()) {
             return Err(busy(&t.by));
@@ -180,6 +212,9 @@ impl Desk {
     fn screen(&self) -> Value {
         {
             let book = self.book();
+            if let Some(a) = book.refuses() {
+                return a;
+            }
             if let Some(t) = book.task.as_ref().filter(|t| t.end.is_none()) {
                 return busy(&t.by);
             }
@@ -203,11 +238,11 @@ impl Desk {
         let request = match line.and_then(|l| read(&l)) {
             Ok(r) => r,
             Err(why) => {
-                self.note(&name(&caller.parent()), "?", "", "failed");
+                self.note(&name("", &caller.parent()), "?", "", "failed");
                 return tell(&mut caller, &wrong("failed", &why));
             }
         };
-        let by = name(&request.caller.unwrap_or_else(|| caller.parent()));
+        let by = name(&request.caller.unwrap_or_default(), &caller.parent());
         let a = if !self.book().open {
             wrong("off", "The owner does not let other programs control Vesper.")
         } else {
@@ -305,7 +340,8 @@ impl Desk {
         open.append(true).create(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        let line = format!("{} {by} | {op} {} | {state}\n", stamp(), one_line(&hidden(text)));
+        let about = if text.is_empty() { String::new() } else { format!(" ({} characters) {}", text.chars().count(), outline(text)) };
+        let line = format!("{} {by} | {op}{about} | {state}\n", stamp());
         if let Ok(mut f) = open.open(&self.log) {
             let _ = io::Write::write_all(&mut f, line.as_bytes());
         }
@@ -339,17 +375,31 @@ fn read(line: &[u8]) -> Result<Request, String> {
     Ok(Request { op: op.into(), text: text.into(), limit: Duration::from_secs(limit), caller: v["caller"].as_str().map(str::to_string) })
 }
 
+/// Not to be seen, or turning the direction of the text.
+pub fn unseen(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
 /// One line without the characters that cannot be seen or that turn the direction of the text: it stands in a question to the owner.
 pub fn in_sight(said: &str) -> String {
-    let unseen = |c: char| c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
     let seen: String = said.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|&c| !unseen(c)).collect();
     seen.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 40 characters. Nobody is called like the owner.
-fn name(said: &str) -> String {
-    let name = first(&in_sight(said), 40);
-    if name.is_empty() || name.eq_ignore_ascii_case("owner") { "another program".into() } else { name }
+/// What it calls itself, and behind that the program that started it, which it does not choose. Nobody is called like the owner.
+fn name(said: &str, parent: &str) -> String {
+    let plain = |s: &str| {
+        let kept: String = in_sight(s).chars().filter(|c| c.is_alphanumeric() || " .-_()".contains(*c)).collect();
+        first(&in_sight(&kept), 40)
+    };
+    let (name, parent) = (plain(said), plain(parent));
+    let name = if name.is_empty() || name.eq_ignore_ascii_case("owner") { "unnamed" } else { &name };
+    format!("{name} ({})", if parent.is_empty() { "unknown program" } else { &parent })
+}
+
+/// The first three words for the log, without what may be a secret.
+fn outline(text: &str) -> String {
+    let words: Vec<String> = one_line(&hidden(text)).split_whitespace().take(3).map(|w| first(w, 30)).collect();
+    words.join(" ")
 }
 
 /// The text for the log: without what is in quotes, and without what follows a word for typing or for a secret, in the languages of the menu.
@@ -457,7 +507,10 @@ impl Door {
                 desk.serve(stream);
             });
         })?;
-        desk.book().open = true;
+        // the switch lifts a pause
+        let mut book = desk.book();
+        (book.open, book.paused, book.no) = (true, None, None);
+        drop(book);
         Ok(Door { desk, path, shut })
     }
 }
@@ -796,6 +849,11 @@ mod tests {
         panic!("it never happened");
     }
 
+    /// The program behind the name differs from machine to machine.
+    fn is_by(by: &Value, name: &str) -> bool {
+        by.as_str().is_some_and(|by| by.starts_with(&format!("{name} (")) && by.ends_with(')'))
+    }
+
     const DO: &[u8] = b"{\"v\":1,\"op\":\"do\",\"text\":\"open notes\",\"caller\":\"Alpha\"}\n";
 
     #[test]
@@ -804,17 +862,17 @@ mod tests {
         assert_eq!(o.ask(r#"{"v":1,"op":"status"}"#)["result"], "idle");
         let l = o.call("{\"v\":1,\"op\":\"do\",\"text\":\"open\\nnotes\",\"caller\":\" Claude\\n\u{202e}Code\"}\n".as_bytes());
         let (id, text, by, _) = o.work();
-        assert_eq!((text.as_str(), by.as_str()), ("open\\nnotes", "Claude Code"));
+        assert!(text == "open\\nnotes" && is_by(&json!(by), "Claude Code"), "{by}");
         o.desk.step(id, "thinking…");
         o.desk.step(id, "opened Notes");
         let s = o.ask(r#"{"v":1,"op":"status"}"#);
-        assert_eq!((&s["result"], &s["by"], &s["steps"]), (&json!("working"), &json!("Claude Code"), &json!(["opened Notes"])));
+        assert_eq!((&s["result"], &s["by"], &s["steps"]), (&json!("working"), &json!(by), &json!(["opened Notes"])));
         // one at a time
         let b = hear(o.call(DO));
-        assert_eq!((&b["state"], &b["by"]), (&json!("busy"), &json!("Claude Code")));
+        assert_eq!((&b["state"], &b["by"]), (&json!("busy"), &json!(by)));
         assert_eq!(o.ask(r#"{"v":1,"op":"screen"}"#)["state"], "busy");
         o.desk.finish(id, Ok("Notes is open.".into()));
-        assert_eq!(hear(l), json!({"v": 1, "state": "done", "id": id.to_string(), "steps": ["opened Notes"], "result": "Notes is open.", "error": null, "asked": null, "by": "Claude Code", "screen": null, "untrusted": true}));
+        assert_eq!(hear(l), json!({"v": 1, "state": "done", "id": id.to_string(), "steps": ["opened Notes"], "result": "Notes is open.", "error": null, "asked": null, "by": by, "screen": null, "untrusted": true}));
         let s = o.ask(r#"{"v":1,"op":"status"}"#);
         assert_eq!((&s["result"], &s["steps"]), (&json!("idle"), &json!(["opened Notes", "Notes is open."])));
         let s = o.ask(r#"{"v":1,"op":"screen"}"#);
@@ -898,6 +956,44 @@ mod tests {
     }
 
     #[test]
+    fn stop_and_no_keep_the_agents_out() {
+        let mut o = office();
+        let refused = |o: &Office, op: &str| {
+            let a = o.ask(&format!(r#"{{"v":1,"op":"{op}","text":"x"}}"#));
+            a["state"] == "refused" && a["error"] == "The owner stopped agents. Try again later."
+        };
+        // an agent's own stop does not count
+        let l = o.call(DO);
+        let (id, ..) = o.work();
+        o.ask(r#"{"v":1,"op":"stop"}"#);
+        o.stopped();
+        o.desk.finish(id, Err("Stopped.".into()));
+        assert!(hear(l)["state"] == "stopped" && !o.desk.paused());
+        let now = Instant::now();
+        let until = |o: &Office| o.desk.book().paused.unwrap().saturating_duration_since(now).as_secs();
+        o.desk.no(now);
+        assert!(until(&o) == 60 && refused(&o, "do") && refused(&o, "screen"));
+        assert_eq!(o.ask(r#"{"v":1,"op":"status"}"#)["state"], "done");
+        assert!(o.orders.try_recv().is_err());
+        o.desk.halt(now);
+        assert_eq!(until(&o), 300);
+        o.desk.no(now);
+        assert_eq!(until(&o), 600, "the second No within ten minutes");
+        o.desk.halt(now);
+        assert_eq!(until(&o), 600, "never shorter");
+        // it ends by itself
+        o.desk.book().paused = Some(now);
+        assert!(!o.desk.paused());
+        // and with the switch
+        o.desk.halt(now);
+        o.door.take();
+        when(|| Door::open(o.desk.clone(), o.path.clone()).map(|d| o.door = Some(d)).is_ok());
+        assert!(!o.desk.paused());
+        o.desk.no(now);
+        assert_eq!(until(&o), 60, "and it begins anew");
+    }
+
+    #[test]
     fn junk_and_silence() {
         let o = office();
         let long = format!(r#"{{"v":1,"op":"do","text":"{}"}}"#, "ش".repeat(4001));
@@ -970,8 +1066,9 @@ mod tests {
             }
         });
         let a = client().ask(json!({"op": "do", "text": "اكتب مرحبا", "caller": "Claude Code"}), &hang_up);
-        assert_eq!((&a["state"], &a["steps"], &a["by"]), (&json!("done"), &json!(["typed 5 characters"]), &json!("Claude Code")));
-        assert_eq!(a["result"].as_str().unwrap().chars().count(), 3000 * 21);
+        assert_eq!((&a["state"], &a["steps"]), (&json!("done"), &json!(["typed 5 characters"])));
+        assert!(is_by(&a["by"], "Claude Code"));
+        assert_eq!(a["result"].as_str().unwrap().chars().count(), 3000 * (10 + a["by"].as_str().unwrap().chars().count()));
         assert_eq!(client().ask(json!({"op": "status"}), &hang_up)["result"], "idle");
         assert!(client().ask(json!({"op": "screen"}), &hang_up)["screen"].is_string());
         assert_eq!(client().ask(json!({"op": "do", "text": " "}), &hang_up)["state"], "failed");
@@ -1013,7 +1110,8 @@ mod tests {
         let left = dir.join("4/agents.sock");
         std::fs::create_dir(left.parent().unwrap()).unwrap();
         drop(std::os::unix::net::UnixListener::bind(&left).unwrap());
-        open(&left).unwrap();
+        // another test that starts a program at this moment holds on to it a little longer
+        when(|| open(&left).is_ok());
     }
 
     #[test]
@@ -1037,7 +1135,11 @@ mod tests {
         ] {
             assert_eq!(hidden(said), kept);
         }
-        assert_eq!((name("Owner\n"), name("\u{200b} "), name(&"x".repeat(50))), ("another program".into(), "another program".into(), "x".repeat(40)));
+        for (said, shown) in [("Owner\n", "unnamed"), ("\u{200b} ", "unnamed"), ("\u{2800}", "unnamed"), ("\u{3164}", "unnamed"), ("\u{ffa0}", "unnamed"), ("", "unnamed"), ("“Claude”\n\u{202e}Code!", "Claude Code"), ("a.b-c_d (2)", "a.b-c_d (2)"), ("own\u{200b}er", "unnamed")] {
+            assert_eq!(name(said, "zsh\n"), format!("{shown} (zsh)"), "{said:?}");
+        }
+        assert_eq!(name(&"x".repeat(50), ""), format!("{} (unknown program)", "x".repeat(40)));
+        assert_eq!((outline("open notes and write my diary"), outline("type hunter2 there"), outline(&"x".repeat(90))), ("open notes and".into(), "type [hidden]".into(), "x".repeat(30)));
 
         let o = office();
         std::fs::write(&o.log, "old\n".repeat(249_999) + "last\n").unwrap();
@@ -1046,7 +1148,7 @@ mod tests {
         o.desk.finish(id, Ok("Typed hunter2.".into()));
         hear(l);
         let log = std::fs::read_to_string(&o.log).unwrap();
-        assert!(log.ends_with(" Logger | do type [hidden] | done\n") && log.contains("\nlast\n") && log.len() < 501_000, "{}", &log[log.len() - 200..]);
+        assert!(log.contains(" Logger (") && log.ends_with(") | do (25 characters) type [hidden] | done\n") && log.contains("\nlast\n") && log.len() < 501_000, "{}", &log[log.len() - 200..]);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&o.log).unwrap()) & 0o777, 0o600);
     }

@@ -215,5 +215,7 @@
  "Agent: {}": "Agent: {}",
  "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "Programme wie Claude Code können Vesper dann Aufgaben geben und den Bildschirm lesen. Vor ihren riskanten Schritten wirst du immer gefragt.",
  "The AI says: “{}”": "Die KI sagt: „{}“",
- "This is only the start of it: {} characters": "Das ist nur der Anfang: insgesamt {} Zeichen"
+ "This is only the start of it: {} characters": "Das ist nur der Anfang: insgesamt {} Zeichen",
+ "use {} for this task": "{} für diese Aufgabe verwenden",
+ "open {} and use it for this task": "{} öffnen und für diese Aufgabe verwenden"
 }

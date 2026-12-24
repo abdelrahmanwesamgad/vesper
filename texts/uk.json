@@ -215,5 +215,7 @@
  "Agent: {}": "Агент: {}",
  "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "Програми на кшталт Claude Code зможуть давати Vesper завдання й читати екран. Про їхні ризиковані кроки Vesper завжди питає.",
  "The AI says: “{}”": "ШІ каже: «{}»",
- "This is only the start of it: {} characters": "Це лише початок, усього символів: {}"
+ "This is only the start of it: {} characters": "Це лише початок, усього символів: {}",
+ "use {} for this task": "використати {} для цього завдання",
+ "open {} and use it for this task": "відкрити {} і використати для цього завдання"
 }

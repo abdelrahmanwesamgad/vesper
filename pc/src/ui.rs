@@ -66,6 +66,8 @@ enum Do {
     TakeOver,
     ComeHere,
     ClearDrawing,
+    /// the owner stopped an agent's task
+    HaltAgents,
     /// the last command was not one: its drawing is not old
     KeepDrawing,
     Reply(String),
@@ -214,6 +216,10 @@ impl Brain {
             return;
         }
         if let Some((_, cancel)) = self.job.take() {
+            // the agent's own stop has done that before
+            if !cancel.is_set() {
+                self.push(Do::HaltAgents);
+            }
             cancel.set();
         }
         if self.question.is_some() {
@@ -885,10 +891,19 @@ impl run::Stage for Stage {
             a.desk.ask(a.task, what);
             let parts: Vec<String> = [&*format!("Agent: {}", a.by)].into_iter().chain(what.split("\n\n")).map(tr).collect();
             self.send(Msg::Ask { id: self.id, what: parts.join("\n\n"), answer });
-            let ok = asked.recv_timeout(agents::PATIENCE).unwrap_or_else(|_| {
-                self.send(Msg::Late { id: self.id });
-                false
-            });
+            let ok = match asked.recv_timeout(agents::PATIENCE) {
+                Ok(ok) => {
+                    // else the task was stopped, and that took the question away
+                    if !ok && !self.cancel.is_set() {
+                        a.desk.no(Instant::now());
+                    }
+                    ok
+                }
+                Err(_) => {
+                    self.send(Msg::Late { id: self.id });
+                    false
+                }
+            };
             a.desk.answered(a.task, ok);
             ok
         } else {
@@ -1165,6 +1180,8 @@ struct App {
     glide: Option<Glide>,
     through: Option<Instant>,
     ask_box: Option<(Layer, [Rect; 2], Rect)>,
+    /// before this moment an agent's question takes no yes: the mouse may just be on its way to something else
+    allow_from: Option<Instant>,
     pressed_button: Option<usize>,
     bar_open: bool,
     escape: bool,
@@ -1231,6 +1248,7 @@ impl App {
             glide: None,
             through: None,
             ask_box: None,
+            allow_from: None,
             pressed_button: None,
             bar_open: false,
             escape: false,
@@ -1378,6 +1396,7 @@ impl App {
                         }
                     }
                     Do::ClearDrawing => lock(&self.canvas).clear(),
+                    Do::HaltAgents => self.desk.halt(now),
                     Do::KeepDrawing => {
                         // the canvas has no "not old": changing nothing about a thing says the same
                         let mut c = lock(&self.canvas);
@@ -1605,7 +1624,7 @@ impl App {
         {
             let on = buttons.iter().position(|b| b.contains(x, y));
             match what {
-                Mouse::Down => self.pressed_button = on,
+                Mouse::Down => self.pressed_button = on.filter(|n| *n == 0 || self.allow_from.is_none_or(|t| now >= t)),
                 Mouse::Up if on.is_some() && on == self.pressed_button.take() => self.brain.answer(on == Some(1), now),
                 _ => {}
             }
@@ -1930,6 +1949,7 @@ impl App {
                 w.open_bar(area.x as i32, (area.y + area.h + 8.0 * s) as i32, area.w as u32, (48.0 * s) as u32, s, &tr("Return or Esc: Cancel"));
                 self.bar_open = false;
                 self.ask_box = Some((layer, buttons, area));
+                self.allow_from = self.brain.agent.is_some().then(|| Instant::now() + secs(0.8));
             }
             (None, Some((layer, ..))) => {
                 w.hide(layer);
@@ -2120,7 +2140,7 @@ mod tests {
                     Do::Reply(r) => format!("reply {r}"),
                     Do::Answer(ok) => format!("answer {ok}"),
                     Do::Learned(n) => format!("learned {}", n.join(",")),
-                    Do::DropInbox | Do::TakeOver | Do::ComeHere | Do::Log(_) => return None,
+                    Do::DropInbox | Do::TakeOver | Do::ComeHere | Do::HaltAgents | Do::Log(_) => return None,
                 })
             })
             .collect()
@@ -2576,10 +2596,24 @@ mod tests {
         assert_eq!(app.brain.pill.as_deref(), Some("Drawing · Agent: Claude Code"));
         assert!(!app.brain.in_use() && app.escape);
         let (layer, [_, allow], _) = app.ask_box.unwrap();
+        // a click that was on its way to something else is no yes, also when the button is held until later
+        click(&mut app, &mut w, layer, allow.mid().0, allow.mid().1);
+        app.event(Event::Mouse { layer, what: Mouse::Down, x: allow.mid().0, y: allow.mid().1 }, &mut w);
+        std::thread::sleep(ms(850));
+        app.event(Event::Mouse { layer, what: Mouse::Up, x: allow.mid().0, y: allow.mid().1 }, &mut w);
+        assert!(app.brain.question.is_some());
         click(&mut app, &mut w, layer, allow.mid().0, allow.mid().1);
         run_until(&mut app, &mut w, &mut now, |a| !a.brain.busy());
         assert_eq!(app.brain.pill.as_deref(), Some("Allowed: draw a box · Agent: Claude Code"));
-        assert!(!cancel.is_set() && app.brain.agent.is_none() && lock(&app.canvas).items().is_empty());
+        assert!(!cancel.is_set() && app.brain.agent.is_none() && lock(&app.canvas).items().is_empty() && !app.desk.paused());
+
+        // Cancel can be pressed at once, and is a No
+        let mut w = Windows::default();
+        let (mut app, mut now, _) = hired(&mut w);
+        let (layer, [cancel, _], _) = app.ask_box.unwrap();
+        click(&mut app, &mut w, layer, cancel.mid().0, cancel.mid().1);
+        run_until(&mut app, &mut w, &mut now, |a| !a.brain.busy());
+        assert!(app.desk.paused());
 
         // whatever the owner does ends it
         for way in 0..7 {
@@ -2607,6 +2641,7 @@ mod tests {
                     app.tx.send(Msg::Agent(Order::Stop(6))).unwrap();
                     app.frame(now, &mut w);
                     assert!(!cancel.is_set(), "another task");
+                    cancel.set(); // as the desk does
                     app.tx.send(Msg::Agent(Order::Stop(7))).unwrap();
                     app.frame(now, &mut w);
                 }
@@ -2614,6 +2649,7 @@ mod tests {
             app.frame(now, &mut w);
             assert!(cancel.is_set() && app.ask_box.is_none() && app.brain.agent.is_none() && !app.brain.busy() && !app.brain.bar, "way {way}");
             assert!(lock(&app.canvas).items().is_empty());
+            assert_eq!(app.desk.paused(), way < 6, "way {way}: only the owner's stop pauses the agents");
         }
 
         // not while the owner uses Vesper, and not with the switch off

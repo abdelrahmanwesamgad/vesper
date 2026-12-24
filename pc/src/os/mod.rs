@@ -48,6 +48,51 @@ pub struct Front {
     pub window: String,
     pub id: u64,
     pub area: Rect,
+    /// where its program is, "" if the system does not tell
+    pub program: String,
+    /// a dialog, for a file or anything else
+    pub dialog: bool,
+}
+
+pub const ANOTHER_WINDOW: &str = "Another window came to the front";
+thread_local!(static ONLY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+/// While this lives, the keys of this thread reach only this window: the systems wait for the keyboard, and another window can
+/// come meanwhile.
+pub struct Only;
+impl Only {
+    pub fn to(id: u64) -> Only {
+        ONLY.set(id);
+        Only
+    }
+}
+impl Drop for Only {
+    fn drop(&mut self) {
+        ONLY.set(0);
+    }
+}
+/// Asked right before keys are sent, with the window in front.
+pub fn reaches(id: impl FnOnce() -> u64) -> Result<(), String> {
+    if ONLY.get() == 0 || ONLY.get() == id() { Ok(()) } else { Err(ANOTHER_WINDOW.into()) }
+}
+
+/// Where in a browser something is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Part {
+    /// nothing tells
+    #[default]
+    Unknown,
+    /// the browser's own controls, such as the address bar
+    Around,
+    /// in the page with this address, "" if it cannot be read
+    Page(String),
+}
+
+/// A place that a step reaches, for `part`.
+#[derive(Clone, Copy)]
+pub enum Spot<'a> {
+    On(&'a Element),
+    At(f64, f64),
+    Keyboard,
 }
 
 /// What has the keyboard inside the front window.

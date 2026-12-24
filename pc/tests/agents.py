@@ -127,6 +127,7 @@ def answer(allow):
     if not q:
         sys.exit("no question on the screen")
     x, y, w, h, s = q
+    time.sleep(1)  # Allow takes no click in the first 0.8 s
     click(x + (348 if allow else 244) * s, y + h - 32 * s)  # where paint::question puts the two buttons
 
 
