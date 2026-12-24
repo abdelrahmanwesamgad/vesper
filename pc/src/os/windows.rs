@@ -1722,7 +1722,8 @@ fn is_of(app: &App, h: isize) -> bool {
 /// The start menu, the quick settings, the view of all windows and the like let nothing else come to the front while they are open.
 pub fn leave_panel() {
     let front = || class_of(foreground());
-    wait(500, || front() != "ForegroundStaging"); // between two windows
+    let settled = || wait(500, || !["", "ForegroundStaging"].contains(&front().as_str())); // between two windows
+    settled();
     let open = || [CORE, "ControlCenterWindow", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame"].contains(&front().as_str());
     // a click elsewhere closes them too, a moment later: Esc would then reach the window behind
     if open() && !wait(250, || !open()) {
@@ -1731,10 +1732,11 @@ pub fn leave_panel() {
         for _ in 0..3 {
             chord(&[], 0x1B);
             if wait(1000, || !open()) {
-                return;
+                break;
             }
         }
     }
+    settled(); // else the window behind comes only after what is opened now
 }
 
 fn to_front(h: isize) -> bool {

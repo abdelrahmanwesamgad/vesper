@@ -509,6 +509,65 @@ fn bar_takes_arabic_typing_and_enter() {
     assert!(closed.load(Ordering::SeqCst), "Esc should emit BarClosed");
 }
 
+/// Windows gives the keyboard to the window before, late, and nobody asked for it: once it comes back. What the owner did stays.
+#[test]
+#[ignore]
+fn bar_takes_the_keyboard_back_once() {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    struct TestApp(Arc<Mutex<Vec<String>>>, Arc<AtomicBool>, Arc<AtomicBool>);
+    impl App for TestApp {
+        fn event(&mut self, e: Event, w: &mut Windows) {
+            match e {
+                Event::Typing(s) => self.0.lock().unwrap().push(s),
+                Event::BarClosed => self.1.store(true, Ordering::SeqCst),
+                Event::Woken => w.quit(),
+                _ => {}
+            }
+        }
+        fn frame(&mut self, _now: Instant, w: &mut Windows) -> bool {
+            if self.2.load(Ordering::SeqCst) {
+                w.quit();
+            }
+            false
+        }
+    }
+    for alt in [false, true] {
+        let (typed, closed) = (Arc::new(Mutex::new(vec![])), Arc::new(AtomicBool::new(false)));
+        let (seen, gone, kept) = (typed.clone(), closed.clone(), Arc::new(AtomicBool::new(false)));
+        let still = kept.clone();
+        run(false, move |w| {
+            let before = unsafe { GetForegroundWindow() }.0 as isize;
+            assert!(before != 0, "nothing was in front");
+            w.open_bar(120, 120, 460, 48, 1.0, "Control computer");
+            let waker = w.waker();
+            let timed_out = spawn_watchdog(waker.clone(), 8);
+            let lost = gone.clone();
+            thread::spawn(move || {
+                let leave = || unsafe { SetForegroundWindow(HWND(before as *mut _)) }.as_bool();
+                thread::sleep(Duration::from_millis(200));
+                if alt {
+                    send_inputs(&[vk_input(0x12, false, 0), vk_input(0x12, true, 0)]);
+                }
+                println!("the window before to the front: {}", leave());
+                thread::sleep(Duration::from_millis(200));
+                still.store(!lost.load(Ordering::SeqCst), Ordering::SeqCst);
+                if !alt {
+                    type_unicode("back");
+                    thread::sleep(Duration::from_millis(200));
+                    println!("and again: {}", leave());
+                    thread::sleep(Duration::from_millis(200));
+                }
+                waker.wake();
+            });
+            Box::new(TestApp(seen, gone, timed_out))
+        })
+        .expect("run");
+        assert_eq!(kept.load(Ordering::SeqCst), !alt, "with Alt: {alt}");
+        assert_eq!(typed.lock().unwrap().last().map(String::as_str), (!alt).then_some("back"));
+        assert!(closed.load(Ordering::SeqCst), "it is taken back only once");
+    }
+}
+
 #[test]
 #[ignore]
 fn shortcut_emits_down_and_up() {
