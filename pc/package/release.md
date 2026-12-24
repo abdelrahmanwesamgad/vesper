@@ -6,7 +6,7 @@
 
 **New in 0.4.10**
 - Vesper asks before it presses "Call" or "Accept", in all twelve languages. Before, it asked for sending, deleting and paying, but not for these.
-- Dutch: better texts, more ways to say louder and quieter, and "doorsturen" (forward) asks first.
+- Dutch, Polish and Ukrainian: better texts, more ways to say the short commands, and more buttons that pay, send or delete ask first. Words that people also say without giving permission ("jasne", "дозвольте") no longer count as yes.
 - Dutch, Polish and Ukrainian: a few short commands are understood that speech recognition writes with a wrong letter.
 
 **New in 0.4.9**: Dutch, Polish and Ukrainian
