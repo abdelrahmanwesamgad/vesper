@@ -25,6 +25,8 @@ pub static MENU: Mutex<Option<[&str; 3]>> = Mutex::new(None);
 pub static AT: Mutex<String> = Mutex::new(String::new());
 /// The keyboard moves to another field with the first piece that is typed.
 pub static JUMPS: Mutex<bool> = Mutex::new(false);
+/// What is typed never comes into the field.
+pub static SWALLOWS: Mutex<bool> = Mutex::new(false);
 
 fn did(what: String) -> Result<String, String> {
     DID.lock().unwrap().push(what.clone());
@@ -168,7 +170,7 @@ pub fn click_at(x: f64, y: f64) -> Result<String, String> {
 /// Any Unicode text into what has the keyboard; line breaks are Return only in a field with several lines.
 pub fn type_text(text: &str) -> Result<String, String> {
     reaches(|| front().id)?;
-    if let Some(field) = FIELD.lock().unwrap().as_mut() {
+    if let Some(field) = FIELD.lock().unwrap().as_mut().filter(|_| !*SWALLOWS.lock().unwrap()) {
         field.push_str(text);
     }
     if *JUMPS.lock().unwrap() {
@@ -194,11 +196,21 @@ pub fn apps() -> Vec<App> {
 }
 /// Names of the apps that have a window open.
 pub fn open_apps() -> Vec<String> {
-    vec![]
+    OPEN_APPS.lock().unwrap().clone()
 }
+pub static OPENS: Mutex<u8> = Mutex::new(0);
+pub static OPEN_APPS: Mutex<Vec<String>> = Mutex::new(vec![]);
 /// Brings its window to the front, or starts it. Returns when it has the keyboard, after 8 s at the latest.
 pub fn open_app(app: &App) -> Result<String, String> {
     did(format!("open_app {}", app.name))?;
+    // 1: its window comes, 2: the same, but it is not among the open apps
+    let opens = *OPENS.lock().unwrap();
+    if opens > 0 {
+        SHOWS.lock().unwrap().as_mut().unwrap().0 = Front { id: 50, app: app.name.clone(), program: opens_program(app), ..front() };
+    }
+    if opens == 1 {
+        OPEN_APPS.lock().unwrap().push(app.name.clone());
+    }
     // this one tells nobody that it has a window, as some do on Linux
     Ok(if app.name == "Calculator" { "started Calculator, but I can't see whether it is in front".into() } else { format!("opened {}", app.name) })
 }
@@ -215,11 +227,11 @@ pub fn browser_for_links() -> Option<String> {
 pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
     did(format!("open_url {url} in {program}"))
 }
-/// A menu is open that has not taken the keyboard.
-pub fn menu_open() -> bool {
+/// A menu is open that has not taken the keyboard. None: nothing tells.
+pub fn menu_open() -> Option<bool> {
     *OPEN_MENU.lock().unwrap()
 }
-pub static OPEN_MENU: Mutex<bool> = Mutex::new(false);
+pub static OPEN_MENU: Mutex<Option<bool>> = Mutex::new(Some(false));
 /// "Downloads", "Documents", "Desktop", "Home", "Applications", or a settings page such as "Wi-Fi settings".
 /// None: no such place.
 pub fn open_place(name: &str) -> Option<Result<String, String>> {

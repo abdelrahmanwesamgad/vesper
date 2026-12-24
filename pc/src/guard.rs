@@ -421,6 +421,22 @@ pub fn closes(a: &Action) -> bool {
         _ => false,
     }
 }
+/// Whether a menu can be open after this step, for all that Vesper knows of it. `field`: it was clicked in a text field, or the
+/// keys went to one. `link`: what was clicked leads to another page.
+pub fn may_open_menu(a: &Action, field: bool, link: bool) -> bool {
+    match a.kind.as_str() {
+        "scroll" | "window" => false,
+        "type" => !field,
+        "key" => match parse_key(&a.text) {
+            Some(("left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "tab" | "esc" | "backspace" | "delete" | "del", held)) => held & (ALT | SUPER) != 0,
+            Some(("a" | "c" | "x" | "v" | "z" | "y" | "n" | "t" | "w" | "l" | "f" | "s", held)) if held & CTRL != 0 => held & (ALT | SUPER) != 0,
+            Some((key, held)) if held & !SHIFT == 0 && (key.len() == 1 || matches!(key, "return" | "space")) => !field,
+            Some(_) => true,
+            None => !field, // a sign to type
+        },
+        _ => !field && !link,
+    }
+}
 /// The command for a new document, whose title is often selected, or a new tab.
 pub fn makes_new(a: &Action) -> bool {
     static NEW: LazyLock<Regex> = LazyLock::new(|| regex(r"^File > New\b"));
