@@ -1535,10 +1535,12 @@ func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
 }
 let appFolders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
 private var ownNames: [String: [String: String]] = [:] // per language; reading them takes about 30 ms
+private let ownNamesLock = NSLock() // commands come from more than one thread
 /// "Notizen" is Notes in German: every app carries its names. nil if none has this one.
 func ownApp(_ said: String, _ language: String) -> String? {
     func bare(_ s: String) -> String { Texts.plain(String(s.lowercased().unicodeScalars.filter { !" -\u{AD}\u{200E}\u{200F}".unicodeScalars.contains($0) })) }
     if language == "en" || said == "ajustes" { return nil } // like "settings": may mean those of the app in front
+    ownNamesLock.lock(); defer { ownNamesLock.unlock() }
     if ownNames[language] == nil {
         var names: [String: String] = [:]
         for folder in appFolders {
@@ -1553,7 +1555,7 @@ func ownApp(_ said: String, _ language: String) -> String? {
         }
         ownNames[language] = names
     }
-    return ownNames[language]?[bare(said)] 
+    return ownNames[language]?[bare(said)]
 }
 /// "Hey Vesper, can you open Safari please?" is "open Safari".
 func withoutManners(_ command: String) -> String {
