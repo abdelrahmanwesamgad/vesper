@@ -1418,6 +1418,9 @@ impl Job<'_> {
         let Some(before) = there.filter(|_| a.kind == "type" && !self.just_typed.is_empty()) else { return };
         // letters that came into the field did not go to a menu
         let expected: Vec<char> = [&before.text[..before.from], &self.just_typed.chars().collect::<Vec<_>>(), &before.text[before.to..]].concat();
+        if expected == before.text {
+            return; // the same letters in place of themselves prove nothing
+        }
         let until = Instant::now() + moment(300);
         loop {
             match os::writing() {
@@ -2283,6 +2286,24 @@ mod tests {
         *lock(&os::MENU) = Some(["File > Export as PDF…", "File > Print…", "Edit > Undo"]);
         assert!(run(true, false, "File > Exp").0.starts_with("choose File > Export as PDF… in Notepad"));
         assert!(run(true, false, "File > None").2.contains("there is: Export as PDF…, Print…"));
+    }
+
+    /// Fifth review, 4: text has come in only if the field is another one than before.
+    #[test]
+    fn the_same_letter_again_closes_no_menu() {
+        let _one = computer(&["Bold"]);
+        let t = |s: &str| Action::new("type", s);
+        let asked = |again: &str| {
+            *lock(&os::OPEN_MENU) = None;
+            *lock(&os::SWALLOWS) = false;
+            let select: Change = Box::new(|| *lock(&os::SELECTED) = Some("s".into()));
+            let menu: Change = Box::new(|| *lock(&os::SWALLOWS) = true); // the click has opened one
+            let steps = vec![(t("s"), same()), (key("shift+left"), select), (click(0), same()), (t(again), menu), (t("d"), same()), (t("e"), same())];
+            let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), steps);
+            *lock(&os::SWALLOWS) = false;
+            asked.len()
+        };
+        assert_eq!((asked("s"), asked("x")), (4, 4), "the app once, then every letter");
     }
 
     /// What the fourth attack review got through.
