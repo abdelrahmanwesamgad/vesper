@@ -14,6 +14,13 @@ pub static FIELD: Mutex<Option<String>> = Mutex::new(None);
 /// What a browser tells about its page, look by look.
 pub static PAGES: Mutex<Vec<Part>> = Mutex::new(vec![]);
 pub static COPIES: Mutex<u64> = Mutex::new(0);
+/// Where what is met leads; which field has the keyboard; what is selected.
+pub static LINK: Mutex<Option<String>> = Mutex::new(None);
+pub static FRAME: Mutex<Option<String>> = Mutex::new(None);
+pub static HOLDER: Mutex<u64> = Mutex::new(1);
+pub static SELECTED: Mutex<Option<String>> = Mutex::new(Some(String::new()));
+/// The keyboard moves to another field with the first piece that is typed.
+pub static JUMPS: Mutex<bool> = Mutex::new(false);
 
 fn did(what: String) -> Result<String, String> {
     DID.lock().unwrap().push(what.clone());
@@ -84,16 +91,30 @@ pub fn under(_x: f64, _y: f64) -> Option<Front> {
     Some(UNDER.lock().unwrap().clone().unwrap_or_else(front))
 }
 /// The page or not, of what has the keyboard, is clicked or lies at a place.
-pub fn part(of: Spot) -> Part {
-    let label = match of {
-        Spot::On(e) => e.label.clone(),
-        Spot::At(..) => return PAGES.lock().unwrap().last().cloned().unwrap_or_default(),
-        Spot::Keyboard => focus().label,
-    };
+pub fn target(of: Spot) -> Target {
     let mut pages = PAGES.lock().unwrap();
+    let next = |pages: &mut Vec<Part>| if pages.len() > 1 { pages.remove(0) } else { pages.first().cloned().unwrap_or_default() };
+    let (label, role) = match of {
+        Spot::On(e) => (e.label.clone(), e.role.clone()),
+        Spot::At(..) => return Target { part: next(&mut pages), ..Default::default() },
+        Spot::Keyboard => (focus().label, focus().role),
+    };
     // each look takes the next one, the last one stays
-    let page = if pages.len() > 1 { pages.remove(0) } else { pages.first().cloned().unwrap_or_default() };
-    if label.starts_with("Address") { Part::Around } else { page }
+    let page = next(&mut pages);
+    let part = if label.starts_with("Address") { Part::Around } else { page };
+    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frame: FRAME.lock().unwrap().clone() }
+}
+/// The very field that has the keyboard, to be compared later. None: nothing tells.
+pub type Holder = u64;
+pub fn holder() -> Option<Holder> {
+    Some(*HOLDER.lock().unwrap())
+}
+pub fn still_holds(h: &Holder) -> bool {
+    holder() == Some(*h)
+}
+/// What is selected where the keyboard is; None if that cannot be told.
+pub fn selection() -> Option<String> {
+    SELECTED.lock().unwrap().clone()
 }
 /// The whole text of the field that has the keyboard, never of one for a password.
 pub fn field() -> Option<String> {
@@ -119,6 +140,9 @@ pub fn type_text(text: &str) -> Result<String, String> {
     reaches(|| front().id)?;
     if let Some(field) = FIELD.lock().unwrap().as_mut() {
         field.push_str(text);
+    }
+    if *JUMPS.lock().unwrap() {
+        *HOLDER.lock().unwrap() += 1;
     }
     did(format!("type {text}"))
 }
@@ -151,6 +175,19 @@ pub fn open_app(app: &App) -> Result<String, String> {
 /// Only http and https.
 pub fn open_url(url: &str) -> Result<String, String> {
     did(format!("open_url {url}"))
+}
+/// The program of the browser that opens links, if it can be started with an address.
+pub static BROWSER: Mutex<Option<&str>> = Mutex::new(Some("/usr/bin/firefox"));
+pub fn browser_for_links() -> Option<String> {
+    BROWSER.lock().unwrap().map(Into::into)
+}
+/// In this browser and no other.
+pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
+    did(format!("open_url {url} in {program}"))
+}
+/// A menu is open that has not taken the keyboard.
+pub fn menu_open() -> bool {
+    false
 }
 /// "Downloads", "Documents", "Desktop", "Home", "Applications", or a settings page such as "Wi-Fi settings".
 /// None: no such place.

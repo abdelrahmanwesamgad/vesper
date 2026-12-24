@@ -15,6 +15,8 @@ impl Waker {
 pub struct Windows {
     pub did: Vec<String>,
     pub pictures: Vec<Option<(i32, i32, Pixmap)>>,
+    /// which layer lies above which, the lowest first
+    pub order: Vec<usize>,
     pub bar: Option<String>,
     waker: Waker,
 }
@@ -40,6 +42,9 @@ impl Windows {
     /// Shows the picture (premultiplied RGBA) with its top left corner at x,y. `changed` (x, y, w, h): only this part differs
     /// from the last picture of this layer; None: everything.
     pub fn show(&mut self, l: Layer, x: i32, y: i32, picture: &Pixmap, _changed: Option<(u32, u32, u32, u32)>) {
+        if self.pictures[l.0].is_none() {
+            self.raise(l);
+        }
         self.pictures[l.0] = Some((x, y, picture.clone()));
     }
     /// Moves it without painting.
@@ -47,6 +52,11 @@ impl Windows {
         if let Some(p) = &mut self.pictures[l.0] {
             (p.0, p.1) = (x, y);
         }
+    }
+    /// Above all other layers.
+    pub fn raise(&mut self, l: Layer) {
+        self.order.retain(|o| *o != l.0);
+        self.order.push(l.0);
     }
     pub fn hide(&mut self, l: Layer) {
         self.pictures[l.0] = None;

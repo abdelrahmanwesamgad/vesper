@@ -747,6 +747,14 @@ impl Windows {
         let _ = self.conn.flush();
     }
 
+    /// Above all other layers.
+    pub fn raise(&mut self, l: Layer) {
+        if let Some(layer) = self.layers.get(l.0) {
+            let _ = self.conn.configure_window(layer.win, &xproto::ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE));
+            let _ = self.conn.flush();
+        }
+    }
+
     pub fn hide(&mut self, l: Layer) {
         let Some(layer) = self.layers.get_mut(l.0) else { return };
         if !layer.visible {

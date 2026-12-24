@@ -779,8 +779,12 @@ fn range_text(range: &IUIAutomationTextRange, most: i32) -> String {
 }
 
 pub fn selected_text() -> String {
+    selection().unwrap_or_default()
+}
+/// What is selected where the keyboard is; None if that cannot be told.
+pub fn selection() -> Option<String> {
     if secrets_in_front() {
-        return String::new();
+        return None;
     }
     ask(Duration::from_secs(1), |uia| {
         let e = unsafe { uia.GetFocusedElement() }.ok()?;
@@ -793,7 +797,6 @@ pub fn selected_text() -> String {
         Some((0..n).filter_map(|i| unsafe { ranges.GetElement(i) }.ok()).map(|r| range_text(&r, 100_000)).collect::<String>())
     })
     .flatten()
-    .unwrap_or_default()
 }
 
 fn of_kind(uia: &IUIAutomation, kind: UIA_CONTROLTYPE_ID) -> Option<IUIAutomationCondition> {
@@ -942,15 +945,15 @@ pub fn under(x: f64, y: f64) -> Option<Front> {
     (h != 0).then(|| front_of(if popups(own).contains(&h) { own } else { h }))
 }
 
-/// Where in a browser this is. The address comes from the outermost page around it: a page can hold others.
-pub fn part(of: Spot) -> Part {
+/// What a step in a browser lands on: from the control up to its window.
+pub fn target(of: Spot) -> Target {
     let h = foreground();
     let (element, at) = match of {
         Spot::On(e) => (Some(e.handle.clone()), None),
         Spot::At(x, y) => (None, Some(POINT { x: x as i32, y: y as i32 })),
         Spot::Keyboard => (None, None),
     };
-    ask(Duration::from_millis(700), move |uia| {
+    ask(Duration::from_millis(900), move |uia| {
         let element = element; // the whole of it: only Handle may change threads, not what is inside
         let mut e = match (element, at) {
             (Some(e), _) => e.element.clone()?,
@@ -958,19 +961,32 @@ pub fn part(of: Spot) -> Part {
             (None, None) => unsafe { uia.GetFocusedElement() }.ok()?,
         };
         let walker = unsafe { uia.ControlViewWalker() }.ok()?;
-        let mut page = None;
-        for _ in 0..60 {
+        let value = |e: &IUIAutomationElement| {
+            let value = pattern::<IUIAutomationValuePattern>(e, UIA_ValuePatternId).and_then(|v| unsafe { v.CurrentValue() }.ok());
+            value.map(|v| v.display().to_string()).unwrap_or_default()
+        };
+        let kind = unsafe { e.CurrentControlType() }.ok()?;
+        // a whole page can be a document that takes text: only a field counts as one here
+        let role = role_word(kind.0, false, false).unwrap_or("").to_owned();
+        let search = kind == UIA_EditControlTypeId && unsafe { e.CurrentAriaRole() }.is_ok_and(|r| r.display().to_string() == "searchbox");
+        let mut to = Target { role, search, ..Default::default() };
+        // the middle of a link can be a button of its own
+        let mut pressed = kind == UIA_HyperlinkControlTypeId
+            && [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_CheckBoxControlTypeId].into_iter().any(|kind| of_kind(uia, kind).is_none_or(|k| !all_of(&e, TreeScope_Descendants, &k).is_empty()));
+        let mut pages = vec![];
+        for _ in 0..200 {
             if unsafe { e.CurrentNativeWindowHandle() }.is_ok_and(|w| w.0 as isize == h) {
-                return Some(match page {
-                    Some(page) => {
-                        let value = pattern::<IUIAutomationValuePattern>(&page, UIA_ValuePatternId).and_then(|v| unsafe { v.CurrentValue() }.ok());
-                        Part::Page(value.map(|v| v.display().to_string()).unwrap_or_default())
-                    }
-                    None => Part::Around,
-                });
+                (to.part, to.frame) = part_of_pages(&pages);
+                return Some(to);
             }
-            if unsafe { e.CurrentControlType() }.is_ok_and(|kind| kind == UIA_DocumentControlTypeId) {
-                page = Some(e.clone());
+            let kind = unsafe { e.CurrentControlType() }.ok()?;
+            if kind == UIA_DocumentControlTypeId {
+                pages.push(value(&e));
+            } else if kind == UIA_HyperlinkControlTypeId && !pressed && pages.is_empty() {
+                to.link = Some(value(&e));
+                pressed = true;
+            } else if [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_MenuItemControlTypeId, UIA_CheckBoxControlTypeId, UIA_RadioButtonControlTypeId, UIA_ComboBoxControlTypeId].contains(&kind) {
+                pressed = true;
             }
             e = unsafe { walker.GetParentElement(&e) }.ok()?;
         }
@@ -978,6 +994,21 @@ pub fn part(of: Spot) -> Part {
     })
     .flatten()
     .unwrap_or_default()
+}
+/// The very field that has the keyboard, to be compared later. None: nothing tells.
+pub type Holder = Handle;
+pub fn holder() -> Option<Holder> {
+    let window = foreground();
+    ask(Duration::from_millis(600), move |uia| Some(Handle { element: Some(unsafe { uia.GetFocusedElement() }.ok()?), window })).flatten()
+}
+pub fn still_holds(h: &Holder) -> bool {
+    let before = h.clone();
+    let same = ask(Duration::from_millis(600), move |uia| {
+        let before = before; // as in target()
+        let now = unsafe { uia.GetFocusedElement() }.ok()?;
+        unsafe { uia.CompareElements(before.element.as_ref()?, &now) }.ok().map(|same| same.as_bool())
+    });
+    same.flatten() == Some(true)
 }
 
 /// The whole text of the field that has the keyboard, never of one for a password.
@@ -1675,6 +1706,26 @@ fn web_address(url: &str) -> Option<String> {
 pub fn open_url(url: &str) -> Result<String, String> {
     let address = web_address(url).ok_or("bad url")?;
     if shell_open(address) { Ok(format!("opened {url}")) } else { Err(format!("could not open {url}")) }
+}
+
+/// The program of the browser that opens links.
+pub fn browser_for_links() -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut n = path.len() as u32;
+    let found = unsafe { AssocQueryStringW(ASSOCF(ASSOCF_IS_PROTOCOL.0 | ASSOCF_NOTRUNCATE.0), ASSOCSTR_EXECUTABLE, w!("https"), w!("open"), Some(PWSTR(path.as_mut_ptr())), &mut n) };
+    let end = path.iter().position(|c| *c == 0)?;
+    (found.is_ok() && end > 0).then(|| String::from_utf16_lossy(&path[..end]))
+}
+/// In this browser and no other.
+pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
+    let address = web_address(url).ok_or("bad url")?;
+    leave_panel();
+    send(&[mouse(0, 0, 0, MOUSE_EVENT_FLAGS(0))]); // as in shell_open
+    std::process::Command::new(program).arg(address).spawn().map(|_| format!("opened {url}")).map_err(|_| format!("could not open {url}"))
+}
+/// A menu is open that has not taken the keyboard.
+pub fn menu_open() -> bool {
+    popups(foreground()).into_iter().any(|h| class_of(h) == "#32768")
 }
 
 #[derive(Debug, PartialEq)]

@@ -260,12 +260,12 @@ mod pipe {
 
     pub type Pipe = File;
 
-    /// TOKEN_USER and the SID it points to.
-    fn user() -> windows::core::Result<[u64; 16]> {
-        let (mut token, mut user, mut n) = (HANDLE::default(), [0u64; 16], 0);
+    /// TOKEN_USER and the SID it points to, which lies in the same memory: boxed, so that it stays where it is.
+    fn user() -> windows::core::Result<Box<[u64; 16]>> {
+        let (mut token, mut user, mut n) = (HANDLE::default(), Box::new([0u64; 16]), 0);
         unsafe {
             OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
-            let got = GetTokenInformation(token, TokenUser, Some(user.as_mut_ptr().cast()), size_of_val(&user) as u32, &mut n);
+            let got = GetTokenInformation(token, TokenUser, Some(user.as_mut_ptr().cast()), size_of_val(&*user) as u32, &mut n);
             let _ = CloseHandle(token);
             got?;
         }
