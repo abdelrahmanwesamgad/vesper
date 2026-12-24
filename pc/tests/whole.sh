@@ -9,9 +9,9 @@ case "$(uname -s)" in
     export XDG_DATA_HOME=${XDG_DATA_HOME:-$OUT/data}; DATA=$XDG_DATA_HOME/vesper; PY=python3
     shot() { import -window root "$OUT/$1.png"; } ;;
   *) EDITOR_NAME=Notepad; BAT_X=${BAT_X:-512}; DATA="$LOCALAPPDATA/Vesper"; PY=python
-    shot() { pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location,[System.Drawing.Point]::Empty,\$b.Size); \$i.Save('$(cygpath -w "$OUT")\\$1.png')"; } ;;
+    shot() { timeout -k 5 60 pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location,[System.Drawing.Point]::Empty,\$b.Size); \$i.Save('$(cygpath -w "$OUT")\\$1.png')"; } ;;
 esac
-[ "$(uname -s)" = Linux ] || pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()" # the machine's own window, for the pictures
+[ "$(uname -s)" = Linux ] || timeout -k 5 60 pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()" # the machine's own window, for the pictures
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 mkdir -p "$DATA"
 echo '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","in_recordings":true,"language":"'"${VESPER_LANGUAGE:-}"'"}' > "$DATA/settings.json"

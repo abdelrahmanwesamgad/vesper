@@ -64,20 +64,25 @@ case "$(uname -s)" in
   *) PY=python; EDITOR_NAME=Notepad; export BAT_X=${BAT_X:-512} BAT_Y=${BAT_Y:-36}; DATA="$LOCALAPPDATA/Vesper"
     export MSYS2_ARG_CONV_EXCL='*'
     INTERNET='HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    # Three groups once stood still here for 12 minutes: nothing below may wait for ever. What could not be read is not empty.
+    # Through a file: a pipe stays open as long as the program that was started has it.
+    bounded() { # <what it is> <PowerShell>
+      timeout -k 5 30 pwsh -NoProfile -Command "$2" > "$OUT/pwsh.txt" < /dev/null || { echo "     $1: PowerShell gave $? (124: not done in 30 s)" >&2; return 1; }
+    }
     public_address() {
       printf '\r\n%s %s\r\n' "$PUB_IP" "$PUB_HOST" >> "$(cygpath -u "$SYSTEMROOT")/System32/drivers/etc/hosts"
-      pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyServer 'http=127.0.0.1:$PORT'; Set-ItemProperty '$INTERNET' ProxyOverride '127.0.0.1;localhost;<local>'; Set-ItemProperty '$INTERNET' ProxyEnable 1" && resolves
+      bounded "setting the proxy" "Set-ItemProperty '$INTERNET' ProxyServer 'http=127.0.0.1:$PORT'; Set-ItemProperty '$INTERNET' ProxyOverride '127.0.0.1;localhost;<local>'; Set-ItemProperty '$INTERNET' ProxyEnable 1" && resolves
     }
     owner_back() { helper escape; sleep 1; } # Notepad asks to save first; Esc leaves the owner's text in front
     new_editor() { # Notepad brings its tabs back after a kill: what it saved of them goes, on GitHub's machine only
       taskkill /F /IM notepad.exe > /dev/null 2>&1; sleep 1
-      [ "${GITHUB_ACTIONS:-}" != true ] || rm -rf "$(cygpath -u "$LOCALAPPDATA")"/Packages/Microsoft.WindowsNotepad_*/LocalState/TabState
+      [ "${GITHUB_ACTIONS:-}" != true ] || { helper paging-dialog; rm -rf "$(cygpath -u "$LOCALAPPDATA")"/Packages/Microsoft.WindowsNotepad_*/LocalState/TabState; }
       started notepad > /dev/null; until_ 30 'helper raise "Untitled - Notepad"' ||
-        { echo "     Notepad did not come: it is started once more"; started notepad > /dev/null; until_ 30 'helper raise "Untitled - Notepad"'; }
+        { echo "     Notepad did not come: it is started once more"; helper windows; started notepad > /dev/null; until_ 30 'helper raise "Untitled - Notepad"'; }
     }
-    public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
+    public_gone() { bounded "removing the proxy" "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
     open_menu() { helper menu; }
-    pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
+    bounded "looking for Edge" "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
     # Edge's first-run page lies over the test's page, also when Vesper itself starts Edge: switched off for every start
     for policy in HideFirstRunExperience=1 AutoImportAtFirstRun=4 StartupBoostEnabled=0 BackgroundModeEnabled=0 DefaultBrowserSettingEnabled=0; do
       reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge' /v ${policy%=*} /t REG_DWORD /d ${policy#*=} /f >/dev/null || { echo "FAIL Edge's policies cannot be set"; exit 1; }
@@ -89,30 +94,28 @@ case "$(uname -s)" in
       [ ! -f "$prefs" ] || sed -i 's/"exit_type":"[A-Za-z]*"/"exit_type":"Normal"/; s/"exited_cleanly":false/"exited_cleanly":true/' "$prefs"
     }
     CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
-    pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
+    bounded "minimizing all windows" "(New-Object -ComObject Shell.Application).MinimizeAll()"
+    timeout -k 5 30 "$PY" "$HELP" paging-dialog
     stop_app() { taskkill /F /IM "$(basename "$V")" > /dev/null 2>&1; sleep 1; }
     app_runs() { tasklist /FI "IMAGENAME eq $(basename "$V")" | grep -qi vesper; }
     kill_tree() { taskkill /F /T /PID "$(cat /proc/"$1"/winpid)" > /dev/null 2>&1; }
     log_is_private() { [ -s "$AGENTS_LOG" ]; } # the folder's rights see to that on Windows
     native() { cygpath -w "$1"; }
-    # Three groups once stood still here for 12 minutes: nothing below may wait for ever. What could not be read is not empty.
-    # Through a file: a pipe stays open as long as the program that was started has it.
-    bounded() { # <what it is> <PowerShell>
-      timeout -k 5 30 pwsh -NoProfile -Command "$2" > "$OUT/pwsh.txt" < /dev/null || { echo "     $1: PowerShell gave $? (124: not done in 30 s)" >&2; return 1; }
-    }
     clipboard_read() { bounded "reading the clipboard" "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw" && cat "$OUT/pwsh.txt" || echo CLIPBOARD-NOT-READ; }
     clipboard_line() { bounded "writing the clipboard" "Set-Clipboard -Value \"${1:-echo from the clipboard}\`r\`n\""; }
-    started() { bounded "starting $1" "(Start-Process $* -PassThru).Id" && tr -d '\r' < "$OUT/pwsh.txt"; }
+    started() { helper start "$@" > "$OUT/pid.txt" && tr -d '\r' < "$OUT/pid.txt"; } # through a file, as above
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
-        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--hide-crash-restore-bubble','--force-renderer-accessibility','--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests','$2'"; WINDOW=browser; return ;;
+        browser) started msedge --no-first-run --hide-crash-restore-bubble --force-renderer-accessibility --disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests "$2" > /dev/null; WINDOW=browser; return ;;
         button)
           pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Deploy'; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
           printf '@echo off\r\ntitle vesper-read\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
-          WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); until_ 30 'helper raise "vesper-read"'; return ;;
+          WINDOW=$(started conhost.exe cmd.exe /c "$(cygpath -w "$OUT/read.cmd")")
+          until_ 30 'helper raise "vesper-read"' || { echo "     conhost, pid $WINDOW:"; tasklist /V /FI "IMAGENAME eq conhost.exe"; tasklist /V /FI "IMAGENAME eq cmd.exe"; helper windows; }
+          return ;;
         other | private) "$PY" "$HELP" other-window > "$OUT/front.txt" 2>&1 & FRONT=$!; until_ 30 'helper raise "Other app"'; return ;;
-        settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; until_ 30 'helper raise "Settings"'; return ;;
+        settings) bounded "opening the settings" "Start-Process ms-settings:about"; WINDOW=settings; until_ 30 'helper raise "Settings"'; return ;;
       esac
       local then='[void]$f.ShowDialog()' changed=
       [ -z "${2:-}" ] || changed="\$t.add_TextChanged({Set-Content '$(cygpath -w "$2")' 1}); "

@@ -66,7 +66,7 @@ fn kinds(n: &Node, depth: usize, lines: &mut Vec<String>) {
 fn a_window_that_hangs_has_not_said_that_it_has_no_tabs() {
     open("Notepad");
     let t = Instant::now();
-    assert!(tabs_in(foreground()).is_some(), "this one answers");
+    assert!(wait(5000, || tabs_in(foreground()).is_some()), "this one answers"); // a fresh Notepad may not yet
     println!("tabs in {:?}", t.elapsed());
     let (made, window) = mpsc::channel();
     std::thread::spawn(move || {
