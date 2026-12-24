@@ -93,7 +93,7 @@ fn strip_bidi(s: &str) -> String {
 fn before_manners_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)^((hey|hi|ok|okay)[ ,]+)?(vesper[ ,]+)?((please|can you|could you|would you|will you|just|now|من فضلك|لو سمحت|ممكن)[ ,]+)*")
+        Regex::new(r"(?i)^((hey|hi|ok|okay)[ ,]+)?(vesper[ ,]+)?((please|can you|could you|would you|will you|just|now|go and|go ahead and|من فضلك|لو سمحت|ممكن)[ ,]+)*")
             .unwrap()
     })
 }
@@ -399,12 +399,13 @@ fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, Stri
         }
     }
 
-    let said = rest(&["open the ", "open ", "launch ", "go to ", "switch to ", "افتح "])?;
+    let said = rest(&["open the ", "open ", "launch ", "go to ", "go back to ", "switch to ", "افتح "])?;
+    let back = low.starts_with("switch to ") || low.starts_with("go back to "); // to something open: no new page
     let said = said.get(..3).filter(|my| my.eq_ignore_ascii_case("my ")).map_or(said, |_| &said[3..]); // "open my notes" is the app Notes
-    if said.is_empty() {
+    if said.is_empty() || (back && said.eq_ignore_ascii_case("home")) {
         return None;
     }
-    let ending = !low.starts_with("go to ") && !low.starts_with("switch to ");
+    let ending = !low.starts_with("go to ") && !back;
     if let Some(app) = resolve_app(said, apps, ending) {
         return Some(act("open_app", app, format!("{app} is open.")));
     }
@@ -425,7 +426,7 @@ fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, Stri
         _ => None,
     };
     if let Some(host) = site
-        && !low.starts_with("switch to ")
+        && !back
     {
         return Some(act("open_url", &format!("https://{host}"), format!("Opening {said}.")));
     }
@@ -463,7 +464,7 @@ pub fn pick_app<'a>(name: &str, apps: &'a [String], ending: bool) -> Option<&'a 
     if let Some(exact) = apps.iter().find(|a| a.to_lowercase() == low) {
         return Some(exact.as_str());
     }
-    let tight = |s: &str| s.to_lowercase().replace(' ', ""); // speech writes "text edit"
+    let tight = |s: &str| s.to_lowercase().replace([' ', '-'], ""); // speech writes "text edit" and "anti-gravity"
     let t = tight(&low);
     if let Some(exact) = apps.iter().find(|a| tight(a) == t) {
         return Some(exact.as_str());
@@ -657,6 +658,10 @@ mod tests {
         assert_eq!(instant("open my downloads folder", "", &win).unwrap().0.kind, "open_place");
         assert_eq!(instant("Open my Notepad", "", &apps(&["Notepad"])).unwrap().0.text, "Notepad");
         assert_eq!(instant("open my github", "", &win).unwrap().0.kind, "open_url");
+        for go in ["Could you go and open the Notepad", "can you go back to notepad", "open note-pad"] {
+            assert_eq!(instant(go, "", &apps(&["Notepad"])).unwrap().0.text, "Notepad", "{go}");
+        }
+        assert!(["go back to youtube", "go back to home", "go back to the list"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
         assert!(instant("open my", "", &win).is_none() && instant("open my car", "", &win).is_none());
         assert_eq!(instant("Open display settings", "", &win).unwrap().0.kind, "open_place");
         assert_eq!(instant("open updates settings", "", &win).unwrap().0.kind, "open_place");

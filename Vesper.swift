@@ -1528,7 +1528,7 @@ func plainArabic(_ s: String) -> String {
 /// The app with this name, or the only one whose name ends with it: "chrome" is Google Chrome.
 /// "settings" may mean those of the app in front, so the model decides.
 func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
-    let tight = { (s: String) in s.lowercased().replacingOccurrences(of: " ", with: "") } // speech writes "text edit"
+    let tight = { (s: String) in s.lowercased().filter { !" -".contains($0) } } // speech writes "text edit" and "anti-gravity"
     if let exact = apps.first(where: { $0.lowercased() == name }) ?? apps.first(where: { tight($0) == tight(name) }) { return exact }
     let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
     return ending && ends.count == 1 && name != "settings" ? ends.first : nil
@@ -1537,7 +1537,7 @@ func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
 func withoutManners(_ command: String) -> String {
     let ends = CharacterSet(charactersIn: " .,!?؟،")
     var c = command.trimmingCharacters(in: ends)
-    let before = "^((hey|hi|ok|okay)[ ,]+)?(vesper[ ,]+)?((please|can you|could you|would you|will you|just|now|من فضلك|لو سمحت|ممكن)[ ,]+)*"
+    let before = "^((hey|hi|ok|okay)[ ,]+)?(vesper[ ,]+)?((please|can you|could you|would you|will you|just|now|go and|go ahead and|من فضلك|لو سمحت|ممكن)[ ,]+)*"
     if let r = c.range(of: before, options: [.regularExpression, .caseInsensitive]) { c.removeSubrange(r) }
     // the end of a search belongs to the search
     if c.lowercased().hasPrefix("google ") { return c }
@@ -1608,15 +1608,17 @@ private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     // "open music" is the app, "open my music" and "open the music folder" are not
     if let said = rest(["open the ", "open ", "show me ", "show ", "go to "]), said.lowercased().hasPrefix("my ") || said.lowercased().hasSuffix(" folder") || said.lowercased().hasSuffix(" settings") || (said.lowercased() == "downloads" && !named(front, browsers)),
        place(said) != nil { return act("open_place", said, "Done.") }
-    guard var said = rest(["open the ", "open ", "launch ", "go to ", "switch to ", "افتح "]), !said.isEmpty else { return nil }
+    guard var said = rest(["open the ", "open ", "launch ", "go to ", "go back to ", "switch to ", "افتح "]), !said.isEmpty else { return nil }
+    let back = low.hasPrefix("switch to ") || low.hasPrefix("go back to ") // to something open: no new page
+    if back, said.lowercased() == "home" { return nil } // the start of a page, not the app Home
     if said.lowercased().hasPrefix("my "), said.lowercased() != "my music" { said = String(said.dropFirst(3)) } // "open my notes" is the app Notes
     let name = arabicApps[plainArabic(said)] ?? said.lowercased()
     let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
     let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
-    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !low.hasPrefix("switch to ")) { return act("open_app", app, "\(app) is open.") }
+    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !back) { return act("open_app", app, "\(app) is open.") }
     let sites = ["youtube": "www.youtube.com", "gmail": "mail.google.com", "google": "www.google.com", "wikipedia": "www.wikipedia.org", "github": "github.com", "reddit": "www.reddit.com",
                  "instagram": "www.instagram.com", "facebook": "www.facebook.com", "netflix": "www.netflix.com", "tiktok": "www.tiktok.com", "linkedin": "www.linkedin.com"]
-    if let site = sites[said.lowercased()], !low.hasPrefix("switch to ") { return act("open_url", "https://" + site, "Opening \(said).") }
+    if let site = sites[said.lowercased()], !back { return act("open_url", "https://" + site, "Opening \(said).") }
     if said.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.(com|org|net|io|ai|sa|dev|co)(/\\S*)?$", options: .regularExpression) != nil {
         return act("open_url", "https://" + said, "Opening \(said).")
     }
@@ -2962,7 +2964,7 @@ func selftest() {
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(stepRisk(pick, "choose Format > Wrap to Page", "TextEdit", "") == nil && stepRisk(pick, "choose File > Move to Trash", "Finder", "") != nil && stepRisk(pick, "choose Apple > Restart…", "Finder", "") != nil)
-    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
+    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && instant("Could you go and open the Safari")!.0.text == "Safari" && instant("can you go back to safari")!.0.text == "Safari" && instant("go back to youtube") == nil && instant("go back to home") == nil && pickApp("anti-gravity", ["Antigravity"]) == "Antigravity" && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
     for item in ["choose Safari > Clear History…", "choose File > Share > Messages", "choose Edit > AutoFill > Passwords…", "choose File > Print", "choose TextEdit > Services > Run"] {
         precondition(stepRisk(pick, item, "Safari", "") != nil, item)
     }
