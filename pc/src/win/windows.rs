@@ -1407,6 +1407,7 @@ fn is_own_window(hwnd: HWND) -> bool {
 
 /// Whether a mouse button, Alt or the Windows key is down or was pressed since the last call: that is how a person goes to
 /// another window.
+/// "Was pressed" is not to be relied on (a tapped Alt was never told on Windows Server), so the text field listens for the keys too.
 fn owner_switches() -> bool {
     [1, 2, 4, 5, 6, VK_MENU.0, VK_LWIN.0, VK_RWIN.0].into_iter().filter(|&k| unsafe { GetAsyncKeyState(k as i32) } != 0).count() > 0
 }
@@ -1875,8 +1876,7 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 return LRESULT(0);
             }
             // Windows was still closing the start menu and gave the keyboard to the window before; any other one was opened by somebody
-            // (the owner's key is asked for once more: it can be told later than the change of the window)
-            if new.is_some_and(|(_, before)| front.is_invalid() || before == front.0 as isize) && !owner_switches() {
+            if new.is_some_and(|(_, before)| front.is_invalid() || before == front.0 as isize) {
                 unsafe {
                     nudge_foreground_lock();
                     let _ = SetForegroundWindow(hwnd);
@@ -1904,6 +1904,10 @@ unsafe extern "system" fn edit_subclass_proc(
     _uid: usize,
     _refdata: usize,
 ) -> LRESULT {
+    // with Alt or the Windows key he goes to another window; the bar has the keyboard, so it hears them for certain
+    if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && [VK_MENU.0, VK_LWIN.0, VK_RWIN.0].contains(&(wparam.0 as u16)) {
+        BRIDGE.with(|b| b.borrow_mut().bar_new = None);
+    }
     match msg {
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
