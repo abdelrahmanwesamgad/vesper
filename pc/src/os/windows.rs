@@ -370,10 +370,30 @@ pub fn front_page() -> Front {
         let class = VARIANT::from("Microsoft.UI.Xaml.Controls.BreadcrumbBarItem");
         let condition = unsafe { uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &class) }.ok()?;
         let root = unsafe { uia.ElementFromHandle(hwnd(h)) }.ok()?;
-        Some(all_of(&root, TreeScope_Descendants, &condition).iter().filter_map(|e| unsafe { e.CurrentName() }.ok()).map(|n| n.display().to_string()).collect::<Vec<_>>())
+        let path: Vec<String> = all_of(&root, TreeScope_Descendants, &condition).iter().filter_map(|e| unsafe { e.CurrentName() }.ok()).map(|n| n.display().to_string()).collect();
+        if !path.is_empty() {
+            return Some(path);
+        }
+        let is = |property, value: &str| unsafe { uia.CreatePropertyCondition(property, &VARIANT::from(value)) }.ok();
+        let either = |a: &IUIAutomationCondition, b: &IUIAutomationCondition| unsafe { uia.CreateOrCondition(a, b) }.ok();
+        let texts = either(&is(UIA_ClassNamePropertyId, "TextBlock")?, &is(UIA_ClassNamePropertyId, "LandmarkTarget")?)?;
+        let parts = either(&texts, &is(UIA_AutomationIdPropertyId, "PagesListView")?)?;
+        older_page(all_of(&root, TreeScope_Descendants, &parts).iter().map(|e| {
+            let text = |s: windows::core::Result<windows::core::BSTR>| s.map(|s| s.display().to_string()).unwrap_or_default();
+            unsafe { (text(e.CurrentClassName()), text(e.CurrentAutomationId()), text(e.CurrentName())) }
+        }))
     });
     front.window = names.flatten().unwrap_or_default().join(" > ");
     front
+}
+
+/// The settings of Windows 10 have no path. There "Privacy" stands in front of the list of its pages, and the page's own title
+/// is the first text after the landmark that follows the list. (class, id, name) in the order of the window.
+fn older_page(mut parts: impl Iterator<Item = (String, String, String)>) -> Option<Vec<String>> {
+    let title = |(class, id, name): &(String, String, String)| class == "TextBlock" && id.is_empty() && !name.trim().is_empty();
+    let area = parts.by_ref().take_while(|p| p.1 != "PagesListView").filter(title).last()?.2;
+    parts.by_ref().find(|p| p.0 == "LandmarkTarget" && p.1.is_empty())?;
+    Some(vec![area, parts.find(title)?.2])
 }
 
 // ---------------------------------------------------------------- reading the screen
@@ -2086,6 +2106,15 @@ pub fn data_dir() -> PathBuf {
 mod tests {
     use super::*;
 
+    #[test]
+    fn page_of_the_older_settings() {
+        let page = |parts: &[(&str, &str, &str)]| older_page(parts.iter().map(|p| (p.0.into(), p.1.into(), p.2.into()))).map(|p| p.join(" > "));
+        let head = [("TextBlock", "SettingsLabel", "Settings"), ("TextBlock", "", "Home"), ("LandmarkTarget", "SettingsSearchBox", ""), ("TextBlock", "", "System"),
+            ("ListView", "PagesListView", ""), ("TextBlock", "", "Permissions"), ("TextBlock", "Text", "Display")];
+        let body = [("LandmarkTarget", "", ""), ("TextBlock", "PageErrorText", "Some are hidden"), ("TextBlock", "", "Display"), ("TextBlock", "", "Night light")];
+        assert_eq!(page(&[&head[..], &body].concat()).as_deref(), Some("System > Display"));
+        assert_eq!((page(&head), page(&body)), (None, None), "half of it is no page: Vesper asks");
+    }
     #[test]
     fn signs_on_another_keyboard() {
         let on = |id, vk| sign_key(vk, unsafe { LoadKeyboardLayoutW(id, KLF_NOTELLSHELL) }.unwrap());

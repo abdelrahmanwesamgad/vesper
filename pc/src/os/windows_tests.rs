@@ -203,6 +203,6 @@ fn the_settings_tell_their_page() {
         assert!(guarded(&page(name)), "{name}");
     }
     let display = page("display");
-    assert!(display.window.is_empty() || !guarded(&display)); // empty: the settings of Windows 10
+    assert!(!guarded(&display), "{display:?}");
     press("alt+f4").unwrap();
 }

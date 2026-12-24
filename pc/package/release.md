@@ -6,6 +6,7 @@
 
 **New in 0.4.14**
 - A lone short yes or no is understood more often in Dutch, French, German, Italian, Polish, Russian and Ukrainian.
+- Windows 10: Vesper knows which page of the settings is open there too, so it no longer asks before every step on harmless pages such as "Display".
 
 **New in 0.4.13**
 - Answers of two parts count: "yes, do it", "ja, doe maar", "sì, fallo", "да, давай", "no, stop". Before, only one of them alone did.
