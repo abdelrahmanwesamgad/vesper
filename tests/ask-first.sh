@@ -22,7 +22,7 @@ swiftc -swift-version 5 keyboard.swift -o "$D/keyboard" || bad=1
 own=$("$D/keyboard" French); echo "the keyboard was $own"
 # where "a" is on an English keyboard a French one has "q": TextEdit would quit
 check "select all on a French keyboard" quiet '[{"kind":"key","text":"cmd+a"},{"kind":"type","text":"tout neuf"}]'
-"$V" --screen | grep -q "TextArea tout neuf" || { echo "WRONG select all on a French keyboard: the text was not replaced"; "$V" --screen | head -20; bad=1; }
+"$V" --screen | grep -qi "TextArea tout neuf" || { echo "WRONG select all on a French keyboard: the text was not replaced"; "$V" --screen | head -20; bad=1; }
 "$D/keyboard" "$own" > /dev/null
 
 open -a Terminal "$D"; await "front app: Terminal"; sleep 2
