@@ -36,7 +36,10 @@ v status;                        check "switched off, not running: exit 3 and Ve
 
 # switched on, not running
 set_settings true false
-v status;                        check "not running: the command starts Vesper, which is idle" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [ "$(f result)" = idle ]'
+v status;                        check "not running: status says so and does not start it" '[ $CODE = 9 ] && [ "$(f state)" = unreachable ] && ! app_runs'
+v stop;                          check "not running: neither does stop" '[ $CODE = 9 ] && ! app_runs'
+v screen;                        check "not running: screen starts Vesper" '[ "$(f state)" != unreachable ] && app_runs'
+v status;                        check "then it is idle" '[ $CODE = 0 ] && [ "$(f result)" = idle ]'
 check "then it listens" 'helper listening && app_runs'
 restart true false
 

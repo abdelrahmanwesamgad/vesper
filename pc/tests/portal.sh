@@ -90,7 +90,7 @@ sleep 2; check "the desktop's own services do not crash over that" '! gone'
 pkill foot; sleep 1
 foot sh -c "cat > '$OUT/long.txt'" 2>> "$OUT/foot.txt" & sleep 3
 LETTERS=$(printf 'Typed letter by letter, until somebody says stop. %.0s' 1 2 3 4 5 6 7 8)
-for text in x "$LETTERS"; do T=$(date +%s%N); "$T" step "{\"kind\":\"type\",\"text\":\"$text\"}" >> "$OUT/steps.txt" 2>&1; echo "${#text} letters in $((($(date +%s%N) - T) / 1000000)) ms" >> "$OUT/look.txt"; done
+for text in x "$LETTERS"; do FROM=$(date +%s%N); "$T" step "{\"kind\":\"type\",\"text\":\"$text\"}" >> "$OUT/steps.txt" 2>&1; echo "${#text} letters in $((($(date +%s%N) - FROM) / 1000000)) ms" >> "$OUT/look.txt"; done
 "$T" step "{\"kind\":\"type\",\"text\":\"$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS\"}" > "$OUT/ended.txt" 2>&1 & TYPES=$!
 sleep 1.5; end_it; wait $TYPES; look
 check "stops when the desktop takes the keyboard away" 'grep -q "took the keyboard and the mouse away" "$OUT/ended.txt"'
