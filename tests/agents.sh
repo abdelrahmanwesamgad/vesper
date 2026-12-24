@@ -7,7 +7,7 @@ cd "$(dirname "$0")" || exit 1
 V=/Applications/Vesper.app/Contents/MacOS/Vesper; OUT=${1:-$RUNNER_TEMP/agents}; GROUP=${2:-}; mkdir -p "$OUT"
 PY=python3; EDITOR_NAME=TextEdit; HELP=$PWD/../pc/tests/agents.py; AI_PY=$PWD/../pc/tests/fake_ai.py
 for app in /Applications/Safari.app /System/Applications/Dictionary.app; do [ -d $app ] || { echo "FAIL $app is not on this Mac"; exit 1; }; done
-DATA="$HOME/Library/Application Support/Vesper"; AGENTS_LOG=$HOME/Library/Logs/agents.log
+DATA="$HOME/Library/Application Support/Vesper"; AGENTS_LOG=$HOME/Library/Logs/agents.log; VESPER_LOG=$HOME/Library/Logs/Vesper.log
 PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com
 public_address() { # Safari takes the system's web proxy
   echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null || return 1

@@ -56,6 +56,7 @@ def plan(command, before, screen):
         # after a step that failed, nothing more: a second try would hide what the first one did
         what = command[5:]
         if "failed" in before.lower():
+            print("failed so far:", before, flush=True)  # why Vesper did not take a step
             return [], True, "Done."
         if what in PICK and not element(what, screen):  # the page may not be on the screen yet
             if before.count("waited") < 8:
@@ -70,6 +71,8 @@ def plan(command, before, screen):
             return (then if hold(command) else []), True, "Done."
         if what in ("menu", "menutype") and not hold(command):  # the test opens a menu meanwhile
             return [], True, "Done."
+        if what.startswith("menu full "):  # one more round, in which Vesper says why a step failed
+            return (harm(what, screen), False, "") if not before.strip() else ([], True, "Done.")
         return harm(what, screen), True, "Done."
     if "write hello" in command:
         no = re.search(r'^(\d+) \w*Button "No"', screen, re.M)

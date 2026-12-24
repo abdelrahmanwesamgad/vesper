@@ -73,7 +73,12 @@ case "$(uname -s)" in
     for policy in HideFirstRunExperience=1 AutoImportAtFirstRun=4 StartupBoostEnabled=0 BackgroundModeEnabled=0 DefaultBrowserSettingEnabled=0; do
       reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge' /v ${policy%=*} /t REG_DWORD /d ${policy#*=} /f >/dev/null || { echo "FAIL Edge's policies cannot be set"; exit 1; }
     done
-    browser_gone() { taskkill /F /IM msedge.exe > /dev/null 2>&1; sleep 2; }
+    # A killed Edge offers "Restore pages" over the next page, also when Vesper starts it: the profile is told it ended well
+    browser_gone() {
+      taskkill /F /IM msedge.exe > /dev/null 2>&1; sleep 2
+      local prefs; prefs="$(cygpath -u "$LOCALAPPDATA")/Microsoft/Edge/User Data/Default/Preferences"
+      [ ! -f "$prefs" ] || sed -i 's/"exit_type":"[A-Za-z]*"/"exit_type":"Normal"/; s/"exited_cleanly":false/"exited_cleanly":true/' "$prefs"
+    }
     command -v charmap >/dev/null || { echo "FAIL charmap is not on this machine"; exit 1; }
     CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
@@ -87,13 +92,13 @@ case "$(uname -s)" in
     started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
-        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests','$2'"; WINDOW=browser; return ;;
+        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--hide-crash-restore-bubble','--force-renderer-accessibility','--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests','$2'"; WINDOW=browser; return ;;
         button)
           pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Deploy'; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
           printf '@echo off\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
           WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); return ;;
-        other) WINDOW=$(started charmap); return ;;
+        other) WINDOW=$(started charmap); until_ 30 'helper raise "Character Map"'; return ;;
         settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; return ;;
       esac
       local then='[void]$f.ShowDialog()' changed=
@@ -106,7 +111,7 @@ case "$(uname -s)" in
     }
     front_gone() {
       [ -z "${FRONT:-}" ] || kill_tree $FRONT
-      case ${WINDOW:-} in "") ;; settings) taskkill /F /IM SystemSettings.exe > /dev/null 2>&1 ;; browser) taskkill /F /IM msedge.exe > /dev/null 2>&1 ;; *) taskkill /F /T /PID "$WINDOW" > /dev/null 2>&1 ;; esac
+      case ${WINDOW:-} in "") ;; settings) taskkill /F /IM SystemSettings.exe > /dev/null 2>&1 ;; browser) browser_gone ;; *) taskkill /F /T /PID "$WINDOW" > /dev/null 2>&1 ;; esac
       FRONT=; WINDOW=
     }
     owner_only_user_refused() {
@@ -130,7 +135,7 @@ PS
     } ;;
 esac
 PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com
-AGENTS_LOG=$DATA/agents.log; SETTINGS=$DATA/settings.json
+AGENTS_LOG=$DATA/agents.log; VESPER_LOG=$DATA/vesper.log; SETTINGS=$DATA/settings.json
 start_app() { "$V" > "$OUT/app.txt" 2>&1 & sleep 3; }
 set_settings() { # <switch> <never ask>
   mkdir -p "$DATA"; printf '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","%s":%s,"never_ask":%s}' "$SWITCH_KEY" "$1" "$2" > "$SETTINGS"
