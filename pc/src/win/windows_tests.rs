@@ -474,9 +474,14 @@ fn bar_takes_arabic_typing_and_enter() {
 
     let sample = "مرحبا Vesper";
     run(false, move |w| {
-        // the start menu is open, which holds on to the keyboard
+        // the start menu is open, which holds on to the keyboard; a slow computer needs more than 2 s to open it
+        let front = || unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        let (before, until) = (front(), Instant::now() + Duration::from_secs(10));
         send_inputs(&[vk_input(VK_LWIN.0, false, 0), vk_input(VK_LWIN.0, true, 0)]);
-        thread::sleep(Duration::from_secs(2));
+        while front() == before && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+        thread::sleep(Duration::from_secs(1));
         w.open_bar(120, 120, 460, 48, 1.0, "Control computer");
         let waker = w.waker();
         let timed_out = spawn_watchdog(waker.clone(), 8);
