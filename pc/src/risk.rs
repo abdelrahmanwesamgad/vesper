@@ -908,6 +908,17 @@ pub fn password_page(address: &str) -> bool {
     (own && words.iter().any(|w| low.contains(w))) || hosts.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))
 }
 
+/// The same for a browser that does not tell the address (Chrome on Linux): its title has to do, in the languages of the menus.
+pub fn secret_page(address: Option<&str>, title: &str) -> bool {
+    let title = title.to_lowercase();
+    match address {
+        Some(a) if !a.is_empty() => password_page(a),
+        _ => PASSWORD_TITLES.iter().any(|w| title.contains(w)),
+    }
+}
+#[rustfmt::skip]
+const PASSWORD_TITLES: &[&str] = &["password", "passkey", "payment", "passwort", "passwörter", "kennwort", "kennwört", "contraseña", "mot de passe", "mots de passe", "wachtwoord", "haseł", "hasła", "senha", "palavra-passe", "palavras-passe", "парол", "şifre", "parola", "كلمات المرور", "كلمة المرور", "كلمات السر", "bitwarden", "lastpass", "dashlane", "nordpass", "proton pass", "keeper"];
+
 /// What clicks, presses or types in the window in front.
 pub fn touches_window(a: &Action) -> bool {
     matches!(a.kind.as_str(), "click" | "click_xy" | "key" | "type" | "menu")
@@ -1066,6 +1077,10 @@ mod tests {
         for a in ["https://example.com/login", "https://not1password.com", "chrome://settings/appearance", "about:blank", ""] {
             assert!(!password_page(a), "{a}");
         }
+        for t in ["Google Password Manager - Google Chrome", "Google Passwortmanager - Google Chrome", "مدير كلمات المرور - Google Chrome", "Менеджер паролей – Google Chrome"] {
+            assert!(secret_page(None, t) && secret_page(Some(""), t) && !secret_page(Some("https://example.com"), t), "{t}");
+        }
+        assert!(!secret_page(None, "Settings - Appearance - Google Chrome"));
     }
 
     #[test]

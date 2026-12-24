@@ -519,6 +519,11 @@ func passwordPage(_ address: String) -> Bool {
     let hosts = ["passwords.google.com", "vault.bitwarden.com", "vault.bitwarden.eu", "1password.com", "1password.eu", "1password.ca", "lastpass.com", "app.dashlane.com", "pass.proton.me", "app.nordpass.com", "keepersecurity.com", "keepersecurity.eu"]
     return own && ["password", "passkey", "login", "wallet", "payment", "autofill"].contains { low.contains($0) } || hosts.contains { host == $0 || host.hasSuffix("." + $0) }
 }
+/// The same for a browser that does not tell the address: its title has to do, in the languages of the menus. As in risk.rs.
+func secretPage(_ address: String?, _ title: String) -> Bool {
+    if let address, !address.isEmpty { return passwordPage(address) }
+    return ["password", "passkey", "payment", "passwort", "passwörter", "kennwort", "kennwört", "contraseña", "mot de passe", "mots de passe", "wachtwoord", "haseł", "hasła", "senha", "palavra-passe", "palavras-passe", "парол", "şifre", "parola", "كلمات المرور", "كلمة المرور", "كلمات السر", "bitwarden", "lastpass", "dashlane", "nordpass", "proton pass", "keeper"].contains { title.lowercased().contains($0) }
+}
 /// What clicks, presses or types in the window in front.
 func touchesWindow(_ a: Action) -> Bool { ["click", "click_xy", "key", "type", "menu"].contains(a.kind) }
 /// Why this action needs the user's yes; nil if it does not.
@@ -1895,7 +1900,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if a.kind == "change" { announced = nil } // a drawing is no file
                 let at = frontPlace(), step = nextStep(a, elements, area.origin)
                 var risk = stepRisk(a, step, at.app, at.window)
-                if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && passwordPage(webPage()?.url ?? "")) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
+                if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
                 if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
@@ -3097,6 +3102,7 @@ func selftest() {
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(["chrome://password-manager/passwords", "edge://wallet/passwords", "about:logins", "https://my.1password.com/vaults", "https://passwords.google.com/"].allSatisfy(passwordPage) && !["https://example.com/login", "https://not1password.com", "chrome://settings/appearance", "about:blank", ""].contains(where: passwordPage))
+    precondition(secretPage(nil, "Google Passwortmanager") && secretPage("", "مدير كلمات المرور") && !secretPage("https://example.com", "Password") && !secretPage(nil, "Appearance"))
     precondition(stepRisk(pick, "choose Format > Wrap to Page", "TextEdit", "") == nil && stepRisk(pick, "choose File > Move to Trash", "Finder", "") != nil && stepRisk(pick, "choose Apple > Restart…", "Finder", "") != nil)
     precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && ownApp("notizen", "de") == "Notes" && ownApp("festplattendienstprogramm", "de") == "Disk Utility" && ownApp("музыка", "ru") == "Music" && inEnglish("открой музыку").contains("open музыка") && inEnglish("Takvimi aç").contains("open takvim") && inEnglish("müziği aç").contains("open müzik") && inEnglish("Hesap makinesini'ni aç").contains("open hesap makinesi") && instant("Safari'yi aç")!.0.text == "Safari" && instant("Safariyi açar mısın")!.0.text == "Safari" && instant("ışığı aç") == nil && ownApp("hesap makinesi", "tr") == "Calculator" && ownApp("calendário", "pt") == "Calendar" && ownApp("ajustes", "pt") == nil && ownApp("notizen", "en") == nil && instant("افتح الطقس")!.0.text == "Weather" && instant("Öffne die Safari")!.0.text == "Safari" && instant("abre o safari")!.0.text == "Safari" && instant("Could you go and open the Safari")!.0.text == "Safari" && instant("can you go back to safari")!.0.text == "Safari" && instant("go back to youtube") == nil && instant("go back to home") == nil && pickApp("anti-gravity", ["Antigravity"]) == "Antigravity" && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
     for item in ["choose Safari > Clear History…", "choose File > Share > Messages", "choose Edit > AutoFill > Passwords…", "choose File > Print", "choose TextEdit > Services > Run"] {

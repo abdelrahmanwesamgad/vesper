@@ -799,10 +799,12 @@ impl Job<'_> {
         let step = next_step(&a, elements, &r.display);
         let focus = if a.kind == "key" || a.kind == "type" { os::focus() } else { Default::default() };
         let mut risk = crate::risk::step_risk(&a, &step, &os::front_page(), &focus);
-        if risk.is_none() && crate::risk::touches_window(&a)
-            && (os::secrets_in_front() || (crate::risk::is_browser(&r.place.app) && os::web_page().is_some_and(|(address, _)| crate::risk::password_page(&address))))
-        {
-            risk = Some(format!("{step} in {}", os::front().app)); // "Copy" copies a password there
+        if risk.is_none() && crate::risk::touches_window(&a) {
+            let front = os::front();
+            let page = || crate::risk::secret_page(os::web_page().map(|p| p.0).as_deref(), &front.window);
+            if os::secrets_in_front() || (crate::risk::is_browser(&front.app) && page()) {
+                risk = Some(format!("{step} in {}", front.app)); // "Copy" copies a password there
+            }
         }
         if let Some(text) = r.announced.take() {
             risk = Some(if text.is_empty() { step.clone() } else { format!("{text}\n\nNext step: {step}") });
