@@ -834,8 +834,8 @@ impl Session {
     }
 
     fn asleep(models: &Models, rate: i32) -> Mode {
-        // The detector looks at the sound in steps of 0.16 s, and whether it hears a name depends on where in a step it begins:
-        // two of them half a step apart hear 41 of 49 recordings, one alone 34. It does not hear a name right at its start.
+        // The library starts a detector anew after every 1.5 s of quiet, and right after that it is deaf for a moment. Two that are
+        // not in step heard 125 of 138 calls, one alone 95 of 141. It does not hear a name right at its start either.
         let streams = [1.0, 1.08].map(|quiet| {
             let stream = models.kws.create_stream();
             stream.accept_waveform(rate, &hush((rate as f32 * quiet) as usize));

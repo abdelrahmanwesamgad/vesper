@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.1**
+- "Hey Vesper" is heard more often, in every language. Before, it could be missed after a quiet moment.
+
 **New in 0.4.0**
 - Speak Arabic, German, Spanish, French, Italian, Portuguese or Russian to Vesper: choose your language in the menu "I speak". It then downloads one more speech model, once: about 140 MB for Arabic, about 670 MB for the others together. The sound of your voice stays on your computer; the words go to the AI you chose, as before. "Hey Vesper" is the same in every language; if it misses the name, use Ctrl+Alt+Space.
 - You can answer a question with yes or no in that language.
