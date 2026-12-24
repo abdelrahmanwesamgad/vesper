@@ -513,7 +513,7 @@ fn bar_takes_arabic_typing_and_enter() {
 #[test]
 #[ignore]
 fn bar_takes_the_keyboard_back_once() {
-    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, SetForegroundWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, MSG, PM_REMOVE, PeekMessageW, SetForegroundWindow};
     fn in_front() -> (isize, String) {
         let (h, mut b) = (unsafe { GetForegroundWindow() }, [0; 80]);
         let n = unsafe { GetClassNameW(h, &mut b) };
@@ -582,6 +582,8 @@ fn bar_takes_the_keyboard_back_once() {
             Box::new(TestApp(seen, gone, timed_out, began))
         })
         .expect("run");
+        // quit() leaves its message to this thread, and the next round would end at once
+        while unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_REMOVE) }.as_bool() {}
         assert_eq!(kept.load(Ordering::SeqCst), !alt, "with Alt: {alt}");
         assert_eq!(typed.lock().unwrap().last().map(String::as_str), (!alt).then_some("back"));
         assert!(closed.load(Ordering::SeqCst), "it is taken back only once");
