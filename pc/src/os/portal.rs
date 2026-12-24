@@ -510,7 +510,8 @@ impl Door {
     async fn free_shift(&self) {
         const PAUSE: u32 = 0xff13;
         const BREAK: u32 = 0xff6b;
-        for (sym, down) in [(PAUSE, true), (BREAK, false), (PAUSE, false)] {
+        // GNOME counts: it takes one release for every time that this happened since the login
+        for (sym, down) in [(PAUSE, true), (BREAK, false), (PAUSE, false)].repeat(4) {
             let _ = self.key(Key::Sym(sym), down).await;
         }
     }

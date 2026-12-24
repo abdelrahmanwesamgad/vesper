@@ -97,10 +97,10 @@ check "stops when the desktop takes the keyboard away" 'grep -q "took the keyboa
 # gives nobody the clipboard
 if gone; then echo "note: GNOME's portal has crashed"; portals; fi
 pkill foot; sleep 1
-# the first A is the one that was cut off; without free_shift shift stays down: "LS", and no line break
+# the first ones are those that were cut off; without free_shift shift stays down: "LS", and no line break
 foot sh -c "cat > '$OUT/capitals.txt'" 2>> "$OUT/foot.txt" & sleep 3
 python3 cut-off.py; "$V" step '{"kind":"type","text":"A: B|C ls"}' "$RETURN" >> "$OUT/steps.txt" 2>&1; sleep 1; pkill foot; sleep 1
-check "types capitals after a program was cut off in the middle of one" 'grep -qxF "AA: B|C ls" "$OUT/capitals.txt"'
+check "types capitals after programs were cut off in the middle of one" 'grep -qxE "A+: B[|]C ls" "$OUT/capitals.txt"'
 xterm & sleep 3; "$V" screen > "$OUT/older.txt" 2>&1
 check "knows an X11 app by its name" 'grep -qix "front app: xterm" "$OUT/older.txt"'
 step '{"kind":"key","text":"ctrl+d"}'; sleep 1
