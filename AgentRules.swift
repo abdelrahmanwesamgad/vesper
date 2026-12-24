@@ -326,6 +326,7 @@ extension Agents.Task {
     func typed(in e: AXUIElement) -> [String] { own.first { CFEqual($0.field, e) }?.pieces ?? [] }
     /// Does a step in a window, and keeps what of it is the task's own: what it typed where, what it opened.
     func doing(_ a: Action, _ m: Meets, _ field: AXUIElement?, _ work: (_ wrote: @escaping (Character) -> Void) -> (ok: Bool, note: String)) -> (ok: Bool, note: String) {
+        if a.kind.hasPrefix("open_") { made = nil } // the text in front is the owner's from here on
         guard actsOnWindow(a) else { return work { _ in } }
         let key = menuKey(a, m).flatMap(wholeKey), changes = m.focus.writing && ["type", "key", "menu"].contains(a.kind)
         let before = changes ? field.flatMap(reading) : nil, places = opensNew(key) ? Places() : nil
@@ -845,6 +846,12 @@ func agentRulesSelftest() {
     does("scroll", "down"); precondition(doer.selecting); does("type", "x"); precondition(!doer.selecting)
     does("key", "cmd+n"); precondition(doer.made == nil)
     does("key", "cmd+n", somewhere); precondition(doer.made?.count == 1); does("key", "left"); precondition(doer.made == nil)
+    // what comes to the front with an open step is the owner's, also when the step fails; waiting brings nothing
+    for kind in ["open_app", "open_url", "open_place"] { for ok in [true, false] {
+        does("key", "cmd+n", somewhere); does("wait", ""); precondition(doer.made?.count == 1)
+        _ = doer.doing(act(kind, "x"), Meets(), nil) { _ in (ok, "") }
+        precondition(doer.made == nil, kind)
+    } }
     precondition(pieces(["tidy up"], "x tidy up", without: NSRange(location: 8, length: 1), typed: "") == ["tidy u"] && pieces(["Mlk"], "Mlk", without: NSRange(location: 1, length: 1), typed: "il") == ["Milk"] && pieces(["Milk"], his as NSString, without: NSRange(location: 0, length: 0), typed: "Oh ") == ["Milk", "Oh "])
     // where nothing can be written there is nothing of the task's own
     for key in ["cmd+x", "cmd+z", "cmd+shift+z", "delete", "del"] { for app in ["Notes", "Finder"] { precondition(asks("key", key, at(app, Focus(role: "AXList"))) && asks("menu", "", at(app, Focus(role: "AXList")) { $0.item = key }, "choose Edit > X") && !asks("key", key, at("Notes")) && asks("key", key, at("Notes") { $0.foreign = true }), key) } }
