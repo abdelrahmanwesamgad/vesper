@@ -38,3 +38,22 @@ jobs:
           path: |
             screen.png
             ${{ runner.temp }}/app.png
+  agents: # other programs controlling the installed Vesper; a job of its own, so that the run does not get longer
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./build.sh
+      - run: tests/agents.sh "$RUNNER_TEMP/agents"
+      - name: What was on the screen
+        if: failure()
+        run: screencapture -x "$RUNNER_TEMP/agents/screen.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agents-${{ matrix.os }}
+          path: ${{ runner.temp }}/agents

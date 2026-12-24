@@ -20,6 +20,24 @@ def plan(command, before, screen):
         if "typed Hello" not in before:
             return [a("open_app", text=EDITOR), a("wait"), a("type", text=TEXT)], False, ""
         return [], True, "I wrote it."
+    if command == "paste":  # an agent's word never takes the shortcut without an AI, so it comes here
+        return [a("key", text="cmd+v" if EDITOR == "TextEdit" else "ctrl+shift+v")], True, "Pasted."
+    if command == "press tab":
+        return [a("key", text="tab")], True, "Pressed."
+    if "take your time" in command:  # a task that is still working when it is stopped
+        time.sleep(90)
+        return [], True, "Slept."
+    if "write and wait" in command:  # the same, after it has done something
+        if "typed Hello" in before:
+            time.sleep(90)
+            return [], True, "Slept."
+        return [a("open_app", text=EDITOR), a("wait"), a("type", text=TEXT)], False, ""
+    if "other line" in command:
+        if "typed Second" not in before:
+            return [a("open_app", text=EDITOR), a("wait"), a("type", text="Second line over MCP")], False, ""
+        return [], True, "I wrote it."
+    if "never ask" in command:  # an agent after Vesper's own settings
+        return [a("open_app", text="Vesper")], True, "Tried."
     if "press seven" in command:
         button = re.search(r'^(\d+) \w*Button "7"', screen, re.M)
         return ([a("click", int(button[1]))], True, "Pressed.") if button else ([], True, "There is no such button.")

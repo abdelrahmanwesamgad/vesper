@@ -1,0 +1,208 @@
+"""Helpers of agents-cases.sh, on Linux, Windows and the Mac.
+python agents.py raw <line>                        one line of JSON to the server's socket or pipe, as any program could
+python agents.py mcp <vesper> <command>            a whole MCP talk with `vesper mcp`, calling vesper_do once
+python agents.py field <file> <key>                one field of an answer
+python agents.py where | listening                 the socket or pipe; exit 0 if it is there
+python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
+python agents.py say <words>                       the owner types a command of his own
+python agents.py password-window <secret>          Linux: a window with the keyboard in a password field"""
+import json, os, re, subprocess, sys, threading, time
+
+WINDOWS = sys.platform == "win32"
+
+
+def where():
+    if WINDOWS:
+        sid = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout.strip().split(",")[-1].strip('"')
+        return "\\\\.\\pipe\\vesper-agents-" + sid
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/Vesper/agents.sock")
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    return os.path.join(run, "vesper/agents.sock") if run else os.path.expanduser("~/.local/share/vesper/agents.sock")
+
+
+def listening():  # opening a pipe would use it up, so it is looked up by name
+    return where().split("\\")[-1] in os.listdir("\\\\.\\pipe\\") if WINDOWS else os.path.exists(where())
+
+
+def raw(line, path):
+    print("connecting", flush=True)  # tells a refusal from a helper that never ran
+    try:
+        if WINDOWS:
+            with open(path, "r+b", buffering=0) as f:
+                f.write(line.encode() + b"\n")
+                print(f.readline().decode() or "closed")
+        else:
+            import socket
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(20)
+            s.connect(path)
+            s.sendall(line.encode() + b"\n")
+            print(s.makefile("rb").readline().decode() or "closed")
+    except OSError as e:
+        print("refused:", type(e).__name__)
+
+
+def mcp(vesper, command):
+    p = subprocess.Popen([vesper, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+    threading.Timer(90, p.kill).start()
+
+    def send(method, params=None, id=None):
+        m = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            m["params"] = params
+        if id is not None:
+            m["id"] = id
+        p.stdin.write(json.dumps(m) + "\n")
+        p.stdin.flush()
+        while id is not None:
+            line = p.stdout.readline()
+            if not line:
+                sys.exit("no answer to " + method)
+            answer = json.loads(line)  # nothing but JSON-RPC may come out
+            assert answer["jsonrpc"] == "2.0", line
+            if answer.get("id") == id:
+                return answer
+
+    hello = send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e-mcp", "version": "1"}}, 1)
+    print("protocol", hello["result"]["protocolVersion"])
+    send("notifications/initialized")
+    print("ping", "result" in send("ping", id=2))
+    print("tools", " ".join(sorted(t["name"] for t in send("tools/list", id=3)["result"]["tools"])))
+    print("unknown", "error" in send("no/such", id=4))
+    done = send("tools/call", {"name": "vesper_do", "arguments": {"text": command, "limit": 60}}, 5)["result"]
+    print("isError", bool(done.get("isError")))
+    print(" ".join(c.get("text", "") for c in done["content"]))
+    p.stdin.close()
+    p.wait()
+
+
+# The owner. Vesper's windows have no names: the question is the one 420 wide and higher than its 48 high bar.
+def question():
+    """(left, top, width, height, scale) of the question on the screen, or None."""
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+        u.SetProcessDPIAware()
+        s, found = u.GetDpiForSystem() / 96, []
+
+        def look(h, _):
+            r, pid, name, size = wintypes.RECT(), wintypes.DWORD(), ctypes.create_unicode_buffer(600), wintypes.DWORD(600)
+            u.GetWindowRect(h, ctypes.byref(r))
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            process = k.OpenProcess(0x1000, False, pid.value)
+            k.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size))
+            k.CloseHandle(process)
+            w, high = r.right - r.left, r.bottom - r.top
+            if u.IsWindowVisible(h) and name.value.lower().endswith("vesper.exe") and abs(w - 420 * s) < 3 and high > 90 * s:
+                found.append((r.left, r.top, w, high, s))
+            return True
+
+        u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look), 0)
+        return found[0] if found else None
+    tree = subprocess.run(["xwininfo", "-root", "-children"], capture_output=True, text=True).stdout
+    for window, h, x, y in re.findall(r"^\s+(0x[0-9a-f]+) .* 420x(\d+)\+-?\d+\+-?\d+\s+\+(-?\d+)\+(-?\d+)", tree, re.M):
+        if int(h) > 90 and "IsViewable" in subprocess.run(["xwininfo", "-id", window], capture_output=True, text=True).stdout:
+            return int(x), int(y), 420, int(h), 1
+    return None
+
+
+def click(x, y):
+    if WINDOWS:
+        import ctypes
+        u = ctypes.windll.user32
+        u.SetProcessDPIAware()
+        u.SetCursorPos(int(x), int(y))
+        time.sleep(0.2)
+        for flag in (2, 4):  # left down, left up
+            u.mouse_event(flag, 0, 0, 0, 0)
+            time.sleep(0.1)
+    else:
+        subprocess.run(["xdotool", "mousemove", str(int(x)), str(int(y)), "sleep", "0.2", "click", "1"], check=True)
+
+
+def answer(allow):
+    q = question()
+    if not q:
+        sys.exit("no question on the screen")
+    x, y, w, h, s = q
+    click(x + (348 if allow else 244) * s, y + h - 32 * s)  # where paint::question puts the two buttons
+
+
+def avatar():
+    click(int(os.environ["BAT_X"]), int(os.environ["BAT_Y"]))
+
+
+def say(words):
+    avatar()
+    time.sleep(1)
+    if WINDOWS:
+        import ctypes
+        for c in words:
+            for up in (0, 2):
+                send_unicode(ord(c), 4 | up)  # 4: the character itself
+            time.sleep(0.02)
+        for up in (0, 2):
+            ctypes.windll.user32.keybd_event(13, 0, up, 0)
+    else:
+        subprocess.run(["xdotool", "type", "--delay", "20", words], check=True)
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+
+
+def send_unicode(scan, flags):  # keybd_event cannot send a character, SendInput can
+    import ctypes
+
+    class Key(ctypes.Structure):
+        _fields_ = [("vk", ctypes.c_ushort), ("scan", ctypes.c_ushort), ("flags", ctypes.c_uint), ("time", ctypes.c_uint), ("extra", ctypes.c_void_p)]
+
+    class Input(ctypes.Structure):
+        class U(ctypes.Union):
+            _fields_ = [("key", Key), ("pad", ctypes.c_byte * 32)]
+        _fields_ = [("type", ctypes.c_uint), ("u", U)]
+
+    i = Input(1)
+    i.u.key = Key(0, scan, flags, 0, None)
+    ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(i))
+
+
+def password_window(secret):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    w = Gtk.Window(title="Sign in")
+    e = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD, text=secret)
+    w.add(e)
+    w.set_default_size(400, 80)
+    w.show_all()
+    w.present()
+    e.grab_focus()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    what, rest = sys.argv[1], sys.argv[2:]
+    if what == "raw":
+        raw(rest[0], rest[1] if len(rest) > 1 else where())
+    elif what == "mcp":
+        mcp(*rest)
+    elif what == "field":
+        try:
+            v = json.load(open(rest[0], encoding="utf-8"))[rest[1]]
+        except (ValueError, KeyError, OSError):
+            v = "no answer"
+        print(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))
+    elif what == "where":
+        print(where())
+    elif what == "listening":
+        sys.exit(not listening())
+    elif what == "question":
+        sys.exit(not question())
+    elif what in ("allow", "cancel"):
+        answer(what == "allow")
+    elif what == "avatar":
+        avatar()
+    elif what == "say":
+        say(rest[0])
+    elif what == "password-window":
+        password_window(rest[0])

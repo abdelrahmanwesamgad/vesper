@@ -1,0 +1,46 @@
+#!/bin/bash
+# Agents controlling Vesper on the Mac, with the installed app: tests/agents.sh [folder for results]
+# It changes Vesper's settings and takes over the screen: only on GitHub's Macs. The cases are in pc/tests/agents-cases.sh.
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for GitHub's Macs"; exit 2; }
+cd "$(dirname "$0")" || exit 1
+V=/Applications/Vesper.app/Contents/MacOS/Vesper; OUT=${1:-$RUNNER_TEMP/agents}; mkdir -p "$OUT"
+PY=python3; EDITOR_NAME=TextEdit; HELP=$PWD/../pc/tests/agents.py; AI_PY=$PWD/../pc/tests/fake_ai.py
+DATA="$HOME/Library/Application Support/Vesper"; AGENTS_LOG=$HOME/Library/Logs/agents.log
+OWNER=$RUNNER_TEMP/owner; swiftc -swift-version 5 owner.swift -o "$OWNER" || exit 1
+owner() { limit 30 "$OWNER" "$@"; }
+set_settings() { # <switch> <never ask>
+  defaults write local.vesper ai web; defaults write local.vesper aiAddress http://127.0.0.1:8765/v1; defaults write local.vesper aiModel fake
+  defaults write local.vesper "$SWITCH_KEY" -bool "$1"; defaults write local.vesper bypass -bool "$2"
+}
+settings_now() { echo "$(defaults read local.vesper "$SWITCH_KEY") $(defaults read local.vesper bypass)"; }
+start_app() { "$V" > "$OUT/app.txt" 2>&1 & sleep 3; } # not `open`: this way it has the shell's Accessibility
+stop_app() { pkill -f 'Vesper.app/Contents/MacOS/Vesper$'; sleep 1; pkill -9 -f 'Vesper.app/Contents/MacOS/Vesper$'; }
+app_runs() { pgrep -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null; }
+kill_tree() { pkill -P "$1"; kill "$1" 2>/dev/null; }
+log_is_private() { [ "$(stat -f %Lp "$AGENTS_LOG")" = 600 ] && [ "$(stat -f %Lp "$DATA/agents.sock")" = 600 ] && [ "$(stat -f %Lp "$DATA")" = 700 ]; }
+clipboard_line() { printf 'echo from the clipboard\n' | pbcopy; }
+in_front() {
+  case $1 in
+    terminal) # reads one line as it comes, so that a pasted line break enters it
+      printf '#!/bin/sh\nIFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.command"; chmod +x "$OUT/read.command"
+      open -a Terminal "$OUT/read.command"; APP=Terminal; return ;;
+    settings) open -a "System Settings"; APP="System Settings"; return ;;
+  esac
+  "$OWNER" window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!
+  [ "$1" != hung ] || { sleep 4; kill -STOP $FRONT; }
+}
+front_gone() {
+  [ -z "${FRONT:-}" ] || kill -9 $FRONT 2>/dev/null
+  [ -z "${APP:-}" ] || pkill -9 -x "$APP"
+  FRONT=; APP=
+}
+owner_only_user_refused() {
+  local d; d=$(mktemp -d); cp "$HELP" "$d/"; chmod -R 755 "$d"
+  # nobody is stopped by the folder; root gets past that, so only the server's own look at the caller stops it
+  for as in "-u nobody" "-u root"; do
+    limit 30 sudo -n $as /usr/bin/python3 "$d/agents.py" raw '{"v":1,"op":"status"}' "$DATA/agents.sock" > "$OUT/other.txt" 2>&1
+    cat "$OUT/other.txt"
+    grep -q connecting "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt" || return 1
+  done
+}
+. ../pc/tests/agents-cases.sh

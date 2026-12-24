@@ -1,0 +1,94 @@
+#!/bin/bash
+# Agents controlling Vesper, on Windows and Linux: bash tests/agents.sh <installed vesper> <folder for results>
+# It takes over the desktop and Vesper's settings: only on GitHub's machines. The cases are in agents-cases.sh.
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for GitHub's machines"; exit 2; }
+cd "$(dirname "$0")" || exit 1
+V=$1; OUT=$2; mkdir -p "$OUT"; HELP=agents.py; AI_PY=fake_ai.py
+case "$(uname -s)" in
+  Linux) PY=python3; EDITOR_NAME=Mousepad; export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
+    export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper
+    # a link that is allowed is fetched without a browser
+    mkdir -p "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME"
+    printf '[Desktop Entry]\nType=Application\nName=Links\nExec=curl -s -o /dev/null %%u\nMimeType=x-scheme-handler/http;\n' > "$XDG_DATA_HOME/applications/links.desktop"
+    printf '[Default Applications]\nx-scheme-handler/http=links.desktop\n' > "$XDG_CONFIG_HOME/mimeapps.list"
+    export XDG_CURRENT_DESKTOP=X-Generic
+    stop_app() { pkill -x vesper; sleep 1; pkill -9 -x vesper; }
+    app_runs() { pgrep -x vesper >/dev/null; }
+    kill_tree() { pkill -P "$1"; kill "$1" 2>/dev/null; }
+    log_is_private() { [ "$(stat -c %a "$AGENTS_LOG")" = 600 ] && [ "$(stat -c %a "$(helper where)")" = 600 ] && [ "$(stat -c %a "$(dirname "$(helper where)")")" = 700 ]; }
+    clipboard_line() { printf 'echo from the clipboard\n' | xclip -selection clipboard > /dev/null 2>&1; }
+    in_front() {
+      case $1 in
+        terminal) # reads one line as it comes, so that a pasted line break enters it
+          printf 'IFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.sh"
+          lxterminal --no-remote -e sh "$OUT/read.sh" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+        settings) XDG_CURRENT_DESKTOP=GNOME gnome-control-center display > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+      esac
+      "$PY" "$HELP" password-window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!
+      [ "$1" != hung ] || { sleep 4; kill -STOP $FRONT; }
+    }
+    front_gone() { [ -z "${FRONT:-}" ] || kill -9 $FRONT 2>/dev/null; FRONT=; }
+    owner_only_user_refused() {
+      local d sock; d=$(mktemp -d); sock=$(helper where); cp "$HELP" "$d/"; chmod -R 755 "$d"
+      # nobody is stopped by the folder; root gets past that, so only the server's own look at the caller stops it
+      for as in "-u nobody" "-u root"; do
+        limit 30 sudo -n $as "$PY" "$d/agents.py" raw '{"v":1,"op":"status"}' "$sock" > "$OUT/other.txt" 2>&1
+        cat "$OUT/other.txt"
+        grep -q connecting "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt" || return 1
+      done
+    } ;;
+  *) PY=python; EDITOR_NAME=Notepad; export BAT_X=${BAT_X:-512} BAT_Y=${BAT_Y:-36}; DATA="$LOCALAPPDATA/Vesper"
+    export MSYS2_ARG_CONV_EXCL='*'
+    pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
+    stop_app() { taskkill /F /IM "$(basename "$V")" > /dev/null 2>&1; sleep 1; }
+    app_runs() { tasklist /FI "IMAGENAME eq $(basename "$V")" | grep -qi vesper; }
+    kill_tree() { taskkill /F /T /PID "$(cat /proc/"$1"/winpid)" > /dev/null 2>&1; }
+    log_is_private() { [ -s "$AGENTS_LOG" ]; } # the folder's rights see to that on Windows
+    clipboard_line() { pwsh -NoProfile -Command 'Set-Clipboard -Value "echo from the clipboard`r`n"'; }
+    started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
+    in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
+      case $1 in
+        terminal)
+          printf '@echo off\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
+          WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); return ;;
+        settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; return ;;
+      esac
+      local then='[void]$f.ShowDialog()'
+      [ "$1" != hung ] || then='$f.Show(); $f.Activate(); Start-Sleep 300'
+      pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Sign in'; \$f.TopMost=\$true; \$t=New-Object Windows.Forms.TextBox; \$t.UseSystemPasswordChar=\$true; \$t.Text='Secret-9431'; \$t.Width=250; \$f.Controls.Add(\$t); \$f.Add_Shown({\$f.Activate(); \$t.Focus()}); $then" > "$OUT/front.txt" 2>&1 & FRONT=$!
+    }
+    front_gone() {
+      [ -z "${FRONT:-}" ] || kill_tree $FRONT
+      case ${WINDOW:-} in "") ;; settings) taskkill /F /IM SystemSettings.exe > /dev/null 2>&1 ;; *) taskkill /F /T /PID "$WINDOW" > /dev/null 2>&1 ;; esac
+      FRONT=; WINDOW=
+    }
+    owner_only_user_refused() {
+      local name=vesperother pass="Aa1!$RANDOM$RANDOM" pipe
+      pipe=$(helper where | tr -d '\r'); pipe=${pipe##*\\}
+      net user $name "$pass" /add > /dev/null || return 1
+      local shared; shared=$(cygpath -u "$PUBLIC") # a folder both users can use
+      cat > "$shared/vesper-other.ps1" <<PS
+\$o = "\$env:PUBLIC\\vesper-other.txt"
+"connecting" | Set-Content \$o
+try { \$p = New-Object IO.Pipes.NamedPipeClientStream('.', '$pipe', 'InOut'); \$p.Connect(5000)
+  \$w = New-Object IO.StreamWriter(\$p); \$w.WriteLine('{"v":1,"op":"status"}'); \$w.Flush()
+  (New-Object IO.StreamReader(\$p)).ReadLine() | Add-Content \$o
+} catch { "refused: \$_" | Add-Content \$o }
+PS
+      limit 60 pwsh -NoProfile -Command "\$c = New-Object Management.Automation.PSCredential('$name', (ConvertTo-SecureString '$pass' -AsPlainText -Force)); Start-Process powershell.exe -Credential \$c -WorkingDirectory \$env:PUBLIC -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path \$env:PUBLIC 'vesper-other.ps1') -Wait"
+      tee "$OUT/other.txt" < "$shared/vesper-other.txt"
+      net user $name /delete > /dev/null
+      grep -q connecting "$OUT/other.txt" && grep -q refused "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt"
+    } ;;
+esac
+AGENTS_LOG=$DATA/agents.log; SETTINGS=$DATA/settings.json
+start_app() { "$V" > "$OUT/app.txt" 2>&1 & sleep 3; }
+set_settings() { # <switch> <never ask>
+  mkdir -p "$DATA"; printf '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","%s":%s,"never_ask":%s}' "$SWITCH_KEY" "$1" "$2" > "$SETTINGS"
+}
+settings_now() { "$PY" -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s.get(sys.argv[2]), s.get("never_ask"))' "$SETTINGS" "$SWITCH_KEY"; }
+owner() { helper "$@"; }
+public_has_no_way_around() { # the parts for the tests are not in what people download
+  ! limit 30 "$V" step '{"kind":"wait"}' > "$OUT/step.txt" 2>&1
+}
+. ./agents-cases.sh
