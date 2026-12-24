@@ -12,9 +12,16 @@ if [ "${OS:-}" = Windows_NT ]; then
   "$APP/vesper.com" version | grep vesper # the one for terminals: it waits, and passes on output and exit code
   code=0; "$APP/vesper.com" do || code=$?
   [ "$code" = 2 ]
+  # and the word alone in a new terminal is that one
+  new="\$env:Path = [Environment]::GetEnvironmentVariable('Path','User')"
+  powershell.exe -NoProfile -Command "$new; \$said = vesper version; if (\$said -notmatch '^vesper ') { exit 1 }"
+  code=0; powershell.exe -NoProfile -Command "$new; vesper do; exit \$LASTEXITCODE" || code=$?
+  [ "$code" = 2 ]
   "$APP/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
   for _ in $(seq 30); do [ -e "$APP/Vesper.exe" ] || break; sleep 1; done
   [ ! -e "$APP/Vesper.exe" ]
+  [ ! -e "$APP/vesper.com" ]
+  if reg query 'HKCU\Environment' /v Path | grep -iF 'Programs\Vesper'; then echo "still in PATH"; exit 1; fi
 else
   sudo apt-get install -qy ./vesper_amd64.deb desktop-file-utils
   /usr/bin/vesper version | grep vesper
