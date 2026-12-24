@@ -163,7 +163,7 @@
  "Vesper now deletes, sends and pays without asking when it thinks you want that.": "Vesper löscht, sendet und bezahlt jetzt ohne Rückfrage, wenn es glaubt, dass du das willst.",
  "Version": "Version",
  "own build": "eigener Build",
- "#yes": "ja|yeah|jawohl|erlauben|mach das|einverstanden",
+ "#yes": "ja|yeah|jawohl|erlauben|mach das|einverstanden|ja mach es",
  "#no": "nein|nee|abbrechen|stopp|halt|lass das|nö|nein nein|nein danke|lieber nicht|nicht|mach das nicht|auf keinen fall",
  "#stop": "stopp|halt|abbrechen|brich ab|hör auf|aufhören|lass das|anhalten",
  "#polite": "ok|okay|alles klar|gut|super|cool|danke|vielen dank|und",

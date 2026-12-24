@@ -163,7 +163,7 @@
  "Vesper now deletes, sends and pays without asking when it thinks you want that.": "Vesper artık bunu istediğinizi düşündüğünde sormadan siliyor, gönderiyor ve ödeme yapıyor.",
  "Version": "Sürüm",
  "own build": "kendi derlemeniz",
- "#yes": "evet|izin ver|onaylıyorum|onayla|devam et",
+ "#yes": "evet|izin ver|onaylıyorum|onayla|devam et|evet yap",
  "#no": "hayır|iptal|iptal et|dur|vazgeç|yeter|hayır hayır|hayır teşekkürler|yapma|bunu yapma|istemiyorum|boş ver",
  "#stop": "dur|durdur|yeter|iptal|iptal et|vazgeç|bırak",
  "#polite": "tamam|peki|harika|süper|teşekkürler|teşekkür ederim|sağ ol|ve",

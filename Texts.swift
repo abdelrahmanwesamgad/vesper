@@ -87,15 +87,24 @@ func isStop(_ text: String, _ language: String = Texts.language) -> Bool {
     return [language, "en", "ar"].contains { Texts.said("#stop", $0).contains(said) }
 }
 
+/// "ja, doe maar" is two of them in a row; one word that is none of them, and it is no answer.
+func only(_ words: String, _ list: [String]) -> Bool {
+    list.contains { words == $0 || (words.hasPrefix($0 + " ") && only(String(words.dropFirst($0.count + 1)), list)) }
+}
 /// "yes" or "no" to a question and nothing else. A yes counts only in the language Vesper hears: in another one it would be something misheard.
+/// No "of course" in the lists: "claro que no" and "natürlich nicht" begin with it.
 func answerIn(_ text: String) -> Bool? {
     let said = Texts.plain(spokenWords(text).filter { $0 != "vesper" }.joined(separator: " "))
-    if [Texts.language, "en", "ar"].contains(where: { Texts.said("#no", $0).contains(said) }) { return false }
-    return Texts.said("#yes").contains(said) ? true : nil
+    if [Texts.language, "en", "ar"].contains(where: { only(said, Texts.said("#no", $0)) }) { return false }
+    return only(said, Texts.said("#yes")) ? true : nil
 }
 
 func textsSelftest() {
     precondition(answerIn("No, thanks.") == false && answerIn("Don’t do it!") == false)
+    for (l, yes, not) in [("en", "yes do it", "yes no"), ("nl", "ja doe maar", "ja doe maar niet"), ("it", "sì fallo", "sì ma no"), ("ru", "да давай", "давай не надо"), ("de", "ja mach das", "ja mach das nicht"), ("ar", "نعم نفذ", "نعم لا")] {
+        precondition(only(Texts.plain(yes), Texts.said("#yes", l)) && !only(Texts.plain(yes), Texts.said("#no", l)) && !only(Texts.plain(not), Texts.said("#yes", l)), l)
+    }
+    for l in ["en", "es", "de", "fr", "it", "ru"] { precondition(["sure", "claro", "natürlich", "bien sûr", "certo", "конечно"].allSatisfy { !only($0, Texts.said("#yes", l)) }) }
     precondition(answerIn("No!") == false && answerIn("Vesper, stop.") == false && answerIn("yesterday") == nil && answerIn("no problem, yes") == nil && answerIn("") == nil)
     precondition(Texts.languages.allSatisfy { Set(Texts.said("#yes", $0.0)).isDisjoint(with: Texts.said("#no", $0.0) + Texts.said("#no", "en") + Texts.said("#no", "ar")) })
     for (language, said) in [("de", "Stopp!"), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("nl", "Hou op!"), ("pl", "Przestań!"), ("uk", "Зупинись"), ("de", "stop"), ("en", "Cancel"), ("de", "إلغاء")] { precondition(isStop(said, language), said) }

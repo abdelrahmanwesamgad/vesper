@@ -114,6 +114,8 @@ struct Brain {
     mood: Mood,
     happy_until: Option<Instant>,
     question: Option<String>,
+    /// a spoken yes counts then, if nothing follows it: it may become "yesterday" or "yes, but wait"
+    yes_at: Option<Instant>,
     /// the bar to type in is open, and whether it is empty
     bar: bool,
     bar_empty: bool,
@@ -132,7 +134,11 @@ struct Brain {
 fn said_in(list: &str, words: &str) -> bool {
     let words = crate::texts::plain(words);
     // a no counts in both languages, a yes only in the one the ear hears: else it would be something misheard
-    [crate::texts::speech(), crate::texts::language()].iter().take(if list == "#yes" { 1 } else { 2 }).any(|l| crate::texts::said(l, list).contains(&words))
+    [crate::texts::speech(), crate::texts::language()].iter().take(if list == "#yes" { 1 } else { 2 }).any(|l| only(&words, &crate::texts::said(l, list)))
+}
+/// "ja, doe maar" is two of them in a row; one word that is none of them, and it is no answer.
+fn only(words: &str, list: &[String]) -> bool {
+    list.iter().any(|w| words == w || words.strip_prefix(w.as_str()).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|rest| only(rest, list)))
 }
 
 /// "yes" or "no" as an answer to the question.
@@ -350,8 +356,9 @@ impl Brain {
         }
         if self.question.is_some() {
             match answer_in(&text) {
-                Some(ok) => self.answer(ok, now),
-                None => self.settle_at = Some(now + secs(1.0)), // other talk must not stick to the answer
+                Some(true) => (self.yes_at, self.settle_at) = (self.yes_at.or(Some(now + secs(0.5))), None),
+                Some(false) => self.answer(false, now),
+                None => (self.yes_at, self.settle_at) = (None, Some(now + secs(1.0))), // other talk must not stick to the answer
             }
             return;
         }
@@ -373,6 +380,9 @@ impl Brain {
     /// The voice fell silent and its last word is out: no need to wait for more of it.
     fn silent(&mut self, reading: f32, now: Instant) {
         self.still = true;
+        if self.yes_at.is_some() {
+            return self.answer(true, now);
+        }
         if self.settle_at.is_none() || self.question.is_some() {
             return;
         }
@@ -544,7 +554,7 @@ impl Brain {
         if !self.job.as_ref().is_some_and(|j| j.0 == id && !j.1.is_set()) || self.question.is_some() {
             return false;
         }
-        self.question = Some(what.into());
+        (self.question, self.yes_at) = (Some(what.into()), None);
         self.bar = false;
         if self.session {
             self.listen(Voice::Waiting);
@@ -554,6 +564,7 @@ impl Brain {
     }
 
     fn answer(&mut self, ok: bool, now: Instant) {
+        self.yes_at = None;
         if self.question.take().is_none() {
             return;
         }
@@ -702,6 +713,9 @@ impl Brain {
 
     /// Everything whose time has come.
     fn tick(&mut self, now: Instant) {
+        if due(self.yes_at, now) {
+            self.answer(true, now);
+        }
         if due(self.settle_at, now) {
             self.settled(now);
         }
@@ -742,7 +756,7 @@ impl Brain {
     fn due(&self, now: Instant) -> Option<Instant> {
         let doze = self.next_doze.filter(|t| *t > now && self.by_name);
         let teach = self.teach.at.or(self.teach.give_up).filter(|_| self.voice == Voice::Teaching);
-        [self.settle_at, self.plan_at, teach, self.redoze_at, self.happy_until, self.hide_pill.as_ref().map(|h| h.0), self.pointer_until, doze].into_iter().flatten().min()
+        [self.yes_at, self.settle_at, self.plan_at, teach, self.redoze_at, self.happy_until, self.hide_pill.as_ref().map(|h| h.0), self.pointer_until, doze].into_iter().flatten().min()
     }
 }
 
@@ -2206,8 +2220,20 @@ mod tests {
         until(&mut b, &mut now, 1100);
         assert!(b.question.is_some());
         assert_eq!(did(&mut b), ["next"]);
+        // a yes must stand still for a moment or end with a silence
+        b.words("yes", now);
+        until(&mut b, &mut now, 300);
+        b.words("yes but wait", now);
+        until(&mut b, &mut now, 600);
+        assert!(did(&mut b).is_empty() && b.question.is_some());
         b.words("Go ahead", now);
+        assert!(did(&mut b).is_empty());
+        until(&mut b, &mut now, 600);
         assert_eq!(did(&mut b), ["answer true", "quiet"]);
+        assert!(b.ask(id, "send it"));
+        b.words("yes", now);
+        b.silent(0.0, now);
+        assert!(has(&did(&mut b), "answer true"));
         assert!(b.ask(id, "send it"));
         b.words("لا", now);
         assert!(has(&did(&mut b), "answer false"));
@@ -2242,6 +2268,12 @@ mod tests {
         assert!(has(&did(&mut b), "learned hey besper,hey vester"));
         assert_eq!(answer_in("Vesper, stop"), Some(false));
         assert_eq!((answer_in("No, thanks."), answer_in("Don’t do it!"), answer_in("no problem, yes")), (Some(false), Some(false), None));
+        assert_eq!((answer_in("Yes, do it."), answer_in("No, stop!"), answer_in("yes no"), answer_in("yes but wait")), (Some(true), Some(false), None, None));
+        for (l, yes, not) in [("nl", "ja doe maar", "ja doe maar niet"), ("it", "sì fallo", "sì ma no"), ("pl", "tak zrób to", "tak nie"), ("pt", "sim pode", "sim não"),
+            ("ru", "да давай", "давай не надо"), ("uk", "так зроби це", "так ні"), ("fr", "oui vas y", "oui non"), ("de", "ja mach das", "ja mach das nicht"), ("es", "sí hazlo", "sí pero no")] {
+            let said = |s: &str, list: &str| only(&crate::texts::plain(s), &crate::texts::said(l, list));
+            assert!(said(yes, "#yes") && !said(yes, "#no") && !said(not, "#yes"), "{l}");
+        }
         assert_eq!((answer_in("ja"), answer_in("evet"), answer_in("Allow.")), (None, None, Some(true)), "the ear hears English here");
         assert!(drawing_says_it("تم.", true) && !drawing_says_it("Done.", false));
         assert_eq!(names_in(["Amelia, see you, 12:45", "Send", "12:45", "a long line of text that is no name", "Amelia", "Secret | password field"].into_iter()), ["Amelia", "Send"]);
