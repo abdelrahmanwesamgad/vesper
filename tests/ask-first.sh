@@ -2,7 +2,7 @@
 # Plans that never ask, run in real apps: Vesper itself must stop the risky ones and leave the harmless ones alone.
 # Needs an unlocked screen and Accessibility for the program that runs this. It opens and closes Terminal, Finder, Safari and TextEdit windows.
 cd "$(dirname "$0")" || exit 1
-V=${VESPER:-/Applications/Vesper.app/Contents/MacOS/Vesper}
+V=${VESPER:-$PWD/../trial/Vesper.app/Contents/MacOS/Vesper} # from ./build.sh --trial: the real one has no --do and --screen
 export VESPER_CODEX=$PWD/fake-codex
 D=$(mktemp -d); bad=0
 check() { # check <name> <asks|quiet> <plan> [words the question must hold]

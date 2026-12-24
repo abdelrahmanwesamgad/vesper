@@ -1,5 +1,6 @@
 # build output
 Vesper.app/
+trial/
 *.icns
 # screen recordings and screenshots can show private things
 *.mp4

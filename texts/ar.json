@@ -215,5 +215,7 @@
  "Agent: {}": "الوكيل: {}",
  "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "يمكن عندها لبرامج مثل Claude Code إعطاء Vesper مهامّ وقراءة الشاشة. خطواتها الخطرة تسألك دائمًا.",
  "The AI says: “{}”": "يقول الذكاء الاصطناعي: “{}”",
- "This is only the start of it: {} characters": "هذه البداية فقط، والنص كله {} حرفًا"
+ "This is only the start of it: {} characters": "هذه البداية فقط، والنص كله {} حرفًا",
+ "use {} for this task": "استخدام {} لهذه المهمة",
+ "open {} and use it for this task": "فتح {} واستخدامه لهذه المهمة"
 }

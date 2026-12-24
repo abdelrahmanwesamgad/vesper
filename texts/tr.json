@@ -215,5 +215,7 @@
  "Agent: {}": "Ajan: {}",
  "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "Claude Code gibi programlar o zaman Vesper’a görev verebilir ve ekranı okuyabilir. Riskli adımları her zaman size sorulur.",
  "The AI says: “{}”": "Yapay zeka diyor ki: “{}”",
- "This is only the start of it: {} characters": "Bu yalnızca başı: toplam {} karakter"
+ "This is only the start of it: {} characters": "Bu yalnızca başı: toplam {} karakter",
+ "use {} for this task": "bu görev için {} kullanmak",
+ "open {} and use it for this task": "{} öğesini açıp bu görev için kullanmak"
 }
