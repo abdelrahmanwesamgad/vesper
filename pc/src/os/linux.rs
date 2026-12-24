@@ -3091,12 +3091,6 @@ pub fn window(how: &str) -> Result<String, String> {
 
 // ---------------------------------------------------------------- menus
 
-/// Menus that list the user's own pages, windows, files or contacts: their names stay on this PC.
-fn is_private(path: &[String]) -> bool {
-    const PRIVATE: &[&str] = &["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
-    path.iter().any(|name| PRIVATE.iter().any(|p| name.starts_with(p)))
-}
-
 /// The items under a menu bar entry or a submenu; some toolkits put a menu box in between.
 async fn menu_items(conn: &zbus::Connection, node: &ObjectRefOwned) -> Vec<(ObjectRefOwned, String)> {
     let mut kids = children(conn, node, false).await;
@@ -3136,27 +3130,18 @@ async fn choose(conn: &zbus::Connection, path: &str, how: Menu) -> Result<String
     if names.len() < 2 {
         return Err("menu needs a path like “Format > Font”".into());
     }
-    let list = |level: &[(ObjectRefOwned, String)]| {
-        level.iter().map(|l| l.1.as_str()).filter(|t| !t.is_empty()).take(40).collect::<Vec<_>>().join(", ")
-    };
     let mut level = menu_items(conn, &bar).await;
-    let (mut chosen, mut taken) = (None, vec![]);
+    let titles = |level: &[(ObjectRefOwned, String)]| level.iter().map(|l| l.1.clone()).collect::<Vec<_>>();
+    let (mut chosen, mut way) = (None, Path::new(how));
     for name in names {
-        let titles: Vec<String> = level.iter().map(|l| l.1.clone()).collect();
-        let Some(i) = best_menu(name, &titles) else {
-            let place = if taken.is_empty() { "the menu bar".into() } else { taken.join(" > ") };
-            let there = if is_private(&taken) { String::new() } else { format!("; there is: {}", list(&level)) };
-            return Err(format!("no “{name}” in {place}{there}"));
-        };
-        let (node, title) = level.swap_remove(i);
-        taken.push(title);
+        let i = way.take(name, &titles(&level))?;
+        let (node, _) = level.swap_remove(i);
         level = menu_items(conn, &node).await;
         chosen = Some(node);
     }
-    let shown = taken.join(" > ");
+    let shown = way.shown();
     if !level.is_empty() {
-        let with = if is_private(&taken) { String::new() } else { format!(" with: {}", list(&level)) };
-        return Err(format!("“{shown}” is a menu{with}"));
+        return Err(way.is_menu(&titles(&level)));
     }
     let item = chosen.ok_or_else(none)?;
     let failed = || format!("could not choose {shown}");
@@ -3601,8 +3586,6 @@ mod tests {
         assert_eq!(best_menu("Font", &titles(&["Font Panel", "Font"])), Some(1));
         assert_eq!(best_menu("export as pdf", &titles(&["Export", "Export as PDF…"])), Some(1));
         assert_eq!(best_menu("Ex", &titles(&["Export", "Exit"])), None);
-        assert!(is_private(&titles(&["File", "Open Recent"])) && is_private(&titles(&["Go", "Recent Folders"])));
-        assert!(!is_private(&titles(&["Format", "Font"])));
 
         assert!(["1Password", "KeePassXC", "org.gnome.seahorse.Application", "kwalletmanager5", "Secrets"].iter().all(|a| holds_secrets(a)));
         assert!(!holds_secrets("Text Editor"));

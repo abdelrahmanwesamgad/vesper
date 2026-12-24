@@ -210,6 +210,76 @@ fn best_menu(name: &str, titles: &[String]) -> Option<usize> {
     have.iter().position(|h| *h == want).or_else(|| (near.len() == 1).then(|| near[0]))
 }
 
+/// The same name, whatever its capital letters and with or without the dots at its end.
+fn same_name(a: &str, b: &str) -> bool {
+    let whole = |s: &str| {
+        let s = crate::run::one_line(s).trim().to_lowercase();
+        s.strip_suffix('…').or_else(|| s.strip_suffix("...")).unwrap_or(&s).trim_end().to_owned()
+    };
+    whole(a) == whole(b)
+}
+/// Menus that list the user's own pages, windows, files or contacts: their names stay on this computer.
+fn private(path: &[String]) -> bool {
+    let lists = ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
+    path.iter().any(|name| lists.iter().any(|l| name.starts_with(l)))
+}
+fn names_of(titles: &[String]) -> String {
+    titles.iter().filter(|t| !t.is_empty()).take(40).cloned().collect::<Vec<_>>().join(", ")
+}
+/// The way down from the menu bar, by the titles that the app gives.
+struct Path {
+    how: Menu,
+    english: bool,
+    taken: Vec<String>,
+}
+impl Path {
+    fn new(how: Menu) -> Path {
+        Path { how, english: false, taken: vec![] }
+    }
+    /// Whether the names in the menu are neither listed nor found by their beginning. For an agent only those known as harmless
+    /// are, by their English titles: nothing tells the private ones in another language.
+    fn hides(&self) -> bool {
+        let harmless = || ["File", "Edit", "View", "Format", "Insert", "Tools", "Help"].contains(&self.taken[0].as_str());
+        private(&self.taken) || (self.how != Menu::Choose && !self.taken.is_empty() && !(self.english && harmless()))
+    }
+    /// The item in the menu with these titles.
+    fn take(&mut self, name: &str, titles: &[String]) -> Result<usize, String> {
+        if self.taken.is_empty() {
+            self.english = titles.iter().any(|t| t == "Edit"); // "File" is a menu in Italian as well
+        }
+        let hides = self.hides();
+        let found = if hides && self.how != Menu::Choose {
+            let mut same = (0..titles.len()).filter(|i| same_name(&titles[*i], name));
+            same.next().filter(|_| same.next().is_none())
+        } else {
+            best_menu(name, titles)
+        };
+        let i = found.ok_or_else(|| {
+            let place = if self.taken.is_empty() { "the menu bar".into() } else { self.shown() };
+            let there = if hides { String::new() } else { format!("; there is: {}", names_of(titles)) };
+            format!("no “{name}” in {place}{there}")
+        })?;
+        self.taken.push(titles[i].clone());
+        Ok(i)
+    }
+    fn shown(&self) -> String {
+        self.taken.join(" > ")
+    }
+    fn is_menu(&self, titles: &[String]) -> String {
+        let with = if self.hides() { String::new() } else { format!(" with: {}", names_of(titles)) };
+        format!("“{}” is a menu{with}", self.shown())
+    }
+}
+/// The path of a menu item for the program that asked for it: the words that it sent, and the app's only where they were a beginning.
+pub fn told_menu(shown: &str, sent: &str) -> String {
+    let parts = |s: &str| s.split('>').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect::<Vec<_>>();
+    let (shown, sent) = (parts(shown), parts(sent));
+    if shown.len() != sent.len() {
+        return sent.join(" > ");
+    }
+    shown.into_iter().zip(sent).map(|(real, own)| if same_name(&real, &own) { own } else { real }).collect::<Vec<_>>().join(" > ")
+}
+
 /// What has the keyboard inside the front window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Focus {

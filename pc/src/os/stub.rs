@@ -244,13 +244,22 @@ pub fn window(how: &str) -> Result<String, String> {
 }
 /// "Format > Font…": an item of the menu bar of the front app. The error lists the names that exist.
 pub fn menu(path: &str, how: Menu) -> Result<String, String> {
-    let shown = MENU.lock().unwrap().map_or_else(
-        || Ok(path.to_owned()),
-        |all| {
-            let all = all.map(String::from);
-            best_menu(path, &all).map(|i| all[i].clone()).ok_or(format!("no “{path}”"))
-        },
-    )?;
+    let Some(all) = *MENU.lock().unwrap() else { return how.ends(path, path).unwrap_or_else(|| did(format!("menu {path}"))) };
+    let mut level: Vec<Vec<String>> = all.iter().map(|p| p.split(" > ").map(String::from).collect()).collect();
+    let mut way = Path::new(how);
+    for (n, name) in path.split('>').map(str::trim).enumerate() {
+        let mut titles: Vec<String> = level.iter().filter_map(|p| p.get(n).cloned()).collect();
+        if n == 0 {
+            titles.dedup(); // items of the same menu
+        }
+        let title = titles[way.take(name, &titles)?].clone();
+        level.retain(|p| p.get(n) == Some(&title));
+    }
+    let inside: Vec<String> = level.iter().filter_map(|p| p.get(way.taken.len()).cloned()).collect();
+    if !inside.is_empty() {
+        return Err(way.is_menu(&inside));
+    }
+    let shown = way.shown();
     how.ends(&shown, path).unwrap_or_else(|| did(format!("menu {shown}")))
 }
 /// JPEG of one display without Vesper's own windows, scaled so that one pixel is one point.

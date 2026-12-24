@@ -2116,24 +2116,6 @@ fn menu_title(raw: &str) -> String {
     let name = raw.split('\t').next().unwrap_or("");
     one_line(&name.replace("&&", "\u{0}").replace('&', "").replace('\u{0}', "&")).trim().to_string()
 }
-/// Menus that list the user's own pages, windows, files or contacts: their names stay on this PC.
-fn private(path: &[String]) -> bool {
-    let lists = ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
-    path.iter().any(|name| lists.iter().any(|l| name.starts_with(l)))
-}
-fn names_of(titles: &[String]) -> String {
-    titles.iter().filter(|t| !t.is_empty()).take(40).cloned().collect::<Vec<_>>().join(", ")
-}
-fn no_such(name: &str, taken: &[String], titles: &[String]) -> String {
-    let place = if taken.is_empty() { "the menu bar".into() } else { taken.join(" > ") };
-    let there = if private(taken) { String::new() } else { format!("; there is: {}", names_of(titles)) };
-    format!("no “{name}” in {place}{there}")
-}
-fn is_menu(taken: &[String], titles: &[String]) -> String {
-    let with = if private(taken) { String::new() } else { format!(" with: {}", names_of(titles)) };
-    format!("“{}” is a menu{with}", taken.join(" > "))
-}
-
 /// The old menu bars of Windows itself: read and chosen without opening them.
 fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Result<String, String> {
     let title = |m: HMENU, i: i32| {
@@ -2147,24 +2129,20 @@ fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Resul
         unsafe { SendMessageTimeoutW(hwnd(window), message, WPARAM(m.0 as usize), LPARAM(place as isize), SMTO_ABORTIFHUNG, 500, None) };
     };
     shown(WM_INITMENU, bar, 0);
-    let (mut level, mut chosen, mut taken): (HMENU, Option<(HMENU, i32)>, Vec<String>) = (bar, None, vec![]);
+    let (mut level, mut chosen, mut way): (HMENU, Option<(HMENU, i32)>, Path) = (bar, None, Path::new(how));
     for name in names {
         let titles: Vec<String> = (0..count(level)).map(|i| title(level, i)).collect();
-        if let Some((m, i)) = chosen && unsafe { GetSubMenu(m, i) }.is_invalid() {
-            return Err(no_such(name, &taken, &[]));
-        }
-        let i = best_menu(name, &titles).ok_or_else(|| no_such(name, &taken, &titles))?;
-        taken.push(titles[i].clone());
+        let i = way.take(name, &titles)?;
         chosen = Some((level, i as i32));
         level = unsafe { GetSubMenu(level, i as i32) };
         if !level.is_invalid() {
             shown(WM_INITMENUPOPUP, level, i as i32);
         }
     }
-    let path = taken.join(" > ");
+    let path = way.shown();
     let Some((menu, i)) = chosen else { return Err(format!("could not choose {path}")) };
     if !level.is_invalid() {
-        return Err(is_menu(&taken, &(0..count(level)).map(|i| title(level, i)).collect::<Vec<_>>()));
+        return Err(way.is_menu(&(0..count(level)).map(|i| title(level, i)).collect::<Vec<_>>()));
     }
     if unsafe { GetMenuState(menu, i as u32, MF_BYPOSITION) } & (MF_GRAYED.0 | MF_DISABLED.0) != 0 {
         return Err(format!("“{path}” is greyed out now"));
@@ -2218,13 +2196,11 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], how: Menu, o
     if level.is_empty() {
         return Err(none());
     }
-    let mut taken = vec![];
+    let mut way = Path::new(how);
     for (n, name) in names.iter().enumerate() {
         let titles: Vec<String> = level.iter().map(current_name).collect();
-        let i = best_menu(name, &titles).ok_or_else(|| no_such(name, &taken, &titles))?;
-        let item = level[i].clone();
-        taken.push(titles[i].clone());
-        let path = taken.join(" > ");
+        let item = level[way.take(name, &titles)?].clone();
+        let path = way.shown();
         if !unsafe { item.CurrentIsEnabled() }.is_ok_and(|b| b.as_bool()) {
             return Err(format!("“{path}” is greyed out now"));
         }
@@ -2248,7 +2224,7 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], how: Menu, o
         if let Some(p) = submenu {
             let _ = unsafe { p.Expand() };
             opened.push(p);
-            return Err(is_menu(&taken, &opened_items(uia, window, &item, &items).iter().map(current_name).collect::<Vec<_>>()));
+            return Err(way.is_menu(&opened_items(uia, window, &item, &items).iter().map(current_name).collect::<Vec<_>>()));
         }
         if let Some(done) = how.ends(&path, &names.join(" > ")) {
             return done;
@@ -2532,7 +2508,6 @@ mod tests {
         assert_eq!((menu_title("&Save\tCtrl+S"), menu_title("Tom && Jerry")), ("Save".into(), "Tom & Jerry".into()));
         let titles: Vec<String> = ["Font…", "Find", "Find Next"].map(String::from).to_vec();
         assert_eq!((best_menu("font", &titles), best_menu("find", &titles), best_menu("fi", &titles)), (Some(0), Some(1), None));
-        assert!(private(&["Bookmarks".into()]) && !private(&["File".into()]));
         assert!(secrets("keepassxc", "") && secrets("protonpass", "") && secrets("x", "Proton Pass") && !secrets("notepad", "Notepad"));
         assert_eq!(app_name("explorer", Some("Windows Explorer".into())), "File Explorer");
         assert_eq!((app_name("chrome", Some("Google Chrome".into())), app_name("notepad", None)), ("Google Chrome".into(), "Notepad".into()));

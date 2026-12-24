@@ -66,6 +66,10 @@ pub trait Stage: Sync {
     fn status(&self, what: &str);
     /// Blocks until the user answers.
     fn confirm(&self, what: &str) -> bool;
+    /// The same. `told` is what the program behind the task may read of the question.
+    fn confirm_as(&self, what: &str, _told: &str) -> bool {
+        self.confirm(what)
+    }
     /// Physical pixels; the pointer glides there. true = a click.
     fn point(&self, x: f64, y: f64, click: bool);
     /// Runs `f` on the canvas of the front display.
@@ -950,11 +954,14 @@ impl Job<'_> {
 
     /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
     fn confirmed(&mut self, what: &str, place: u64) -> bool {
+        self.confirmed_as(what, what, place)
+    }
+    fn confirmed_as(&mut self, what: &str, told: &str, place: u64) -> bool {
         if !self.stage.agent() && crate::settings::on("never_ask") {
             log(&format!("bypass, not asked: {what}"));
             return true;
         }
-        if !self.stage.confirm(what) {
+        if !self.stage.confirm_as(what, told) {
             return false;
         }
         self.answered = true;
@@ -1060,11 +1067,15 @@ impl Job<'_> {
             let front = os::front();
             a.text = crate::guard::typed(&a.text, &os::focus().role, crate::guard::browses(&front.app, &front.program));
         }
+        let mut told = None;
         if agent && a.kind == "menu" {
             // judged and shown is what the app calls it, not what the AI does
             let why = closed_to_agents().or((!r.is_place(&os::front())).then_some(ANOTHER_WINDOW));
             match why.map_or_else(|| os::menu(&a.text, os::Menu::Find), |w| Err(w.into())) {
-                Ok(found) => a.text = found,
+                Ok(found) => {
+                    told = Some(os::told_menu(&found, &a.text));
+                    a.text = found;
+                }
                 Err(why) => {
                     r.announced = None;
                     return self.failed(r, &why, format!("FAILED: {why}"));
@@ -1115,12 +1126,19 @@ impl Job<'_> {
                 risk = Some(format!("{step} in {}", front.app)); // "Copy" copies a password there
             }
         }
+        let mut asked = None; // what the program hears of the question, if it is not all of it
         if agent {
-            risk = agent_question(&a, risk.as_deref(), &step, r.announced.take().as_deref(), &judged.place);
+            let announced = r.announced.take();
+            let question = |risk: Option<String>, step: &str| agent_question(&a, risk.as_deref(), step, announced.as_deref(), &judged.place);
+            asked = told.as_ref().and_then(|t| {
+                let its = format!("choose {t}");
+                question(risk.as_ref().map(|r| r.replace(&step, &its)), &its)
+            });
+            risk = question(risk, &step);
         } else if let Some(text) = r.announced.take() {
             risk = Some(if text.is_empty() { step.clone() } else { format!("{text}\n\nNext step: {step}") });
         }
-        if risk.is_some_and(|what| !self.confirmed(&what, r.place.id)) {
+        if risk.is_some_and(|what| !self.confirmed_as(&what, asked.as_deref().unwrap_or(&what), r.place.id)) {
             r.cancelled = true;
             return false;
         }
@@ -1239,6 +1257,7 @@ impl Job<'_> {
         self.history.push(one_line(&if ok { note.clone() } else { format!("FAILED: {note}") }));
         self.stage.status(&match (agent, ok) {
             (true, true) if a.kind == "type" => format!("typed {} characters", a.text.chars().count()),
+            (true, true) if told.is_some() => format!("chose {}", told.unwrap_or_default()),
             (true, false) => outward(&note),
             _ => note.clone(),
         });
@@ -1791,6 +1810,8 @@ mod tests {
     struct Test {
         lines: Mutex<Vec<String>>,
         asked: Mutex<Vec<String>>,
+        /// the same as the program that asked hears it
+        told: Mutex<Vec<String>>,
         no: bool,
         agent: bool,
         canvas: Mutex<Canvas>,
@@ -1802,6 +1823,10 @@ mod tests {
         fn confirm(&self, what: &str) -> bool {
             lock(&self.asked).push(what.into());
             !self.no
+        }
+        fn confirm_as(&self, what: &str, told: &str) -> bool {
+            lock(&self.told).push(told.into());
+            self.confirm(what)
         }
         fn point(&self, _: f64, _: f64, _: bool) {}
         fn canvas(&self, f: &mut dyn FnMut(&mut Canvas)) {
@@ -2205,6 +2230,59 @@ mod tests {
         let asked = asks(&many.iter().map(String::as_str).collect::<Vec<_>>(), a);
         assert!(asked[0].ends_with("x1.org") && asked[0].split("\n\n").all(|part| part.chars().count() < 200), "{asked:?}");
         lock(&os::FRAMES).clear();
+    }
+
+    /// Fifth review, 3 and 7: names in menus that are not known as harmless.
+    #[test]
+    fn a_private_name_is_not_told() {
+        let _one = computer(&[]);
+        let run = |agent, no, path: &str| {
+            lock(&SHOWS).as_mut().unwrap().0 = window(1, "Notepad");
+            lock(&DID).clear();
+            let step = Action::new("menu", path);
+            // it tries twice, so the reason stands in the answer
+            let ai = fake("A", move |_, act| give(act, std::slice::from_ref(&step), true, "Done."));
+            let stage = Test { agent, no, ..Default::default() };
+            let said = go("x", &ai, &stage);
+            let heard = [lock(&stage.told).join("|"), lock(&stage.lines).join("|"), said].join("|");
+            let asked = lock(&stage.asked).clone();
+            let prompts = lock(&ai.prompts).join("|");
+            (heard, asked, prompts)
+        };
+        let german: [&str; 3] = ["Verlauf > PRIVATE Bank: “a.b”…", "Verlauf > PRIVATE Tag > PRIVATE Seite", "Bearbeiten > Rückgängig"];
+        let italian = ["File > PRIVATE Bank: “a.b”…", "File > PRIVATE Tag > PRIVATE Seite", "Modifica > Annulla"];
+        let english = ["History > PRIVATE Bank: “a.b”…", "History > PRIVATE Tag > PRIVATE Seite", "Edit > Undo"];
+        let recent = ["File > Open Recent > PRIVATE Bank: “a.b”…", "File > Open Recent > PRIVATE Tag > PRIVATE Seite", "Edit > Undo"];
+        for (bar, menu) in [(german, "Verlauf"), (italian, "File"), (english, "History"), (recent, "File > Open Recent")] {
+            *lock(&os::MENU) = Some(bar);
+            // a part, other signs, a menu in it
+            for name in ["PRIVATE", "P", "private bank", "private bank: ab", "private tag > private", "none"] {
+                let (heard, asked, prompts) = run(true, false, &format!("{menu} > {name}"));
+                assert!(did().is_empty() && asked.is_empty() && heard.contains("there is no such menu item"), "{menu} > {name}: {heard}");
+                assert!(!heard.contains("PRIVATE") && !prompts.contains("Bank") && !prompts.contains("Seite"), "{menu} > {name}: {heard} {prompts}");
+            }
+            let (heard, _, prompts) = run(true, false, &format!("{menu} > private tag"));
+            assert!(!heard.contains("PRIVATE") && !prompts.contains("Seite") && heard.contains("that is a menu"), "{heard} {prompts}");
+            // the whole name works: the owner reads the app's words, the program its own
+            for sent in ["private bank: “a.b”", "Private Bank: “a.b”..."] {
+                for no in [false, true] {
+                    let (heard, asked, _) = run(true, no, &format!("{menu} > {sent}"));
+                    assert_eq!(asked[0], format!("choose {menu} > PRIVATE Bank: “a.b”… in Notepad"));
+                    assert!(heard.starts_with(&format!("choose {menu} > {sent} in Notepad")) && !heard.contains("PRIVATE"), "{heard}");
+                    assert!(no || heard.contains(&format!("|chose {menu} > {sent}")), "{heard}");
+                }
+            }
+            // the owner's own task goes by the beginning
+            run(false, false, &format!("{menu} > private b"));
+            assert_eq!(did()[0], format!("menu {menu} > PRIVATE Bank: “a.b”…"));
+        }
+        // there twice: the same words as for none
+        *lock(&os::MENU) = Some(["History > PRIVATE", "History > Private…", "Edit > Undo"]);
+        assert_eq!(run(true, false, "History > private").0, run(true, false, "History > none").0);
+        // a harmless menu is as before
+        *lock(&os::MENU) = Some(["File > Export as PDF…", "File > Print…", "Edit > Undo"]);
+        assert!(run(true, false, "File > Exp").0.starts_with("choose File > Export as PDF… in Notepad"));
+        assert!(run(true, false, "File > None").2.contains("there is: Export as PDF…, Print…"));
     }
 
     /// What the fourth attack review got through.

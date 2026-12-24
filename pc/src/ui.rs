@@ -886,9 +886,12 @@ impl run::Stage for Stage {
         self.send(Msg::Status { id: self.id, what: what.into() });
     }
     fn confirm(&self, what: &str) -> bool {
+        self.confirm_as(what, what)
+    }
+    fn confirm_as(&self, what: &str, told: &str) -> bool {
         let (answer, asked) = mpsc::channel();
         let ok = if let Some(a) = &self.agent {
-            a.desk.ask(a.task, what);
+            a.desk.ask(a.task, told);
             let (name, parent) = a.by.rsplit_once(" (").unwrap_or((&a.by, ""));
             let name = name.replace(['“', '”'], "'"); // it ends where Vesper says
             let who = if parent.is_empty() { format!("Agent: “{name}”") } else { format!("Agent: “{name}” ({parent}") };
