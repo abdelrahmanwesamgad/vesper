@@ -718,7 +718,7 @@ func clickAt(_ p: CGPoint) {
 }
 
 /// false if Stop came before the end. still: for an agent, whether the text still goes where it was allowed; asked before every letter.
-@discardableResult func typeText(_ s: String, _ cancel: Cancel = Cancel(), still: (() -> Bool)? = nil) -> Bool {
+@discardableResult func typeText(_ s: String, _ cancel: Cancel = Cancel(), still: (() -> Bool)? = nil, wrote: ((Character) -> Void)? = nil) -> Bool {
     defer { if s.contains("\n") { letGo() } } // a line break is sent with shift
     let place = keyboardPid()
     for (n, ch) in plainText(s).enumerated() {
@@ -736,6 +736,7 @@ func clickAt(_ p: CGPoint) {
             e?.setIntegerValueField(.eventSourceUserData, value: ours)
             e?.post(tap: .cghidEventTap)
         }
+        wrote?(ch)
         usleep(4_000)
     }
     return true
@@ -1133,8 +1134,12 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
     case "open_url":
         guard let url = URL(string: a.text), ["http", "https"].contains(url.scheme ?? "") else { return (false, "bad url") }
         opening.begin(url)
-        NSWorkspace.shared.open(url)
-        return (true, "opened \(a.text)")
+        guard let bound else { NSWorkspace.shared.open(url); return (true, "opened \(a.text)") }
+        guard let browser = bound.path, !browser.isEmpty else { return (false, "no browser opens this") }
+        let done = DispatchSemaphore(value: 0)
+        var wrong: Error?
+        NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: browser), configuration: .init()) { wrong = $1; done.signal() }
+        return done.wait(timeout: .now() + 10) == .success && wrong == nil ? (true, "opened \(a.text)") : (false, "the browser did not open \(a.text)")
     case "click":
         guard elements.indices.contains(a.target) else { return (false, "no element \(a.target)") }
         let e = elements[a.target]
@@ -1166,13 +1171,13 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             if cancel.isSet || Date() > moved { return (false, "nothing typed: the keyboard is on the \(f.role.dropFirst(2)) “\(f.label.prefix(80))”, not in a text field") }
             usleep(40_000)
         }
-        guard typeText(a.text, cancel, still: still) else { return (false, still?() == false ? anotherWindow + ", only the start of the text is there" : "typing was interrupted, only the start of the text is there") }
+        guard typeText(a.text, cancel, still: still, wrote: bound?.wrote) else { return (false, still?() == false ? anotherWindow + ", only the start of the text is there" : "typing was interrupted, only the start of the text is there") }
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
     case "key":
         if let on = muteWord(a.text) { setMuted(on); return (true, "pressed \(a.text)") }
         if let media = mediaKey(a.text) { pressMedia(media); usleep(50_000); return (true, "pressed \(a.text)") }
-        if a.text.count == 1, parseKey(a.text) == nil { if inPassword() { return (false, typeItYourself) }; let done = typeText(a.text, cancel, still: still); return done || bound == nil ? (true, "typed \(a.text)") : (false, anotherWindow) } // * ( ? ...
+        if a.text.count == 1, parseKey(a.text) == nil { if inPassword() { return (false, typeItYourself) }; let done = typeText(a.text, cancel, still: still, wrote: bound?.wrote); return done || bound == nil ? (true, "typed \(a.text)") : (false, anotherWindow) } // * ( ? ...
         guard let (code, flags) = parseKey(a.text) else { return (false, "unknown key \(a.text)") }
         if flags == .maskCommand, code == 33 || code == 30, named(frontPlace().app, browsers), !canTurn(code == 33 ? "[" : "]") {
             return (false, "there is no page to go \(code == 33 ? "back" : "forward") to")
@@ -1931,7 +1936,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 var step = nextStep(a, elements, area.origin)
                 var risk = stepRisk(a, step, at.app, at.window)
                 if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
-                var bound: Bound?
+                var bound: Bound?, met = Meets()
                 if let agent {
                     let m = meets(a, elements, area.origin, agent), tied = actsOnWindow(a), keys = ["type", "key"].contains(a.kind)
                     if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin) }
@@ -1952,8 +1957,9 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                         }
                     }
                     agent.used.formUnion(firsts.map(\.key))
+                    met = m
                     risk = nil // asked
-                    bound = Bound(path: a.kind == "open_app" ? m.path : nil) { point in !cancel.isSet && Front.now == seen && sameField() && (point.map(ownerAt) ?? m.pid) == m.pid }
+                    bound = Bound(path: ["open_app", "open_url"].contains(a.kind) ? m.path : nil) { point in !cancel.isSet && Front.now == seen && sameField() && (point.map(ownerAt) ?? m.pid) == m.pid }
                 } else if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
@@ -1970,8 +1976,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 acted = true
                 if agent != nil, cancel.isSet { return false } // Stop while the question was open or just after it
                 let clipboard = agent == nil ? 0 : NSPasteboard.general.changeCount
-                let r = perform(a, elements, cancel, area.origin, bound: bound)
-                if let agent, a.kind == "type" { agent.written += " " + a.text }
+                let r = agent?.doing(a, met, field) { bound!.wrote = $0; return perform(a, elements, cancel, area.origin, bound: bound) } ?? perform(a, elements, cancel, area.origin)
                 if let agent, r.ok, copies(a) {
                     let until = Date().addingTimeInterval(0.5)
                     while NSPasteboard.general.changeCount == clipboard, Date() < until { usleep(20_000) }
@@ -3023,7 +3028,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         canvas.clear() // the last answer to the user is not for the agent
         takeOver()
         escHere = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { self.escPressed($0); return $0 } // while its question is in front
-        for w in [pet, pill] { w.worksWhenModal = true } // so Stop works then too
+        for w in [pet, pill] { (w.worksWhenModal, w.level) = (true, App.workLevel) } // so Stop works then too, and nothing the agent draws covers it
         pillText.lineBreakMode = .byTruncatingTail
         showAgent(task, "working")
         return true
@@ -3035,7 +3040,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         agent = nil
         busy = false
         drafting.set(false)
-        for w in [pet, pill] { w.worksWhenModal = false }
+        for w in [pet, pill] { (w.worksWhenModal, w.level) = (false, .statusBar) }
+        canvas.clear() // what it drew goes with it
         arrow.hide(after: 2)
         let rest = inbox.take()
         if !rest.isEmpty { pillText.lineBreakMode = .byTruncatingHead; start(rest.joined(separator: " ")); return }
@@ -3177,7 +3183,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     /// Called off the main thread; waits for the button or a spoken answer.
-    static let questionLevel = NSWindow.Level.screenSaver + 2 // the drawings are at screenSaver, their ✕ one above
+    static let workLevel = NSWindow.Level.screenSaver + 2, questionLevel = workLevel + 1 // the drawings are at screenSaver, their ✕ one above
     private var asking = false
     /// Also those that come while the question is open.
     func hideDrawings(_ hidden: Bool) {
@@ -3196,11 +3202,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             alert.addButton(withTitle: tr("Cancel")) // default, so a stray Return cancels
             alert.addButton(withTitle: tr("Allow"))
             NSApp.activate(ignoringOtherApps: true)
-            if task != nil { // nothing the agent drew may lie over it or beside it
-                self.hideDrawings(true)
-                alert.window.level = App.questionLevel
-                RunLoop.main.perform(inModes: [.modalPanel]) { alert.window.level = App.questionLevel } // a modal window gets a level of its own
-            }
+            if task != nil { self.hideDrawings(true) } // nothing the agent drew may lie beside it either
+            alert.window.level = App.questionLevel
+            RunLoop.main.perform(inModes: [.modalPanel]) { alert.window.level = App.questionLevel } // a modal window gets a level of its own
             defer { if task != nil { self.hideDrawings(false) } }
             if task != nil { // it comes up while the user works: a click meant for something else must not allow it
                 let allow = alert.buttons[1]

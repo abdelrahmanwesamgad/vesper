@@ -48,7 +48,8 @@ struct Front: Equatable {
     static var now: Front { let pid = keyboardPid(); return Front(pid: pid, window: attr(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute).map { $0 as! AXUIElement }) }
 }
 /// Goes along into an agent's step, so that it reaches what was checked. still: is it all as it was, also what is at that point, and has nobody pressed Stop?
-struct Bound { var path: String?; let still: (CGPoint?) -> Bool }
+/// wrote: gets every letter that is really typed.
+struct Bound { var path: String?; var wrote: (Character) -> Void = { _ in }; let still: (CGPoint?) -> Bool }
 let anotherWindow = "Another window came to the front"
 
 struct Meets: Equatable {
@@ -61,6 +62,8 @@ struct Meets: Equatable {
     var dialog = false
     /// The address of the page in a browser; nil: it could not be read. An empty tab has one, about:blank for example.
     var page: String?
+    /// The address of the frame in the page that gets the step, if it is in one.
+    var frame: String?
     /// What is clicked, or has the keyboard: is it in the page, its role, and where it leads if it is a link.
     var inPage = false, role = "", link: String?
     var focus = Focus()
@@ -70,9 +73,11 @@ struct Meets: Equatable {
     var search = false
     /// A menu is open over the window.
     var menuOpen = false
-    /// Something is selected that this task did not write, or the field does not say.
+    /// The step would take away something that this task did not write into this field, or the field does not say.
     var foreign = false
-    /// The host of the page, and that of the address this step leads to, is out on the internet.
+    /// The tab or window that cmd+w closes was opened by this task.
+    var mine = false
+    /// The host of the page, with that of the frame, and that of the address this step leads to, is out on the internet.
     var pageOut = false, goalOut = false
     /// The shortcut of a menu item.
     var item: String?
@@ -82,7 +87,12 @@ struct Meets: Equatable {
     var trust: Trust { howFar(id, path, app, document: document) }
     var textEdit: Bool { id.lowercased() == "com.apple.textedit" }
     /// The app and the site, as Vesper read them, for the question.
-    var place: String { (other ?? app) + (page.map { " · " + (URL(string: $0)?.host ?? String($0.prefix(60))) } ?? "") }
+    var place: String { (other ?? app) + (site.isEmpty ? "" : " · " + site) }
+    /// The host of the page, and beside it that of the frame if it is another.
+    var site: String {
+        let hosts = [page, frame].compactMap { $0 }.map { URL(string: $0)?.host?.lowercased() ?? String($0.prefix(60)) }
+        return hosts.count == 2 && hosts[0] == hosts[1] ? hosts[0] : hosts.joined(separator: " · ")
+    }
 }
 
 /// What does something in a window. Opening, drawing, waiting and reading do not.
@@ -103,6 +113,20 @@ private func upwards(_ e: AXUIElement) -> [AXUIElement] {
 func insidePage(_ roles: [String]) -> (inPage: Bool, area: Int?) {
     let whole = roles.last == kAXWindowRole, area = roles.lastIndex(of: "AXWebArea")
     return (area != nil || !whole, whole ? area : nil)
+}
+/// The link a press lands on, from the roles of upwards(). A button inside a link is a button.
+func linkPlace(_ roles: [String]) -> Int? {
+    roles.prefix(7).firstIndex { ["AXLink", "AXButton", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton"].contains($0) }.flatMap { roles[$0] == "AXLink" ? $0 : nil }
+}
+/// A browser presses what lies in the middle of a link. Three levels deep; more than 60 parts count as one.
+private func holdsButton(_ link: AXUIElement) -> Bool {
+    var level = [link], seen = 0
+    for _ in 0..<3 {
+        level = level.flatMap { attr($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+        seen += level.count
+        if seen > 60 || level.contains(where: { ["AXButton", "AXMenuButton", "AXPopUpButton", "AXCheckBox"].contains(role($0)) }) { return true }
+    }
+    return false
 }
 /// Vivaldi draws its own window as a page; it does not count.
 let vivaldi = "chrome-extension://mpognobbkildjkofajifpdfhcoklimli/"
@@ -149,25 +173,166 @@ private func openFile(_ app: AXUIElement) -> String? {
     default: return unreadable
     }
 }
-/// Whether typing here would replace something the task did not write.
-private func foreignSelection(_ e: AXUIElement, _ written: String) -> Bool {
-    let text = selectedText()
-    if !text.isEmpty { return !isOwn(text, written) }
-    if let range = attr(e, kAXSelectedTextRangeAttribute) {
-        var r = CFRange()
-        return !AXValueGetValue(range as! AXValue, .cfRange, &r) || r.length > 0
+
+// MARK: - what is the task's own
+
+func contains(_ list: [AXUIElement], _ e: AXUIElement?) -> Bool { e.map { e in list.contains { CFEqual($0, e) } } ?? false }
+
+/// Where the pieces a task typed stand in a text. One that is there more often than it was typed may be the owner's: it is lost.
+func ownPlaces(_ pieces: [String], _ text: NSString) -> (own: IndexSet, lost: [String]) {
+    var own = IndexSet(), lost: [String] = []
+    for (piece, times) in Dictionary(pieces.map { ($0, 1) }, uniquingKeysWith: +).sorted(by: { ($0.key.utf16.count, $0.key) > ($1.key.utf16.count, $1.key) }) {
+        var found: [Range<Int>] = [], from = 0
+        while found.count <= times {
+            let r = text.range(of: piece, options: .literal, range: NSRange(location: from, length: text.length - from))
+            if r.length == 0 { break }
+            if !own.contains(integersIn: r.location..<NSMaxRange(r)) { found.append(r.location..<NSMaxRange(r)) }
+            from = r.location + 1
+        }
+        if found.isEmpty || found.count > times { lost += Array(repeating: piece, count: times) } else { found.forEach { own.insert(integersIn: $0) } }
     }
-    return attr(e, "AXSelectedTextMarkerRange") == nil
+    return (own, lost)
 }
-func isOwn(_ text: String, _ written: String) -> Bool {
-    func plain(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-    return plain(written).contains(plain(text))
+private func blank(_ c: unichar) -> Bool { UnicodeScalar(c).map(CharacterSet.whitespacesAndNewlines.contains) ?? false }
+/// Whether all of it was typed by the task; spaces around that do not count.
+func isOwn(_ r: NSRange, _ text: NSString, _ pieces: [String]) -> Bool {
+    let own = ownPlaces(pieces, text).own, all = r.location..<NSMaxRange(r)
+    return own.intersects(integersIn: all) && all.allSatisfy { own.contains($0) || blank(text.character(at: $0)) }
 }
+/// The pieces after something was taken out of the text, and something typed there.
+func pieces(_ before: [String], _ text: NSString, without gone: NSRange, typed: String) -> [String] {
+    let (own, lost) = ownPlaces(before, text)
+    var all = lost, now: [unichar] = []
+    for i in 0...text.length {
+        if i == gone.location { now += Array(typed.utf16) }
+        if i < text.length, NSLocationInRange(i, gone) { continue }
+        if i < text.length, own.contains(i) { now.append(text.character(at: i)) } else if !now.isEmpty { all.append(String(utf16CodeUnits: now, count: now.count)); now = [] }
+    }
+    return all
+}
+/// Cut, undo, redo and the delete keys.
+func takesAway(_ key: (CGKeyCode, CGEventFlags)) -> Bool { [51, 117].contains(key.0) || (key.1.contains(.maskCommand) && [6, 7].contains(key.0)) }
+/// What such a key can change, rather too much than too little; nil: no telling.
+func reach(_ key: (CGKeyCode, CGEventFlags), _ text: NSString, _ selected: NSRange) -> NSRange? {
+    let (code, flags) = key
+    if code == 6 { return NSRange(location: 0, length: text.length) }
+    if code == 7 || selected.length > 0 { return selected }
+    let back = code == 51, at = selected.location, end = back ? 0 : text.length
+    if at == end { return selected }
+    func next(_ i: Int) -> unichar { text.character(at: back ? i - 1 : i) }
+    var i = at
+    func go(_ on: (unichar) -> Bool) { while i != end, on(next(i)) { i += back ? -1 : 1 } }
+    switch flags.subtracting(.maskShift) {
+    case []: return text.rangeOfComposedCharacterSequence(at: back ? at - 1 : at)
+    case .maskAlternate: go { UnicodeScalar($0).map { !CharacterSet.alphanumerics.contains($0) } ?? false }; go { !blank($0) }
+    case .maskCommand: go { $0 != 10 }
+    default: return nil
+    }
+    return NSRange(location: min(i, at), length: abs(i - at))
+}
+/// The text of a field and what is selected in it. A line break typed with shift is another sign in some apps.
+private func reading(_ e: AXUIElement) -> (text: NSString, selected: NSRange)? {
+    guard let text = attr(e, kAXValueAttribute) as? String, let range = attr(e, kAXSelectedTextRangeAttribute) else { return nil }
+    var r = CFRange()
+    let plain = text.replacingOccurrences(of: "\u{2028}", with: "\n") as NSString
+    guard CFGetTypeID(range) == AXValueGetTypeID(), AXValueGetValue(range as! AXValue, .cfRange, &r), r.location >= 0, r.length >= 0, r.location <= plain.length, r.length <= plain.length - r.location else { return nil }
+    return (plain, NSRange(location: r.location, length: r.length))
+}
+/// Whether the step would take away something in this field that the task did not write.
+private func takesForeign(_ e: AXUIElement, _ key: (CGKeyCode, CGEventFlags)?, _ task: Agents.Task) -> Bool {
+    let away = key.map(takesAway) ?? false, mine = task.typed(in: e)
+    func allowed() -> Bool {
+        guard let (text, selected) = reading(e) else {
+            if away || !selectedText().isEmpty { return false }
+            if let range = attr(e, kAXSelectedTextRangeAttribute) { var r = CFRange(); return AXValueGetValue(range as! AXValue, .cfRange, &r) && r.length == 0 }
+            return attr(e, "AXSelectedTextMarkerRange") != nil
+        }
+        if !away, selected.length == 0 { return true }
+        // the title of what the task has just made, all of it: "New Event"
+        if let before = task.made, !contains(before, e), selected.length > 0, selected.length == text.length { return true }
+        return (away ? key.flatMap { reach($0, text, selected) } : selected).map { isOwn($0, text, mine) } ?? false
+    }
+    let until = Date().addingTimeInterval(mine.isEmpty ? 0 : 0.3) // what was typed last may not be there yet
+    while !allowed() { if Date() >= until { return true }; usleep(30_000) }
+    return false
+}
+
+/// The windows of the app in front, and the tabs of its front one; tabs nil: too many parts to tell.
+private struct Places {
+    var window: AXUIElement?, windows: [AXUIElement] = [], tabs: [AXUIElement]? = [], tab: AXUIElement?
+    init() {
+        let app = AXUIElementCreateApplication(keyboardPid())
+        window = attr(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
+        windows = attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        var queue = window.map { [$0] } ?? [], next = 0
+        let limit = Date().addingTimeInterval(0.3)
+        while next < queue.count {
+            if next > 600 || Date() > limit { (tabs, tab) = (nil, nil); return }
+            let e = queue[next]
+            next += 1
+            if role(e) == "AXWebArea" { continue }
+            if attr(e, kAXSubroleAttribute) as? String == "AXTabButton" {
+                tabs!.append(e)
+                if attr(e, kAXValueAttribute) as? Int == 1 { tab = e }
+            } else { queue += attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+        }
+    }
+    func opened(by task: Agents.Task) -> Bool { contains(task.opened, tab) || (tabs.map { $0.count < 2 } ?? false && contains(task.opened, window)) }
+}
+private func opensNew(_ key: (CGKeyCode, CGEventFlags)?) -> Bool { key.map { [45, 17].contains($0.0) && $0.1 == .maskCommand } ?? false }
+
+extension Agents.Task {
+    func typed(in e: AXUIElement) -> [String] { own.first { CFEqual($0.field, e) }?.pieces ?? [] }
+    /// Does a step in a window, and keeps what of it is the task's own: what it typed where, what it opened.
+    func doing(_ a: Action, _ m: Meets, _ field: AXUIElement?, _ work: (_ wrote: @escaping (Character) -> Void) -> (ok: Bool, note: String)) -> (ok: Bool, note: String) {
+        guard actsOnWindow(a) else { return work { _ in } }
+        let key = menuKey(a, m).flatMap(wholeKey), changes = m.focus.writing && ["type", "key", "menu"].contains(a.kind)
+        let before = changes ? field.flatMap(reading) : nil, places = opensNew(key) ? Places() : nil
+        var wrote = ""
+        let r = work { wrote.append($0) }
+        justTyped = a.kind == "type" && !wrote.isEmpty ? wrote : nil
+        made = r.ok && key?.0 == 45 && opensNew(key) ? field.map { [$0] } ?? [] : nil
+        if changes, let field, !wrote.isEmpty || key.map(takesAway) == true {
+            var now = typed(in: field)
+            if key?.0 == 6 { now = [] } // undone or redone: no telling what is left of it
+            else if let (text, selected) = before { now = pieces(now, text, without: key.flatMap { takesAway($0) ? reach($0, text, selected) : nil } ?? selected, typed: wrote) }
+            else if !wrote.isEmpty { now.append(wrote) }
+            own.removeAll { CFEqual($0.field, field) }
+            own.append((field, now))
+        }
+        if let places, r.ok {
+            let until = Date().addingTimeInterval(0.5)
+            var last: AXUIElement?
+            while Date() < until { // twice the same, and not one that was there before
+                usleep(50_000)
+                let now = Places(), new = now.window.flatMap { contains(places.windows, $0) ? nil : $0 } ?? (places.tabs?.isEmpty == false ? now.tab.flatMap { contains(places.tabs!, $0) ? nil : $0 } : nil)
+                if let new, last.map({ CFEqual($0, new) }) == true { opened.append(new); break }
+                last = new
+            }
+        }
+        return r
+    }
+}
+
 /// "cmd+shift+s", as the menu shows it beside the item; it is the same in every language.
 private func shortcut(_ item: AXUIElement) -> String? {
     guard let sign = attr(item, kAXMenuItemCmdCharAttribute) as? String, !sign.isEmpty else { return nil }
     let held = attr(item, kAXMenuItemCmdModifiersAttribute) as? Int ?? 0
     return (held & 8 == 0 ? "cmd+" : "") + (held & 4 != 0 ? "ctrl+" : "") + (held & 2 != 0 ? "alt+" : "") + (held & 1 != 0 ? "shift+" : "") + sign.lowercased()
+}
+
+/// Whether the address bar has what was just typed: a browser may complete it, and takes a moment to show it.
+func holds(_ value: String, _ typed: String?) -> Bool { typed.map { value.range(of: $0.trimmingCharacters(in: .whitespaces), options: .caseInsensitive) != nil || $0.allSatisfy(\.isWhitespace) } ?? true }
+private func settled(_ bar: AXUIElement, _ typed: String?) -> String? {
+    var before: String?
+    let until = Date().addingTimeInterval(0.8)
+    while Date() < until {
+        let now = attr(bar, kAXValueAttribute) as? String
+        if let now, now == before, holds(now, typed) { return now }
+        before = now
+        usleep(40_000)
+    }
+    return nil
 }
 
 func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents.Task) -> Meets {
@@ -210,13 +375,19 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
         let at = insidePage(roles)
         m.role = roles[0]
         m.inPage = m.browser ? at.inPage : at.area != nil
-        if m.browser, at.inPage { m.page = at.area.flatMap { pageAddress(up[$0]) } } // the page that gets the step, not the first one found
-        if let link = up.prefix(7).first(where: { role($0) == "AXLink" }) { m.link = (attr(link, "AXURL") as? URL)?.absoluteString ?? unreadable }
+        if m.browser, at.inPage { // the page that gets the step, not the first one found
+            m.page = at.area.flatMap { pageAddress(up[$0]) }
+            if let outer = at.area, let inner = roles.firstIndex(of: "AXWebArea"), inner != outer { m.frame = pageAddress(up[inner]) ?? unreadable }
+        }
+        if let n = linkPlace(roles), n > 0 || !holdsButton(e) { m.link = (attr(up[n], "AXURL") as? URL)?.absoluteString ?? unreadable }
         m.search = attr(e, kAXSubroleAttribute) as? String == kAXSearchFieldSubrole
-        if m.browser, !m.inPage, a.kind == "key", m.focus.writing, !inPassword() { m.value = attr(e, kAXValueAttribute) as? String }
-        if ["type", "key", "menu"].contains(a.kind), m.focus.writing { m.foreign = foreignSelection(e, task.written) }
+        let key = menuKey(a, m).flatMap(wholeKey)
+        if m.browser, !m.inPage, a.kind == "key", key?.0 == 36, m.focus.writing, !inPassword() { m.value = settled(e, task.justTyped) }
+        if m.focus.writing, a.kind == "type" || a.kind == "menu" || (a.kind == "key" && !moves(a.text, tab: false)) { m.foreign = takesForeign(e, key, task) }
     }
-    m.pageOut = m.page.map(task.hosts.out) ?? false
+    if let key = menuKey(a, m).flatMap(wholeKey), key.0 == 13, key.1 == .maskCommand { m.mine = Places().opened(by: task) }
+    // a frame without an address of its own is written by the page around it
+    m.pageOut = m.page.map(task.hosts.out) ?? false && (m.frame.map { $0 == "about:srcdoc" || task.hosts.out($0) } ?? true)
     m.goalOut = (m.inPage ? m.link : m.value ?? m.link).map(task.hosts.out) ?? false
     return m
 }
@@ -227,6 +398,9 @@ func besidePage(_ a: Action, _ m: Meets) -> Bool { m.browser && !m.inPage && (a.
 func unchanged(_ a: Action, _ before: Meets, _ now: Meets) -> Bool {
     var now = now
     if besidePage(a, before), before.page == nil || now.page == nil { now.page = before.page }
+    // a look-up that ran out of time and has its answer now
+    if now.pageOut { now.pageOut = before.pageOut }
+    if now.goalOut { now.goalOut = before.goalOut }
     return now == before
 }
 
@@ -299,6 +473,7 @@ func goal(_ text: String) -> Goal {
         return .web(host)
     }
     if s.isEmpty { return .search }
+    if s.range(of: "^[^:/?#\\s]+\\.[^:/?#\\s]+:[0-9]{1,5}(?=[/?#]|$)", options: .regularExpression) != nil { return .web(String(head.prefix { $0 != ":" })) } // a port, not the name of a protocol
     if s.range(of: "^([a-z][a-z0-9+.-]*:|[/~.:\\[])", options: [.regularExpression, .caseInsensitive]) != nil { return .unknown }
     if head.contains(where: \.isWhitespace) { return .search } // several words
     if head.contains(":") { return .unknown }
@@ -321,7 +496,7 @@ func addressRisk(_ text: String, out: Bool) -> Bool {
         return searchSites.firstMatch(in: h, range: NSRange(h.startIndex..., in: h)) == nil && isRisky(text.removingPercentEncoding ?? text)
     }
 }
-/// The hosts one task has met, each looked up once.
+/// The hosts one task has met, each looked up until there is an answer.
 final class Hosts {
     private var known: [String: Bool] = [:]
     var look = lookUp
@@ -333,14 +508,13 @@ final class Hosts {
         case .web(let host):
             if isLocal(host) { return false }
             if let before = known[host] { return before }
-            let answer = look(host)
-            known[host] = answer
-            return answer
+            known[host] = look(host)
+            return known[host] ?? false
         }
     }
 }
-/// Every address of the name is a public one, and none is this Mac's own; false after a second without an answer.
-func lookUp(_ host: String) -> Bool {
+/// Every address of the name is a public one, and none is this Mac's own; nil after a second without an answer.
+func lookUp(_ host: String) -> Bool? {
     func text(_ a: UnsafeMutablePointer<sockaddr>) -> String {
         var room = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         return getnameinfo(a, socklen_t(a.pointee.sa_len), &room, socklen_t(room.count), nil, 0, NI_NUMERICHOST) == 0 ? String(cString: room) : ""
@@ -357,7 +531,7 @@ func lookUp(_ host: String) -> Bool {
         }
         done.signal()
     }
-    guard done.wait(timeout: .now() + 1) == .success else { return false }
+    guard done.wait(timeout: .now() + 1) == .success else { return nil }
     var mine: Set<String> = [], list: UnsafeMutablePointer<ifaddrs>?
     if getifaddrs(&list) == 0 {
         mine = Set(sequence(first: list, next: { $0?.pointee.ifa_next }).prefix { $0 != nil }.compactMap { $0?.pointee.ifa_addr }.filter { [AF_INET, AF_INET6].contains(Int32($0.pointee.sa_family)) }.map(text))
@@ -396,7 +570,19 @@ private func replaces(_ a: Action, _ m: Meets) -> Bool {
     guard let text = menuKey(a, m) else { return false }
     if a.kind == "key", moves(text, tab: m.focus.role != "AXTextArea") { return false }
     guard let (code, flags) = wholeKey(text) else { return a.kind == "key" }
-    return !flags.contains(.maskCommand) || [7, 9, 51, 117].contains(code)
+    return !flags.contains(.maskCommand) || [6, 7, 9, 51, 117].contains(code)
+}
+/// A menu item that can change text, without a shortcut that is known to spare what is selected.
+private func changesText(_ step: String, _ m: Meets) -> Bool {
+    ["Edit", "Format", "Insert"].contains { step.hasPrefix("choose \($0) >") } && !(m.item.map { moves($0) || ["cmd+b", "cmd+i", "cmd+u"].contains($0) } ?? false)
+}
+private func closes(_ a: Action, _ step: String, _ m: Meets) -> Bool {
+    if let (code, flags) = menuKey(a, m).flatMap(wholeKey), code == 13, flags.contains(.maskCommand) { return true }
+    return a.kind == "menu" && step.range(of: "\\bclose\\b", options: [.regularExpression, .caseInsensitive]) != nil
+}
+/// A page uses it as a button: it leads nowhere.
+func staysHere(_ link: String, _ m: Meets) -> Bool {
+    link.hasSuffix("#") || link.contains("#!") || [m.page, m.frame].contains { $0?.components(separatedBy: "#")[0] == link }
 }
 
 /// Whether a step puts what is selected into the clipboard.
@@ -412,14 +598,14 @@ func firstUse(_ a: Action, _ m: Meets) -> (key: String, question: String)? {
 }
 /// The question of the first change on a site, outside a search field.
 func firstTyping(_ a: Action, _ step: String, _ m: Meets) -> (key: String, question: String)? {
-    guard m.browser, m.inPage, !m.search, edits(a, step, m), let page = m.page else { return nil }
-    let host = URL(string: page)?.host?.lowercased() ?? page
-    return ("site " + host, "type on \(host) for this task")
+    guard m.browser, m.inPage, !m.search, edits(a, step, m), m.page != nil else { return nil }
+    return ("site " + m.site, "type on \(m.site) for this task")
 }
 /// What an agent's step needs a yes for on top of stepRisk; nil if nothing.
 func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> String? {
     let asks = "\(step) in \(m.other ?? m.app)"
     func leads(_ address: String) -> String? { addressRisk(address, out: m.goalOut) ? "open \(address.prefix(300))" : nil }
+    func follows(_ link: String) -> String? { staysHere(link, m) ? asks : leads(link) }
     switch a.kind {
     case "open_app": return m.trust == .each ? "open \(m.path.isEmpty ? a.text : m.path)" : nil
     case "open_place": return m.trust == .each ? "open \(a.text)" : nil
@@ -437,18 +623,21 @@ func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> String? {
     if let key = menuKey(a, m), a.kind == "key" || wholeKey(key) != nil, !freeKey(key, browser: m.browser, finder: finder, ownCopy: m.ownCopy) { return asks }
     if a.kind == "menu", !freeMenu(step) || (!m.ownCopy && step.range(of: "paste", options: .caseInsensitive) != nil) { return asks }
     let enter = code == 36, press = clicks || ((enter || code == 49) && !m.focus.writing)
-    if enter || code == 49, m.menuOpen || ["AXMenuItem", "AXMenu", "AXMenuBarItem"].contains(m.role) { return asks }
-    if m.foreign, !bar, replaces(a, m) { return asks }
+    if a.kind == "type" || (a.kind == "key" && !moves(a.text)), m.menuOpen || ["AXMenuItem", "AXMenu", "AXMenuBarItem"].contains(m.role) { return asks } // letters choose there as well
+    if closes(a, step, m), !m.mine { return asks }
+    if !m.focus.writing, menuKey(a, m).flatMap(wholeKey).map(takesAway) ?? false || (a.kind == "menu" && changesText(step, m)) { return asks }
+    if m.foreign, !bar, replaces(a, m) || (a.kind == "menu" && changesText(step, m)) { return asks }
+    // outside a text field letters are commands of the page; also when it cannot be read where the keyboard is
+    if m.browser, !m.focus.writing, !press, edits(a, step, m) { return asks }
     // in a chat it sends, and what such an app does with a line break nobody knows
     if m.trust == .once, !m.textEdit, m.focus.writing, enter || (a.kind == "type" && a.text.contains("\n")) { return asks }
     if m.browser, m.inPage { // whatever a button is called, the page decides what it does
         if clicks, m.link == nil, ["AXTextField", "AXTextArea", "AXComboBox"].contains(m.role) { return nil }
-        if press { return m.link.map(leads) ?? asks }
+        if press { return m.link.map(follows) ?? asks }
         if enter { return m.search ? nil : asks }
-        if (a.kind == "type" && a.text.contains("\n")) || (!m.focus.writing && edits(a, step, m)) { return asks }
-        return nil
+        return a.kind == "type" && a.text.contains("\n") ? asks : nil
     }
-    if press, let link = m.link, let risk = leads(link) { return risk }
+    if press, let link = m.link, let risk = follows(link) { return risk }
     // a download, "Open Shortcuts?" and the questions of the browser are not in the page
     if bar {
         if clicks { return ["AXTextField", "AXComboBox", "AXRadioButton"].contains(m.role) ? nil : asks }
@@ -529,9 +718,9 @@ func agentRulesSelftest() {
     // the address bar: Return looks at all that is in it
     let bar = at("Google Chrome", field) { $0.inPage = false }
     func sent(_ value: String?) -> Bool { asks("key", "return", { var m = bar; m.value = value; return m }()) }
-    for text in ["javascript:x()", "java\tscript:x()", " JavaScript:x()", "file:///etc/hosts", "/etc/hosts", "~/.ssh/config", "data:text/html,x", "view-source:https://a.example", "chrome://settings", "about:config", "localhost", "localhost:3000", "127.1", "2130706433", "0x7f.1", "router/", "192.168.1.1/admin", "a@127.0.0.1/x", "[::1]/", "https://a.example\\@127.0.0.1", "https://a.example/delete?item=1", "a.example:22", "8.8.8.8:x@127.0.0.1:8080/x", "localhost。", "localhost．", "localhost｡", "ｌｏｃａｌｈｏｓｔ", "ＬＯＣＡＬＨＯＳＴ．", "printer。local", "printer．ｌｏｃａｌ", "１２７。0。0。1", "local\u{ad}host", "localhost%2e", "https://localhost。/x", "a.example：80", "a＠127.0.0.1", "user@a.example", "https://user@a.example/", "https://127%2e0.0.1/", "a.example/tool.pkg", "https://a.example/x/Tool.DMG?y", "https://a.example/a%2Ecommand", "https://script.google.com/macros/s/x/exec?action=delete", "https://google.evil.example/pay"] { precondition(sent(text), text) }
+    for text in ["javascript:x()", "java\tscript:x()", " JavaScript:x()", "file:///etc/hosts", "/etc/hosts", "~/.ssh/config", "data:text/html,x", "view-source:https://a.example", "chrome://settings", "about:config", "localhost", "localhost:3000", "127.1", "2130706433", "0x7f.1", "router/", "192.168.1.1/admin", "a@127.0.0.1/x", "[::1]/", "https://a.example\\@127.0.0.1", "https://a.example/delete?item=1", "tel:22", "a.example:x", "127.0.0.1:80/x", "8.8.8.8:x@127.0.0.1:8080/x", "localhost。", "localhost．", "localhost｡", "ｌｏｃａｌｈｏｓｔ", "ＬＯＣＡＬＨＯＳＴ．", "printer。local", "printer．ｌｏｃａｌ", "１２７。0。0。1", "local\u{ad}host", "localhost%2e", "https://localhost。/x", "a.example：80", "a＠127.0.0.1", "user@a.example", "https://user@a.example/", "https://127%2e0.0.1/", "a.example/tool.pkg", "https://a.example/x/Tool.DMG?y", "https://a.example/a%2Ecommand", "https://script.google.com/macros/s/x/exec?action=delete", "https://google.evil.example/pay"] { precondition(sent(text), text) }
     precondition(sent(nil) && sent("http://127.0.0.1:1/x"))
-    for text in ["", "weather in Cairo", "how to delete a file", "what is this: a test", "cats", "Katzen-Bilder", "قطط", "हिन्दी", "猫", "example.com", "example。com", "example.com/news?x=1", "https://example.com/a", "bücher.example", "https://www.google.com/search?q=how+to+delete+a+file", "https://en.wikipedia.org/wiki/Payment", "https://a.example/pkg/notes.html"] { precondition(!sent(text), text) }
+    for text in ["", "weather in Cairo", "how to delete a file", "what is this: a test", "cats", "Katzen-Bilder", "قطط", "हिन्दी", "猫", "example.com", "example。com", "example.com/news?x=1", "example.com:8080/search?q=weather", "https://example.com/a", "bücher.example", "https://www.google.com/search?q=how+to+delete+a+file", "https://en.wikipedia.org/wiki/Payment", "https://a.example/pkg/notes.html"] { precondition(!sent(text), text) }
     precondition(!asks("type", "javascript", bar) && !asks("key", "cmd+l", bar) && !asks("key", "cmd+t", bar) && asks("key", "return", at("Google Chrome", Focus(role: "AXButton", label: "Open")) { $0.inPage = false }) && asks("key", "space", at("Google Chrome", Focus(role: "AXButton")) { $0.inPage = false }))
     for host in ["http://127.0.0.1", "https://box.tail1.ts.net"] { precondition(sent(host + "/x")) }
     precondition(asks("key", "return", { var m = bar; (m.value, m.goalOut) = ("example.com", false); return m }())) // looked up, and private or unknown
@@ -555,7 +744,7 @@ func agentRulesSelftest() {
     // keys outside a field are commands of the page
     let body = at("Google Chrome", Focus(role: "AXWebArea"))
     for key in ["e", "j", "shift+3", "*", "delete", "space", "return", "cmd+b", "cmd+x", "cmd+z"] { precondition(asks("key", key, body), key) }
-    for key in ["up", "down", "left", "right", "pageup", "pagedown", "home", "end", "esc", "tab", "shift+tab", "f5", "cmd+r", "cmd+[", "cmd+]", "cmd+1", "cmd+t", "cmd+w"] { precondition(!asks("key", key, body), key) }
+    for key in ["up", "down", "left", "right", "pageup", "pagedown", "home", "end", "esc", "tab", "shift+tab", "f5", "cmd+r", "cmd+[", "cmd+]", "cmd+1", "cmd+t"] { precondition(!asks("key", key, body), key) }
     // a page on this computer or in a private network, also behind a public name
     for (kind, text) in [("click", ""), ("key", "tab"), ("type", "x"), ("scroll", "down"), ("window", "left")] { precondition(asks(kind, text, at("Google Chrome", field) { $0.pageOut = false })) }
     let hosts = Hosts()
@@ -564,15 +753,62 @@ func agentRulesSelftest() {
     precondition(hosts.out("https://a.example/1") && hosts.out("https://a.example/2") && !hosts.out("https://inside.example") && !hosts.out("https://inside.example/2") && looked == ["a.example", "inside.example"])
     precondition(!hosts.out("http://127.0.0.1:8888/lab") && !hosts.out("http://box.tail1.ts.net/") && hosts.out("about:blank") && hosts.out("favorites://") && !hosts.out("chrome://settings") && hosts.out("two words") && looked.count == 2)
     let since = Date()
-    precondition(!lookUp("localhost") && !lookUp("127.0.0.1") && !lookUp("no-such-name.invalid") && Date().timeIntervalSince(since) < 3.5 && lookUp("1.1.1.1"))
+    precondition(lookUp("localhost") == false && lookUp("127.0.0.1") == false && lookUp("no-such-name.invalid") != true && Date().timeIntervalSince(since) < 3.5 && lookUp("1.1.1.1") == true)
+    // one that ran out of time is made again, and its answer is no change of the page
+    let slow = Hosts()
+    var tries = 0
+    slow.look = { _ in tries += 1; return tries == 1 ? nil : true }
+    precondition(!slow.out("https://a.example") && slow.out("https://a.example") && slow.out("https://a.example") && tries == 2)
+    precondition(unchanged(act("click", ""), at("Safari") { ($0.pageOut, $0.goalOut) = (false, false) }, at("Safari")) && !unchanged(act("click", ""), at("Safari"), at("Safari") { $0.pageOut = false }))
     // something selected that the task did not write
     for (kind, text) in [("type", "x"), ("key", "delete"), ("key", "a"), ("key", "return"), ("key", "tab"), ("key", "cmd+x")] { precondition(asks(kind, text, at("Notes") { $0.foreign = true }) && !asks(kind, text, at("Notes")), text) }
     for key in ["left", "cmd+c", "cmd+a", "cmd+b", "esc"] { precondition(!asks("key", key, at("Notes") { $0.foreign = true }), key) }
     precondition(asks("menu", "", at("Notes") { ($0.foreign, $0.item) = (true, "cmd+x") }, "choose Edit > Cut") && !asks("type", "x", { var m = bar; m.foreign = true; return m }()) && asks("key", "cmd+delete", at("Notes")))
-    precondition(isOwn("Hello\nworld", " Hello world") && !isOwn("Dear Anna, Hello world", " Hello world"))
+    // what is the task's own: only what it typed into this field, by its place in the text
+    func own(_ part: String, _ text: String, _ typed: [String]) -> Bool { isOwn((text as NSString).range(of: part), text as NSString, typed) }
+    let his = "Dear Anna, the rent is due."
+    precondition(own("Milk\nBread", "Milk\nBread", ["Milk", "Bread"]) && own("Milk", his + " Milk", ["Milk"]) && !own(his + " Milk", his + " Milk", ["Milk"]) && !own(his, his, []) && !own(" ", his, ["Milk"]))
+    precondition(!own("rent", his, ["what is the rent"]) && !own("rent", his + " rent", ["rent"]) && own("rent", "rent rent", ["rent", "rent"]) && !own("\u{fffc}", "x\u{fffc}", ["x"]))
+    /// Presses a key in a text with the caret at the end, or before or after a part: is it only about the task's own?
+    func spares(_ key: String, _ text: String, _ typed: [String], at: Int? = nil, selected: Int = 0) -> Bool {
+        reach(wholeKey(key)!, text as NSString, NSRange(location: at ?? text.utf16.count, length: selected)).map { isOwn($0, text as NSString, typed) } ?? false
+    }
+    for key in ["delete", "del", "backspace", "alt+delete", "alt+del", "shift+delete", "cmd+delete", "cmd+x", "cmd+z", "cmd+shift+z"] { precondition(!spares(key, his, []) && !spares(key, his, [], at: 4) && !spares(key, his + "Milk", ["Milk"], at: 4), key) }
+    for key in ["delete", "alt+delete", "cmd+delete", "cmd+z"] { precondition(spares(key, "buy Milk", ["buy Milk"]), key) }
+    precondition(spares("delete", his + " Milk", ["Milk"]) && spares("alt+delete", his + " Milk", ["Milk"]) && !spares("alt+delete", his + "Milk", ["Milk"]) && !spares("cmd+delete", his + " Milk", ["Milk"]) && spares("cmd+delete", his + "\nMilk", ["Milk"]) && !spares("cmd+z", his + " Milk", ["Milk"]) && !spares("ctrl+delete", "Milk", ["Milk"]))
+    precondition(spares("del", "Milk", ["Milk"], at: 0) && !spares("del", "Milk" + his, ["Milk"]) && !spares("del", "Milk" + his, ["Milk"], at: 4) && spares("cmd+x", "Milk", ["Milk"], at: 0, selected: 4) && !spares("cmd+x", "Milk", ["Milk"]) && spares("delete", "ab👍🏽", ["ab👍🏽"]))
+    precondition(pieces(["tidy up"], "x tidy up", without: NSRange(location: 8, length: 1), typed: "") == ["tidy u"] && pieces(["Mlk"], "Mlk", without: NSRange(location: 1, length: 1), typed: "il") == ["Milk"] && pieces(["Milk"], his as NSString, without: NSRange(location: 0, length: 0), typed: "Oh ") == ["Milk", "Oh "])
+    // where nothing can be written there is nothing of the task's own
+    for key in ["cmd+x", "cmd+z", "cmd+shift+z", "delete", "del"] { for app in ["Notes", "Finder"] { precondition(asks("key", key, at(app, Focus(role: "AXList"))) && asks("menu", "", at(app, Focus(role: "AXList")) { $0.item = key }, "choose Edit > X") && !asks("key", key, at("Notes")) && asks("key", key, at("Notes") { $0.foreign = true }), key) } }
+    // Edit and Format items over something selected
+    for step in ["Edit > Transformations > Make Upper Case", "Edit > Writing Tools > Make Concise", "Edit > Attach File…", "Format > Make Plain Text", "Insert > Table"] { precondition(asks("menu", "", at("Notes") { $0.foreign = true }, "choose " + step) && !asks("menu", "", at("Notes"), "choose " + step), step) }
+    for (step, item) in [("Edit > Copy", "cmd+c"), ("Edit > Select All", "cmd+a"), ("Format > Font > Bold", "cmd+b"), ("View > Zoom In", nil)] { precondition(!asks("menu", "", at("Notes") { ($0.foreign, $0.item) = (true, item) }, "choose " + step), step) }
+    // closing what the task did not open
+    for m in [at("TextEdit"), at("Safari", Focus(role: "AXWebArea")), bar] { precondition(asks("key", "cmd+w", m) && !asks("key", "cmd+w", m.with { $0.mine = true }) && asks("key", "cmd+shift+w", m.with { $0.mine = true }) && asks("key", "cmd+alt+w", m.with { $0.mine = true })) }
+    precondition(asks("menu", "", at("TextEdit") { $0.item = "cmd+w" }, "choose File > Close") && !asks("menu", "", at("TextEdit") { ($0.item, $0.mine) = ("cmd+w", true) }, "choose File > Close") && asks("menu", "", at("Safari"), "choose File > Close Other Tabs"))
     // in an app that is asked about once Return can send; menus
     precondition(asks("key", "return", at("WhatsApp")) && asks("key", "shift+return", at("WhatsApp")) && asks("type", "a\nb", at("WhatsApp")) && !asks("key", "return", at("TextEdit") { $0.document = "/x/a.txt" }))
     for key in ["return", "space"] { precondition(asks("key", key, at("TextEdit") { $0.menuOpen = true }) && asks("key", key, at("TextEdit", Focus(role: "AXMenuItem"))) && asks("key", key, bar.with { $0.menuOpen = true })) }
+    for (kind, text) in [("type", "Restart"), ("type", "x"), ("key", "r"), ("key", "*")] { precondition(asks(kind, text, at("TextEdit") { $0.menuOpen = true }) && asks(kind, text, at("Notes", Focus(role: "AXMenuItem"))), text) }
+    for key in ["down", "esc"] { precondition(!asks("key", key, at("TextEdit") { $0.menuOpen = true }), key) }
+    // the keyboard is nowhere that can be read: in the page, and not in a text field
+    for page in ["https://a.example", "favorites://"] {
+        let lost = at("Google Chrome", Focus()) { ($0.inPage, $0.page) = (false, page) }
+        for key in ["e", "j", "shift+3", "space", "return", "delete", "cmd+b", "cmd+x", "cmd+z"] { precondition(asks("key", key, lost), key) }
+        for key in ["cmd+l", "cmd+t", "cmd+n", "tab", "down", "cmd+r", "cmd+c"] { precondition(!asks("key", key, lost), key) }
+        precondition(asks("type", "ey", lost) && asks("key", "e", lost.with { ($0.role, $0.focus.role) = ("AXWindow", "AXWindow") }))
+    }
+    // links that are buttons
+    precondition(linkPlace(["AXLink"]) == 0 && linkPlace(["AXStaticText", "AXLink", "AXGroup"]) == 1 && linkPlace(["AXButton", "AXLink"]) == nil && linkPlace(["AXImage", "AXButton", "AXGroup", "AXLink"]) == nil && linkPlace(["AXStaticText", "AXGroup"]) == nil)
+    for (address, page) in [("https://a.example/x#", "https://a.example/y"), ("https://a.example/#!", "https://b.example/"), ("https://a.example/cart", "https://a.example/cart"), ("https://a.example/cart", "https://a.example/cart#top")] {
+        precondition(asks("click", "", at("Safari") { ($0.link, $0.page) = (address, page) }) && asks("key", "return", at("Safari", Focus(role: "AXLink")) { ($0.link, $0.page) = (address, page) }) && asks("click", "", at("Safari") { ($0.link, $0.frame) = (address, page) }), address)
+    }
+    precondition(!asks("click", "", at("Safari") { ($0.link, $0.page) = ("https://a.example/cart#prices", "https://a.example/cart") })) // a table of contents
+    // a frame is named beside its page, and has its own yes
+    let framed = at("Safari", field) { $0.frame = "https://b.example/pay" }
+    precondition(framed.place == "Safari · a.example · b.example" && firstTyping(act("type", "x"), "", framed)?.question == "type on a.example · b.example for this task" && firstTyping(act("type", "x"), "", framed)?.key != firstTyping(act("type", "x"), "", at("Safari", field))?.key && at("Safari") { $0.frame = "https://a.example/x" }.place == "Safari · a.example")
+    // Return right after typing: the address bar must show it
+    precondition(holds("https://a.example/x", "a.example/X ") && !holds("https://a.example", "127.0.0.1/x") && !holds("", "x") && holds("x", nil))
     // what cannot be read
     precondition(asks("click", "", at("Notes") { $0.link = unreadable }) && asks("click", "", at("Safari") { $0.link = unreadable }))
     // no false questions
