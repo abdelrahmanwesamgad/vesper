@@ -4,6 +4,10 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.6**
+- Very short commands in Arabic, German, Spanish, French, Italian, Portuguese and Russian are understood more often: Vesper listens to the end of your sentence before once more, so it knows which language it hears. That second of sound stays in memory only.
+- It acts sooner after you stop talking.
+
 **New in 0.4.5**
 - Short commands work at once, without the AI, in Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish too: "Kopieren", "nouvel onglet", "deshacer", "Öffne Chrome".
 - "Stop" while Vesper works is understood in these languages too: "Stopp", "arrête", "basta".

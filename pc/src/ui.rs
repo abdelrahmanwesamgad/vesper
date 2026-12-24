@@ -371,13 +371,13 @@ impl Brain {
     }
 
     /// The voice fell silent and its last word is out: no need to wait for more of it.
-    fn silent(&mut self, now: Instant) {
+    fn silent(&mut self, reading: f32, now: Instant) {
         self.still = true;
         if self.settle_at.is_none() || self.question.is_some() {
             return;
         }
-        // in a session it has been silent for 0.4 s already
-        self.settle(if self.session { self.pause(&self.heard) - 0.4 } else { 0.0 }, now);
+        // in a session it has been silent for 0.4 s already, and while the words were read
+        self.settle(if self.session { (self.pause(&self.heard) - 0.4 - f64::from(reading)).max(0.0) } else { 0.0 }, now);
         self.plan_at = self.plan_at.map(|at| at.min(now));
     }
 
@@ -1310,7 +1310,7 @@ impl App {
                     }
                     self.brain.words(&text, now);
                 }
-                Msg::Heard(Heard::Still) => self.brain.silent(now),
+                Msg::Heard(Heard::Still(reading)) => self.brain.silent(reading, now),
                 Msg::Heard(Heard::Loudness(l)) => self.loud = l,
                 Msg::Heard(Heard::Loading(part)) => self.brain.loading(part),
                 Msg::Heard(Heard::Failed(why)) => {
@@ -1992,7 +1992,7 @@ mod tests {
         until(&mut b, &mut now, 500);
         assert!(!b.busy(), "the last word may not be whole yet");
         b.words("open the calculator", now);
-        b.silent(now);
+        b.silent(0.0, now);
         until(&mut b, &mut now, 50);
         assert_eq!(did(&mut b), ["listen", "quiet", "run open the calculator"]);
         assert_eq!((b.pill.as_deref(), b.mood), (Some("Working"), Mood::Thinking));
@@ -2018,10 +2018,17 @@ mod tests {
         b.words("write an email about the meet", now);
         until(&mut b, &mut now, 400);
         b.words("write an email about the meeting", now);
-        b.silent(now);
+        b.silent(0.0, now);
         until(&mut b, &mut now, 550);
         assert!(b.busy(), "the pause counts from the silence");
         assert_eq!(did(&mut b), ["guess write an email about the meeting", "quiet"]);
+
+        let mut b = Brain::default();
+        tap(&mut b, &mut now);
+        b.words("open the garden page", now);
+        b.silent(0.3, now);
+        until(&mut b, &mut now, 250);
+        assert!(b.busy(), "reading the words was a part of the pause");
     }
 
     #[test]
@@ -2030,7 +2037,7 @@ mod tests {
         tap(&mut b, &mut now);
         did(&mut b);
         b.words("open the calculator", now);
-        b.silent(now);
+        b.silent(0.0, now);
         until(&mut b, &mut now, 450);
         assert_eq!(did(&mut b), ["guess open the calculator"]);
         assert!(!b.busy(), "nothing is real yet");
@@ -2043,11 +2050,11 @@ mod tests {
         let mut b = Brain::default();
         tap(&mut b, &mut now);
         b.words("open the calculator", now);
-        b.silent(now);
+        b.silent(0.0, now);
         until(&mut b, &mut now, 450);
         let first = b.ahead.as_ref().unwrap().0.clone();
         b.words("open the calculator and type five", now);
-        b.silent(now);
+        b.silent(0.0, now);
         until(&mut b, &mut now, 450);
         assert!(first.dropped());
         assert_eq!(b.ahead.as_ref().unwrap().0.command, "open the calculator and type five");
@@ -2056,7 +2063,7 @@ mod tests {
         let mut b = Brain::default();
         tap(&mut b, &mut now);
         b.words("open the calculator", now);
-        b.silent(now);
+        b.silent(0.0, now);
         until(&mut b, &mut now, 450);
         let first = b.ahead.as_ref().unwrap().0.clone();
         first.finish(); // it failed before the pause was over
@@ -2131,7 +2138,7 @@ mod tests {
         b.words("make it rhyme", now);
         now += ms(800);
         b.shortcut(false, now, now);
-        b.silent(now);
+        b.silent(0.0, now);
         until(&mut b, &mut now, 50);
         assert_eq!(did(&mut b), ["listen", "quiet", "add make it rhyme"]);
 

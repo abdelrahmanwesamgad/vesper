@@ -4,6 +4,7 @@ use cpal::{ErrorKind, FromSample, SizedSample};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,8 +17,8 @@ use std::time::{Duration, Instant};
 pub enum Heard {
     /// Everything heard since `listen` or the last `next`, again and again while it grows.
     Words(String),
-    /// The voice fell silent and its last word is out.
-    Still,
+    /// The voice fell silent and its last word is out; the seconds it took to read it.
+    Still(f32),
     /// 0.0 to 1.0, about 20 times a second while listening: the bat moves with it.
     Loudness(f32),
     /// The speech model is being fetched for the first time, 0.0 to 1.0.
@@ -477,6 +478,8 @@ struct Models {
     kws: KeywordSpotter,
     /// What the user speaks: "en" has its own model.
     speech: &'static str,
+    /// The last second of the last whole sentence, and its rate, for `helped`. Only in memory.
+    earlier: RefCell<(i32, Vec<f32>)>,
 }
 
 const SCORE: f32 = 1.5;
@@ -557,13 +560,29 @@ impl Models {
                     return None;
                 }
                 *read = sound.len();
-                let s = r.create_stream();
-                s.accept_waveform(rate, spoken(sound, rate as usize));
-                r.decode(&s);
-                Some(s.get_result().map(|r| r.text).unwrap_or_default())
+                let voice = spoken(sound, rate as usize);
+                let words = self.helped(r, voice, rate).unwrap_or_else(|| whole(r, voice, rate).0);
+                let second = rate as usize;
+                if end && voice.len() > second * 3 / 2 && words.split_whitespace().count() > 2 {
+                    *self.earlier.borrow_mut() = (rate, voice[voice.len() - second..].to_vec());
+                }
+                Some(words)
             }
             _ => None,
         }
+    }
+
+    /// One or two words do not tell which language they are: "zurück" became "Swick". After an earlier sentence of the same
+    /// person they do, so its last second is read once more in front of them, and then left out. More of it helps no more and takes longer.
+    fn helped(&self, r: &OfflineRecognizer, voice: &[f32], rate: i32) -> Option<String> {
+        let (its_rate, earlier) = &*self.earlier.borrow();
+        if earlier.is_empty() || *its_rate != rate || voice.len() > rate as usize * 5 / 2 {
+            return None;
+        }
+        let sound = [earlier, hush(rate as usize / 4).as_slice(), voice].concat();
+        let (_, tokens, times) = whole(r, &sound, rate);
+        let seam = earlier.len() as f32 / rate as f32 + 0.1;
+        after(&tokens, &times, seam)
     }
 
     /// The next sentence: only sound that was not read yet is kept.
@@ -615,7 +634,7 @@ impl Models {
         k.model_config.tokens = file("kws-tokens.txt");
         k.keywords_buf = Some(keywords.into());
         k.max_active_paths = 12;
-        Some(Models { rec, kws: KeywordSpotter::create(&k)?, speech })
+        Some(Models { rec, kws: KeywordSpotter::create(&k)?, speech, earlier: Default::default() })
     }
 }
 
@@ -803,6 +822,24 @@ impl Voice {
     }
 }
 
+/// The words from this second on, None if there are none. A word whose first piece begins a little earlier is whole.
+fn after(tokens: &[String], times: &[f32], second: f32) -> Option<String> {
+    let mark = |t: &str| !t.chars().any(char::is_alphanumeric);
+    let mut from = tokens.iter().zip(times).position(|(t, at)| *at >= second && !mark(t))?;
+    while from > 0 && !tokens[from].starts_with([' ', '▁']) && !mark(&tokens[from - 1]) {
+        from -= 1;
+    }
+    Some(tokens[from..].concat().replace('▁', " ").trim().to_string())
+}
+
+/// A sound read as a whole: the words, and their pieces with the second each begins at.
+fn whole(r: &OfflineRecognizer, sound: &[f32], rate: i32) -> (String, Vec<String>, Vec<f32>) {
+    let s = r.create_stream();
+    s.accept_waveform(rate, sound);
+    r.decode(&s);
+    s.get_result().map(|r| (r.text, r.tokens, r.timestamps.unwrap_or_default())).unwrap_or_default()
+}
+
 /// The sound from shortly before the voice until shortly after it. The model measures a sound by its own average: with a second
 /// of silence around it, it wrote nothing for a short command.
 fn spoken(sound: &[f32], rate: usize) -> &[f32] {
@@ -898,8 +935,8 @@ impl Session {
                 if let Some(called) = called {
                     let sound: Vec<f32> = ring.iter().copied().collect();
                     // English is asked for the name in its words later, by the window
-                    if matches!(models.rec, Recognizer::Many(_)) {
-                        let words = models.read(&mut Said::Whole(sound.clone(), 0), self.rate, true).unwrap_or_default();
+                    if let Recognizer::Many(r) = &models.rec {
+                        let words = whole(r, spoken(&sound, self.rate as usize), self.rate).0;
                         if !may_be_a_call(&words) {
                             streams.iter().for_each(|s| models.kws.reset(s));
                             return;
@@ -936,8 +973,9 @@ impl Session {
                 }
                 // the second is for rooms so loud that the voice does not stand out
                 if silent || self.fresh && self.quiet > self.seconds(0.7) {
+                    let began = Instant::now();
                     self.push_out(models, tell);
-                    tell(Heard::Still);
+                    tell(Heard::Still(began.elapsed().as_secs_f32()));
                 }
                 self.rest(models);
             }
@@ -1106,6 +1144,17 @@ mod tests {
         assert_eq!(written("HEY VESPER OPEN POWER POINT AND V S CODE", &names), "hey Vesper open PowerPoint and VS Code");
         assert_eq!(written("OPEN NOTEPAD THEN ONE PASSWORD I'M DONE", &names), "open notepad then 1Password I'm done");
         assert_eq!(written("", &names), "");
+    }
+
+    #[test]
+    fn words_after_a_second_are_whole() {
+        let cut = |all: &[(&str, f32)]| {
+            let (tokens, times): (Vec<String>, Vec<f32>) = all.iter().map(|(t, at)| (t.to_string(), *at)).unzip();
+            after(&tokens, &times, 2.0)
+        };
+        assert_eq!(cut(&[(" quel", 1.0), ("que", 1.2), (" chose", 1.5), (".", 2.1), (" O", 1.9), ("uvre", 2.2), (" Chrome", 2.6), (".", 2.9)]).as_deref(), Some("Ouvre Chrome."));
+        assert_eq!(cut(&[(" tun", 1.5), (".", 1.8), (" Zu", 2.2), ("rück", 2.4)]).as_deref(), Some("Zurück"));
+        assert_eq!((cut(&[(" tun", 1.5), (".", 2.3)]), cut(&[])), (None, None));
     }
 
     #[test]
