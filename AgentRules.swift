@@ -62,8 +62,8 @@ struct Meets: Equatable {
     var dialog = false
     /// The address of the page in a browser; nil: it could not be read. An empty tab has one, about:blank for example.
     var page: String?
-    /// The address of the frame in the page that gets the step, if it is in one.
-    var frame: String?
+    /// The addresses of the frames in the page around the part that gets the step, the outer ones first.
+    var frames: [String] = []
     /// What is clicked, or has the keyboard: is it in the page, its role, and where it leads if it is a link.
     var inPage = false, role = "", link: String?
     var focus = Focus()
@@ -77,7 +77,7 @@ struct Meets: Equatable {
     var foreign = false
     /// The tab or window that cmd+w closes was opened by this task.
     var mine = false
-    /// The host of the page, with that of the frame, and that of the address this step leads to, is out on the internet.
+    /// The host of the page, with those of the frames, and that of the address this step leads to, is out on the internet.
     var pageOut = false, goalOut = false
     /// The shortcut of a menu item.
     var item: String?
@@ -88,16 +88,22 @@ struct Meets: Equatable {
     var textEdit: Bool { id.lowercased() == "com.apple.textedit" }
     /// The app and the site, as Vesper read them, for the question.
     var place: String { (other ?? app).prefix(40) + (site.isEmpty ? "" : " · " + site) }
-    /// The host of the page, and beside it that of the frame if it is another.
+    /// The host of the page, and beside it those of the frames, each once.
     var hosts: [String] {
-        let all = [page, frame].compactMap { $0 }.map { URL(string: $0)?.host?.lowercased() ?? String($0.prefix(60)) }
-        return all.count == 2 && all[0] == all[1] ? [all[0]] : all
+        var all: [String] = []
+        for a in (page.map { [$0] } ?? []) + frames {
+            let host = a.lowercased().hasPrefix(nobody) ? "a part of the page without an address" : URL(string: a)?.host?.lowercased() ?? String(a.prefix(60))
+            if !all.contains(host) { all.append(host) }
+        }
+        return all
     }
-    var site: String { hosts.map(endOf).joined(separator: " · ") }
+    /// The question holds 200 characters of the place: with many frames each gets less, so that the last one is still there.
+    var site: String { hosts.map { endOf($0, min(70, max(10, 150 / hosts.count - 3))) }.joined(separator: " · ") }
+    func out(_ known: Hosts) -> Bool { page.map { ([$0] + frames).allSatisfy(known.out) } ?? false }
 }
 
 /// The end of a host says whose it is: a long one loses its start.
-func endOf(_ host: String) -> String { host.count > 70 ? "…" + host.suffix(69) : host }
+func endOf(_ host: String, _ most: Int = 70) -> String { host.count > most ? "…" + host.suffix(most - 1) : host }
 /// An address for a question. Whom a long one belongs to can stand far behind: https://a.example…@b.example
 func shownAddress(_ address: String) -> String { (address.count > 300 ? (URLComponents(string: address)?.host).map { endOf($0) + ": " } ?? "" : "") + address.prefix(300) }
 
@@ -122,9 +128,17 @@ func insidePage(_ roles: [String]) -> (inPage: Bool, area: Int?) {
     let whole = roles.suffix(2) == [kAXWindowRole, kAXApplicationRole], area = roles.lastIndex(of: "AXWebArea")
     return (area != nil || !whole, whole ? area : nil)
 }
-/// From the addresses of the pages around a part, the inner ones first: that of its frame, nil if it is in none. One without a host is written by what is around it.
-func frameAddress(_ pages: [String?]) -> String? {
-    pages.dropLast().map { $0 ?? unreadable }.first { $0.range(of: "^(about|data|blob):", options: [.regularExpression, .caseInsensitive]) == nil }
+/// What a page writes into an address itself is of no site.
+let nobody = "data:"
+/// Whose an address is: what a page keeps in the browser is of the site named behind "blob:".
+func siteAddress(_ address: String) -> String {
+    guard let blob = address.range(of: "^blob:", options: [.regularExpression, .caseInsensitive]) else { return address }
+    let rest = String(address[blob.upperBound...])
+    return rest.lowercased().hasPrefix("http") ? rest : nobody
+}
+/// From the addresses of the pages around a part, the inner ones first: those of the frames in the page, the outer ones first. An empty frame is written by what is around it.
+func frameAddresses(_ pages: [String?]) -> [String] {
+    pages.dropLast().reversed().map { $0.map(siteAddress) ?? unreadable }.filter { $0.range(of: "^about:(blank|srcdoc)", options: [.regularExpression, .caseInsensitive]) == nil }
 }
 /// The part of an open menu under a click can be the words or the picture of its item.
 func inMenu(_ roles: [String]) -> Bool { roles.prefix(5).contains { ["AXMenuItem", "AXMenu"].contains($0) } }
@@ -415,7 +429,7 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
     m.focus = focus()
     m.ownCopy = task.copied == NSPasteboard.general.changeCount
     if a.kind == "menu" { m.item = findMenu(a.text).item.flatMap(shortcut) }
-    if m.browser { m.page = webPage(m.pid).flatMap { $0.url.isEmpty || $0.url.hasPrefix(vivaldi) ? nil : $0.url } }
+    if m.browser { m.page = webPage(m.pid).flatMap { $0.url.isEmpty || $0.url.hasPrefix(vivaldi) ? nil : siteAddress($0.url) } }
     if let e {
         let up = upwards(e)
         var roles = up.map(role)
@@ -424,8 +438,8 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
         m.role = roles[0]
         m.inPage = m.browser ? at.inPage : at.area != nil
         if m.browser, at.inPage { // the page that gets the step, not the first one found
-            m.page = at.area.flatMap { pageAddress(up[$0]) }
-            if at.area != nil { m.frame = frameAddress(roles.indices.filter { roles[$0] == "AXWebArea" }.map { pageAddress(up[$0]) }) }
+            m.page = at.area.flatMap { pageAddress(up[$0]).map(siteAddress) }
+            if at.area != nil { m.frames = frameAddresses(roles.indices.filter { roles[$0] == "AXWebArea" }.map { pageAddress(up[$0]) }) }
         }
         if let n = linkPlace(roles), n > 0 || !holdsButton(e) { m.link = (attr(up[n], "AXURL") as? URL)?.absoluteString ?? unreadable }
         if m.role == "AXTextArea", !m.browser, a.kind.hasPrefix("click"), m.link == nil {
@@ -438,7 +452,7 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
         if m.focus.writing, a.kind == "type" || a.kind == "menu" || (a.kind == "key" && !moves(a.text, tab: false)) { m.foreign = takesForeign(e, key, task) }
     }
     if let key = menuKey(a, m).flatMap(wholeKey), key.0 == 13, key.1 == .maskCommand { m.mine = Places().opened(by: task) }
-    m.pageOut = m.page.map(task.hosts.out) ?? false && m.frame.map(task.hosts.out) ?? true
+    m.pageOut = m.out(task.hosts)
     m.goalOut = (m.inPage ? m.link : m.value ?? m.link).map(task.hosts.out) ?? false
     return m
 }
@@ -450,7 +464,7 @@ func unchanged(_ a: Action, _ before: Meets, _ now: Meets) -> Bool {
     var now = now
     if besidePage(a, before), before.page == nil || now.page == nil { now.page = before.page }
     // an address that came late: the part that gets the step is the same one, so its page is too. At a mere point, or for scrolling, it could be another
-    if before.inPage, before.page == nil, ["type", "key", "menu", "click"].contains(a.kind) { (now.page, now.frame) = (nil, before.frame) }
+    if before.inPage, before.page == nil, ["type", "key", "menu", "click"].contains(a.kind) { (now.page, now.frames) = (nil, before.frames) }
     // a look-up that ran out of time and has its answer now
     if now.pageOut { now.pageOut = before.pageOut }
     if now.goalOut { now.goalOut = before.goalOut }
@@ -635,7 +649,7 @@ private func closes(_ a: Action, _ step: String, _ m: Meets) -> Bool {
 }
 /// A page uses it as a button: it leads nowhere.
 func staysHere(_ link: String, _ m: Meets) -> Bool {
-    link.hasSuffix("#") || link.contains("#!") || [m.page, m.frame].contains { $0?.components(separatedBy: "#")[0] == link }
+    link.hasSuffix("#") || link.contains("#!") || ((m.page.map { [$0] } ?? []) + m.frames).contains { $0.components(separatedBy: "#")[0] == link }
 }
 
 /// Whether a step puts what is selected into the clipboard.
@@ -876,12 +890,12 @@ func agentRulesSelftest() {
     // links that are buttons
     precondition(linkPlace(["AXLink"]) == 0 && linkPlace(["AXStaticText", "AXLink", "AXGroup"]) == 1 && linkPlace(["AXButton", "AXLink"]) == nil && linkPlace(["AXImage", "AXButton", "AXGroup", "AXLink"]) == nil && linkPlace(["AXStaticText", "AXGroup"]) == nil)
     for (address, page) in [("https://a.example/x#", "https://a.example/y"), ("https://a.example/#!", "https://b.example/"), ("https://a.example/cart", "https://a.example/cart"), ("https://a.example/cart", "https://a.example/cart#top")] {
-        precondition(asks("click", "", at("Safari") { ($0.link, $0.page) = (address, page) }) && asks("key", "return", at("Safari", Focus(role: "AXLink")) { ($0.link, $0.page) = (address, page) }) && asks("click", "", at("Safari") { ($0.link, $0.frame) = (address, page) }), address)
+        precondition(asks("click", "", at("Safari") { ($0.link, $0.page) = (address, page) }) && asks("key", "return", at("Safari", Focus(role: "AXLink")) { ($0.link, $0.page) = (address, page) }) && asks("click", "", at("Safari") { ($0.link, $0.frames) = (address, [page]) }), address)
     }
     precondition(!asks("click", "", at("Safari") { ($0.link, $0.page) = ("https://a.example/cart#prices", "https://a.example/cart") })) // a table of contents
     // a frame is named beside its page, and has its own yes
-    let framed = at("Safari", field) { $0.frame = "https://b.example/pay" }
-    precondition(framed.place == "Safari · a.example · b.example" && firstTyping(act("type", "x"), "", framed)?.question == "type on a.example · b.example for this task" && firstTyping(act("type", "x"), "", framed)?.key != firstTyping(act("type", "x"), "", at("Safari", field))?.key && at("Safari") { $0.frame = "https://a.example/x" }.place == "Safari · a.example")
+    let framed = at("Safari", field) { $0.frames = ["https://b.example/pay"] }
+    precondition(framed.place == "Safari · a.example · b.example" && firstTyping(act("type", "x"), "", framed)?.question == "type on a.example · b.example for this task" && firstTyping(act("type", "x"), "", framed)?.key != firstTyping(act("type", "x"), "", at("Safari", field))?.key && at("Safari") { $0.frames = ["https://a.example/x"] }.place == "Safari · a.example")
     // Return right after typing: the address bar must show it
     precondition(holds("https://a.example/x", "a.example/X ") && !holds("https://a.example", "127.0.0.1/x") && !holds("", "x") && holds("x", nil))
     // what cannot be read
@@ -907,12 +921,31 @@ func agentRulesSelftest() {
     precondition(insidePage(["AXRadioButton", "AXWindow", "AXGroup", "AXWebArea"] + top) == (true, 3) && insidePage(["AXTextField", "AXWebArea", "AXSheet"] + top) == (true, 1) && insidePage(["AXButton", "AXSheet"] + top) == (false, nil))
     precondition(insidePage(["AXRadioButton", "AXWindow"]) == (true, nil) && insidePage(["AXRadioButton", "AXWindow", "AXGroup", "AXApplication"]) == (true, nil))
     // whose a frame is
-    precondition(frameAddress(["https://a.example"]) == nil && frameAddress(["https://b.example/x", "https://a.example"]) == "https://b.example/x" && frameAddress([nil, "https://a.example"]) == unreadable && frameAddress([]) == nil)
-    for none in ["about:blank", "about:srcdoc", "data:text/html,x", "blob:https://b.example/1"] { precondition(frameAddress([none, "https://a.example"]) == nil && frameAddress([none, "http://127.0.0.1", "https://a.example"]) == "http://127.0.0.1", none) }
+    precondition(frameAddresses(["https://a.example"]) == [] && frameAddresses([]) == [] && frameAddresses([nil, "https://a.example"]) == [unreadable])
+    let reached = Hosts()
+    reached.look = { !$0.hasPrefix("in.") }
+    func inFrames(_ pages: [String?]) -> (at: Meets, asks: Bool) {
+        var m = at("Safari", field) { ($0.page, $0.frames) = (pages.last!.map(siteAddress), frameAddresses(pages)) }
+        m.pageOut = m.out(reached)
+        return (m, asks("type", "x", m))
+    }
+    // an empty frame is of the nearest one around it with an address, and every site on the way is named
+    for empty in ["about:blank", "about:srcdoc", "ABOUT:BLANK#x"] {
+        let inside = inFrames([empty, empty, "https://c.example/x", "https://b.example", "https://a.example"])
+        precondition(!inside.asks && inside.at.site == "a.example · b.example · c.example" && !inFrames([empty, "https://a.example"]).asks && inFrames([empty, "https://in.example", "https://a.example"]).asks && inFrames([empty, nil, "https://a.example"]).asks, empty)
+    }
+    // blob: names its site, for a page as well; data: names nobody
+    let blob = inFrames(["blob:https://b.example/1", "https://a.example"])
+    precondition(!blob.asks && blob.at.site == "a.example · b.example" && inFrames(["BLOB:https://in.example/1", "https://a.example"]).asks && inFrames(["blob:https://b.example/1"]).at.site == "b.example")
+    for none in ["data:text/html,https://b.example", "DATA:,x", "blob:null/1", "blob:data:x"] {
+        for pages in [[none, "https://a.example"], ["about:blank", none, "https://a.example"]] { precondition(inFrames(pages).asks && inFrames(pages).at.place == "Safari · a.example · a part of the page without an address", none) }
+    }
+    // many frames do not push the last one out of the question
+    precondition(agentQuestion(act("type", "x"), "x", "x", nil, inFrames((1...8).map { "https://\(String(repeating: "x", count: 60))\($0).example" }).at.place)!.hasSuffix("1.example"))
     precondition(asks("click", "", at("Google Chrome", field) { $0.page = "about:blank" }) && asks("click", "", at("Safari") { ($0.page, $0.link) = ("favorites://", "https://a.example/x") }))
     // the end of a host says whose it is
     let long = String(repeating: "www.bank.example.", count: 13) + "evil.example"
-    precondition(at("Safari") { $0.page = "https://\(long)/x" }.place.hasSuffix(".evil.example") && at("Safari") { ($0.page, $0.frame) = ("https://\(long)/x", "https://x\(long)") }.place.count < 200 && at("Safari") { ($0.app, $0.page) = (String(repeating: "x", count: 300), "https://a.example") }.place.hasSuffix("a.example"))
+    precondition(at("Safari") { $0.page = "https://\(long)/x" }.place.hasSuffix(".evil.example") && at("Safari") { ($0.page, $0.frames) = ("https://\(long)/x", ["https://x\(long)"]) }.place.count < 200 && at("Safari") { ($0.app, $0.page) = (String(repeating: "x", count: 300), "https://a.example") }.place.hasSuffix("a.example"))
     precondition(agentQuestion(act("click", ""), "x", "x", nil, at("Safari") { $0.page = "https://\(long)/x" }.place)!.hasSuffix("evil.example") && firstTyping(act("type", "x"), "", at("Safari", field) { $0.page = "https://1\(long)" })?.key != firstTyping(act("type", "x"), "", at("Safari", field) { $0.page = "https://2\(long)" })?.key)
     precondition(shownAddress("https://bank.example" + String(repeating: "a", count: 400) + "@evil.example/x").hasPrefix("evil.example: https://bank") && shownAddress("https://a.example/x") == "https://a.example/x")
     precondition(insidePage(["AXRadioButton"] + deep) == (true, nil) && insidePage(["AXTextField", "AXWebArea", "AXGroup"]) == (true, nil) && insidePage([]) == (true, nil))
