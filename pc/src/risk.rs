@@ -902,7 +902,7 @@ fn prefix_chars(s: &str, max: usize) -> &str {
 pub fn password_page(address: &str) -> bool {
     let low = address.trim().to_lowercase();
     let own = ["about:", "chrome:", "edge:", "brave:", "opera:", "vivaldi:", "arc:", "chromium:"].iter().any(|s| low.starts_with(s));
-    let words = ["password", "passkey", "login", "wallet", "payment", "autofill"];
+    let words = ["password", "passkey", "login", "wallet", "payment", "autofill", "privacy", "security"];
     let host = low.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#', ':']).next().unwrap_or(""));
     let hosts = ["passwords.google.com", "vault.bitwarden.com", "vault.bitwarden.eu", "1password.com", "1password.eu", "1password.ca", "lastpass.com", "app.dashlane.com", "pass.proton.me", "app.nordpass.com", "keepersecurity.com", "keepersecurity.eu"];
     (own && words.iter().any(|w| low.contains(w))) || hosts.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))
@@ -1071,7 +1071,7 @@ mod tests {
 
     #[test]
     fn password_pages() {
-        for a in ["chrome://password-manager/passwords", "edge://wallet/passwords", "about:logins", "https://my.1password.com/vaults", "https://passwords.google.com/"] {
+        for a in ["chrome://password-manager/passwords", "edge://wallet/passwords", "about:logins", "about:preferences#privacy", "https://my.1password.com/vaults", "https://passwords.google.com/"] {
             assert!(password_page(a), "{a}");
         }
         for a in ["https://example.com/login", "https://not1password.com", "chrome://settings/appearance", "about:blank", ""] {
