@@ -358,6 +358,24 @@ pub fn front() -> Front {
     Front { app, window: title_of(h), id: h as u64, area: frame_rect(h).map(rect).unwrap_or_default() }
 }
 
+/// The same, and which page of the settings is open: their window is called "Settings" on every one, so the window becomes
+/// "Privacy & security > Camera". It stays empty if the page cannot be read, and Vesper asks. Takes about 0.1 s there.
+pub fn front_page() -> Front {
+    let mut front = front();
+    let h = front.id as isize;
+    if h == 0 || program(h).1 != "systemsettings" {
+        return front;
+    }
+    let names = ask(Duration::from_millis(1000), move |uia| {
+        let class = VARIANT::from("Microsoft.UI.Xaml.Controls.BreadcrumbBarItem");
+        let condition = unsafe { uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &class) }.ok()?;
+        let root = unsafe { uia.ElementFromHandle(hwnd(h)) }.ok()?;
+        Some(all_of(&root, TreeScope_Descendants, &condition).iter().filter_map(|e| unsafe { e.CurrentName() }.ok()).map(|n| n.to_string()).collect::<Vec<_>>())
+    });
+    front.window = names.flatten().unwrap_or_default().join(" > ");
+    front
+}
+
 // ---------------------------------------------------------------- reading the screen
 
 /// One control as UI Automation described it.

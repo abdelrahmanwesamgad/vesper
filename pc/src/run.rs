@@ -798,7 +798,7 @@ impl Job<'_> {
         let elements = linked.as_deref().unwrap_or(&r.screen.elements);
         let step = next_step(&a, elements, &r.display);
         let focus = if a.kind == "key" || a.kind == "type" { os::focus() } else { Default::default() };
-        let mut risk = crate::risk::step_risk(&a, &step, &os::front(), &focus);
+        let mut risk = crate::risk::step_risk(&a, &step, &os::front_page(), &focus);
         if let Some(text) = r.announced.take() {
             risk = Some(if text.is_empty() { step.clone() } else { format!("{text}\n\nNext step: {step}") });
         }

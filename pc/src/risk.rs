@@ -598,6 +598,8 @@ pub fn guards_privacy(app: &str, window: &str) -> bool {
     if GUARDED_SETTINGS_WORDS.iter().any(|w| page.contains(w)) {
         return true;
     }
+    // "System > Display", the way Windows shows it
+    page = page.rsplit(" > ").next().unwrap_or(page);
     !PLAIN_SETTINGS.contains(&page)
 }
 
@@ -968,6 +970,10 @@ mod tests {
         assert_eq!(name("Registrierungs-Editor", &["Regedit"]), "Regedit");
         assert_eq!(name("Google Chrome", &["Chrome"]), "Google Chrome");
         assert_eq!(name("Rechner", &["Calculator", "gnome-calculator"]), "Rechner");
+        for page in ["Privacy & security > General", "System > Recovery", "Accounts > Your info", "System > For developers", "Datenschutz > Mikrofon"] {
+            assert!(guards_privacy("Settings", page), "{page}");
+        }
+        assert!(!guards_privacy("Settings", "System > Display") && !guards_privacy("Settings", "Personalization > Colors"));
         assert!(guards_privacy("Settings", "Einstellungen"));
         assert!(is_risky_place(&Front { app: "File Explorer".into(), window: "Ausführen".into(), ..Default::default() }));
         assert!(guards_privacy("Settings", "Privacy & Security"));

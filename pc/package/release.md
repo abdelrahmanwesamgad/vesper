@@ -7,6 +7,9 @@
 **New in 0.4.13**, for computers that are not in English
 - Vesper asks before it runs a command in a terminal whose name is translated, like "Терминал" or "Terminale", and in the Windows box "Run", and before steps in the system settings ("Einstellungen", "Réglages"). Before, it knew these programs only by their English names.
 
+**Also new in 0.4.13**, for everybody on Windows
+- Vesper asks before every step on the pages "Privacy & security", "Accounts", "Windows Update" and "Recovery" of the settings. Before, it could not tell which page was open. Where the page cannot be read, it asks too.
+
 **New in 0.4.12**
 - Vesper also asks before menu commands like "Teilen", "Importer…", "Installa" or "Закрыть все" when your programs are in Arabic, Dutch, French, German, Italian, Polish, Portuguese, Russian, Spanish, Turkish or Ukrainian. Before, it knew many of these only in English. If your computer is in another language, it asks before every menu command.
 

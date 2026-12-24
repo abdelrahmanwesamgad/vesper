@@ -183,3 +183,26 @@ fn the_system_answers() {
     start_at_login(false).unwrap();
     start_at_login(false).unwrap();
 }
+
+#[test]
+#[ignore]
+fn the_settings_tell_their_page() {
+    start().unwrap();
+    let page = |name: &str| {
+        assert!(shell_open(format!("ms-settings:{name}")));
+        wait(8000, || front().app == "Settings");
+        sleep(Duration::from_millis(3000));
+        let t = Instant::now();
+        let front = front_page();
+        println!("{name}: {front:?} in {:?}", t.elapsed());
+        assert_eq!(front.app, "Settings");
+        front
+    };
+    let guarded = |f: &Front| crate::risk::guards_privacy(&f.app, &f.window);
+    for name in ["privacy-microphone", "signinoptions", "recovery", "privacy"] {
+        assert!(guarded(&page(name)), "{name}");
+    }
+    let display = page("display");
+    assert!(display.window.is_empty() || !guarded(&display)); // empty: the settings of Windows 10
+    press("alt+f4").unwrap();
+}

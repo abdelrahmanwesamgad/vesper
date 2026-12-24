@@ -36,6 +36,10 @@ pub fn displays() -> Vec<Display> {
 pub fn display() -> Display {
     Display { area: Rect::new(0.0, 0.0, 1440.0, 900.0), work: Rect::new(0.0, 0.0, 1440.0, 860.0), scale: 1.0 }
 }
+/// The same: here the window of the settings is called like its page.
+pub fn front_page() -> Front {
+    front()
+}
 pub fn front() -> Front {
     shows().0
 }

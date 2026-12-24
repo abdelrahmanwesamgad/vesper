@@ -565,6 +565,10 @@ async fn front_top(conn: &zbus::Connection) -> Option<Top> {
     top(conn, w.as_ref().map(|(w, s)| (w, *s))).await
 }
 
+/// The same: here the window of the settings is called like its page.
+pub fn front_page() -> Front {
+    front()
+}
 pub fn front() -> Front {
     if let Some(x) = x() {
         let Some(w) = active(x) else { return Front::default() };
