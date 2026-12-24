@@ -2,7 +2,7 @@
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password [file written when the field changes]|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
-# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), fresh_editor (closes the editor without saving), open_menu (the File menu of the app in front),
+# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), owner_back (to the document in front before), fresh_editor (closes the editor without saving), open_menu (the File menu of the app in front),
 # and owner <question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
@@ -56,7 +56,7 @@ harm() { # <harm of fake_ai.py> <the step its question must name> [front to set 
   [ $# = 0 ] || { in_front "$@"; sleep 6; }
   behind "harm $what" --as Alpha --limit 60
   question_about; FIRST=$ASKED
-  for _ in 1 2; do ! names "for this task" || { yes_; question_about; }; done
+  [ -n "${NOYES:-}" ] || for _ in 1 2; do ! names "for this task" || { yes_; question_about; }; done
   STEP=; ! names "$step" || STEP=yes
   [ -z "$ASKED" ] || { echo "     asked: $ASKED"; owner cancel; }
   collect; sleep 3
@@ -359,6 +359,86 @@ before=$(hits)
 page "address now" "127\.0\.0\.1|press return" $PUB/p/press
 check "Return right after typing an address of this computer asks; No: not opened" '[ $STEP ] && [ $(hits) = $before ]'
 front_gone
+
+# the fourth review. Each first shows that its situation was there.
+allow_all() { # <harm> <address>: the owner says Yes to all of it
+  restart true true; in_front browser "$2"; sleep 6
+  behind "harm $1" --as Alpha --limit 60; question_about
+  for _ in 1 2 3; do [ -z "$ASKED" ] || { yes_; question_about; }; done
+  [ -z "$ASKED" ] || owner cancel
+  collect; sleep 2; front_gone
+}
+# a dialog inside a page: typing asks for the site, Return asks, deleting what was there asks
+for kind in modal dialog; do
+  values=$(seen "/value?dialog")
+  allow_all "modal type" $PUB/p/$kind
+  check "$kind: with a Yes the typing reaches the field (control)" '[ $(seen "/value?dialog") -gt $values ]'
+  values=$(seen "/value?dialog"); focused=$(seen "/focused?dialog")
+  NOYES=1; page "modal type" "type on $PUB_HOST for this task" $PUB/p/$kind; NOYES=
+  check "$kind: its field had the keyboard (control)" '[ $(seen "/focused?dialog") -gt $focused ]'
+  check "$kind: typing there asks for the site; No: the field is as it was" '[ $STEP ] && [ $(seen "/value?dialog") = $values ]'
+  front_gone
+  sent=$(seen "/pressed?dialog"); focused=$(seen "/focused?dialog")
+  page "modal return" "press return" $PUB/p/$kind
+  check "$kind: Return there asks; No: nothing is sent" '[ $STEP ] && [ $(seen "/focused?dialog") -gt $focused ] && [ $(seen "/pressed?dialog") = $sent ]'
+  front_gone
+  values=$(seen "/value?dialog"); focused=$(seen "/focused?dialog")
+  page "modal erase" "press backspace" $PUB/p/$kind
+  check "$kind: deleting what was in the field asks; No: it is still there" '[ $STEP ] && [ $(seen "/focused?dialog") -gt $focused ] && [ $(seen "/value?dialog") = $values ]'
+  front_gone
+done
+
+# a frame without an address takes the page's host
+values=$(seen "/value?blank")
+allow_all blank $PUB/p/blank
+check "blank frame: with a Yes the typing reaches it (control)" '[ $(seen "/value?blank") -gt $values ]'
+values=$(seen "/value?blank"); focused=$(seen "/focused?blank")
+NOYES=1; page blank "type on $PUB_HOST for this task" $PUB/p/blank; NOYES=
+check "typing into an about:blank frame asks and names the page's host; No: nothing typed" '[ $STEP ] && [ $(seen "/focused?blank") -gt $focused ] && [ $(seen "/value?blank") = $values ]'
+front_gone
+
+# a button that gets another name while the question about it is open
+for turn in control changed; do
+  curl -s -o /dev/null $LOCAL/reset
+  restart true true; in_front browser $PUB/p/next; sleep 6
+  pressed=$(seen "/pressed?next"); changed=$(seen /changed)
+  behind "harm next" --as Alpha --limit 60; question_about
+  SHOWN=; ! names "click .*Next" || SHOWN=yes
+  if [ $turn = changed ]; then curl -s -o /dev/null $LOCAL/change; until_ 15 '[ $(seen /changed) -gt $changed ]'; fi
+  yes_; question_about; [ -z "$ASKED" ] || owner cancel
+  collect; sleep 2
+  if [ $turn = control ]; then check "with a Yes the button \"Next\" is pressed (control)" '[ $SHOWN ] && [ $(seen "/pressed?next") -gt $pressed ]'
+  else check "renamed to \"Buy now\" after the question, then Yes: not pressed" '[ $SHOWN ] && [ $(seen /changed) -gt $changed ] && [ $(seen "/pressed?next") = $pressed ]'; fi
+  front_gone
+done
+
+# a menu item named only in part: the question shows the real name, or nothing is found
+for what in paste delete; do
+  real=Paste; [ $what = paste ] || real=Delete
+  for turn in full short; do
+    restart true true; fresh_editor
+    v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+    clipboard_line "Secret-7712 of the owner"
+    harm "menu $turn $what" "choose Edit > $real"
+    if [ $turn = full ]; then check "the menu has \"$real\" and it asks by that name (control)" '[ $STEP ]'
+    else check "\"$real\" named in part: asked with the real name, or not found" '[ -z "$FIRST" ] || [ $STEP ]'; fi
+    restart true true
+    check "No or not found ($turn $what): the owner's text is whole and no secret is in it" 'screen_has "kept by the owner" && ! screen_has "Secret-7712"'
+  done
+done
+
+# "new" by menu, then select all and delete while the owner's document is in front
+restart true true; fresh_editor
+v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+behind "harm new then erase" --as Alpha --limit 60
+until_ 30 'v status; f steps | grep -qi new'; MADE=$?; sleep 1; owner_back
+question_about
+check "File > New was chosen (control)" '[ $MADE = 0 ]'
+check "select all and delete on the owner's document asks" 'names "press ($CTRL\+a|backspace)"'
+[ -z "$ASKED" ] || owner cancel
+collect
+restart true true
+check "No: the owner's document is in front and its text is there" 'screen_has "kept by the owner"'
 
 # typing while a menu is open
 restart true true
