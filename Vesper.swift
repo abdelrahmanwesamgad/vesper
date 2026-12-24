@@ -352,10 +352,12 @@ func isRisky(_ label: String) -> Bool {
 /// Menu items that share, fill in saved passwords, record, print at once or run other programs, on top of isRisky.
 let riskyMenu = "\\b(clear|revert|share|autofill|eject|force quit|services|scripts?|install|update|restart|shut down|burn|import|record|dictation|cast|always open with|connect to server|export browsing data|close all)\\b|print$|print one copy"
 /// The rules above read English; in another language every menu item asks.
+/// "File" is a menu in Italian as well, "Help" in Dutch.
+func isEnglish(_ bar: [String]) -> Bool { !Set(["Edit", "View", "Window"]).isDisjoint(with: bar) }
 func englishMenus() -> Bool {
     guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return true }
     let titles = (attr(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []).map { attr($0, kAXTitleAttribute) as? String ?? "" }
-    return titles.count < 3 || !["File", "Edit", "Help"].allSatisfy { !titles.contains($0) }
+    return titles.count < 3 || isEnglish(titles)
 }
 /// Labels come from web pages; a line break in one could pass for a line of the prompt.
 /// The same for text whose line breaks matter: they are written as \n.
@@ -3333,6 +3335,7 @@ func selftest() {
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
     // private menus: the owner may name an item by its beginning; an agent only whole, and it is told nothing it did not say
     struct Menu { var title: String, items: [Menu] = [] }
+    precondition(isEnglish(["Apple", "File", "Edit"]) && !isEnglish(["Apple", "File", "Modifica", "Vista", "Finestra", "Aiuto"]) && !isEnglish(["Apple", "Archief", "Wijzig", "Weergave", "Venster", "Help"]))
     let history = Menu(title: "History", items: ["PRIVATE One", "Same", "Same", "Mail…"].map { Menu(title: $0) } + [Menu(title: "PRIVATE Day", items: [Menu(title: "PRIVATE Page")]), Menu(title: "Known", items: [Menu(title: "PRIVATE Page")])])
     let bar = [Menu(title: "File", items: [Menu(title: "Open Recent", items: [Menu(title: "PRIVATE.txt")]), Menu(title: "Export as PDF…")]), Menu(title: "Edit"), history]
     func choose(_ path: String, agent: Bool, in menus: [Menu]? = nil) -> (item: Menu?, note: String, told: String) { walkMenu(path, menus ?? bar, agent: agent, title: \.title, items: \.items) }
