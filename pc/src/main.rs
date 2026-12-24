@@ -141,7 +141,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         "do" | "screen" if cfg!(feature = "trial") => {}
-        "do" | "screen" | "status" | "stop" => {
+        "do" | "screen" | "status" | "stop" | "help" | "--help" => {
             #[cfg(windows)]
             os::terminal();
             return client::command(&args);

@@ -85,26 +85,27 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 **Automatic updates**: Vesper checks this repository a minute after it starts and every 6 hours, builds a newer version, checks it and swaps itself while you are not using it. This runs new code from here without asking you each time. It needs an Apple Development certificate, because without one macOS would ask for all permissions again. A build with your own commits is never replaced. To update once by hand, right-click the avatar > **Check for updates**. On Windows and Linux Vesper downloads the [newest release](https://github.com/abdelrahmanwesamgad/vesper/releases/latest) instead, compares its SHA-256 with the one GitHub gives and tries it before it swaps. If you installed the `.deb`, install the newer one yourself.
 
 ## Let your AI agents use Vesper
-Other programs on this computer, such as Claude Code, Codex or Antigravity, can give Vesper a task or ask what is on the screen. It is off until you turn on **Let other programs control Vesper** in the settings. Vesper then listens on a local socket or pipe for your user only, never on the network.
+Claude Code, Codex and other programs on your computer can give Vesper a task or ask what is on the screen. It is off until you turn it on, and it listens on a local socket or pipe for your user only, never on the network.
+
+1. In Vesper's Settings, turn on **Let other programs control Vesper**.
+2. Claude Code: `claude mcp add --scope user vesper -- vesper mcp`
+3. Codex: `codex mcp add vesper -- vesper mcp`
+4. Antigravity: `agy mcp add vesper vesper mcp`. Any other MCP program: command `vesper`, argument `mcp`, over stdio.
+5. `vesper` not found? Write the whole path: `/Applications/Vesper.app/Contents/MacOS/Vesper` (Mac), `%LOCALAPPDATA%\Programs\Vesper\Vesper.exe` (Windows), `~/.local/bin/vesper` (Linux without the `.deb`).
+
+On Windows the installer adds the `vesper` command; open a new terminal after it, and if you installed before 0.4.25, run the installer once more. A program that gives up on a tool before the task ends stops the task, so give it enough time (Codex: `tool_timeout_sec` in `~/.codex/config.toml`).
 
 | Command | What it does |
 |---|---|
 | `vesper do "open TextEdit and write hello"` | runs one task; `--limit 120` seconds, `--as NAME` for the caller's name |
 | `vesper screen` | the text of the window in front |
-| `vesper status` | idle, working or waiting for your answer |
+| `vesper status` | idle, working or waiting for your answer, and how the last task ended |
 | `vesper stop` | ends the task of an agent, never your own |
+| `vesper help` | the commands and exit codes |
 
-`--json` gives the whole answer. `vesper mcp` offers the same four to MCP clients. Add it once:
+`--json` gives the whole answer. Answers that are not a success also say what the program should do next: wait, ask `status`, or leave it and tell you.
 
-```bash
-claude mcp add --scope user vesper -- vesper mcp   # Claude Code
-codex mcp add vesper -- vesper mcp                 # Codex
-agy mcp add vesper vesper mcp                      # Antigravity
-```
-
-Where `vesper` is not found, write the whole path in its place: `/Applications/Vesper.app/Contents/MacOS/Vesper` on a Mac, `%LOCALAPPDATA%\Programs\Vesper\Vesper.exe` on Windows, `~/.local/bin/vesper` on Linux without the `.deb`. On Windows the installer adds the `vesper` command; open a new terminal after it. If you installed before 0.4.25, run the installer once more. Codex stops a tool after a time limit of its own; for longer tasks raise `tool_timeout_sec` in `~/.codex/config.toml`.
-
-While an agent works, Vesper shows its name with **Stop**; a click on the avatar or Esc twice also ends the task. Only one task runs at a time.
+**To stop an agent:** press **Stop** next to its name, click the avatar or press Esc twice. To shut agents out, turn the setting off. Only one task runs at a time.
 
 **An agent is asked about more than you are**, also with "Never ask before risky steps" on:
 
