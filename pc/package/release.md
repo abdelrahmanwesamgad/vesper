@@ -6,6 +6,7 @@
 
 **New in 0.4.16**
 - Linux: Vesper no longer asks before every step on harmless pages of GNOME's settings (displays, sound, keyboard ...) when the desktop is in Arabic, Dutch, French, German, Italian, Polish, Portuguese, Russian, Spanish, Turkish or Ukrainian. On Ubuntu 22.04 it still asks on every page.
+- Linux: the same for KDE's settings, in every language of KDE. In English the pages for the display, energy, fonts, icons and themes no longer ask either.
 
 **New in 0.4.15**
 - Linux: Vesper asks before every step on the sensitive pages of GNOME's settings (users, privacy, online accounts). Before, it could not tell which page was open and did not ask. On Ubuntu 22.04 it asks on every page.
