@@ -2950,7 +2950,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         canvas.add(Item(text: text, at: label, reply: false), with: circle)
     }
 
-    /// Called off the main thread; waits for the button.
+    /// In a voice session a question can also be answered by voice.
+    func hearAnswer(_ answered: @escaping (Bool) -> Void) -> AnswerEar? {
+        guard session, deaf == nil, let rec = SFSpeechRecognizer(locale: Locale(identifier: locale)), rec.isAvailable else { return nil }
+        settleWork?.cancel(); waiting = false
+        stopListening()
+        ear?.cancel(); ear = nil
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 else { return nil }
+        let mine = AnswerEar(rec, answered: answered)
+        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buf, _ in mine.add(buf) }
+        try? engine.start()
+        return mine
+    }
+
+    /// Called off the main thread; waits for the button or a spoken answer.
     func ask(_ what: String) -> Bool {
         if UserDefaults.standard.bool(forKey: "bypass") { log("bypass, not asked: \(what)"); return true }
         var ok = false
@@ -2961,12 +2975,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             alert.addButton(withTitle: tr("Cancel")) // default, so a stray Return cancels
             alert.addButton(withTitle: tr("Allow"))
             NSApp.activate(ignoringOtherApps: true)
+            let answer = self.hearAnswer { yes in log("answered by voice: \(yes ? "yes" : "no")"); endModal(yes ? .alertSecondButtonReturn : .alertFirstButtonReturn) }
             ok = alert.runModal() == .alertSecondButtonReturn
+            if let answer { answer.close(); self.stopListening(); alert.window.orderOut(nil) }
             front?.activate()
         }
         usleep(400_000)
         return ok
     }
+}
+
+/// Outside of an event the end of a modal window waits for the next one.
+func endModal(_ code: NSApplication.ModalResponse) {
+    NSApp.stopModal(withCode: code)
+    if let e = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) { NSApp.postEvent(e, atStart: true) }
 }
 
 // MARK: - main

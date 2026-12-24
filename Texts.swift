@@ -87,7 +87,16 @@ func isStop(_ text: String, _ language: String = Texts.language) -> Bool {
     return [language, "en", "ar"].contains { Texts.said("#stop", $0).contains(said) }
 }
 
+/// "yes" or "no" to a question and nothing else. A yes counts only in the language Vesper hears: in another one it would be something misheard.
+func answerIn(_ text: String) -> Bool? {
+    let said = Texts.plain(spokenWords(text).filter { $0 != "vesper" }.joined(separator: " "))
+    if [Texts.language, "en", "ar"].contains(where: { Texts.said("#no", $0).contains(said) }) { return false }
+    return Texts.said("#yes").contains(said) ? true : nil
+}
+
 func textsSelftest() {
+    precondition(answerIn("No!") == false && answerIn("Vesper, stop.") == false && answerIn("yesterday") == nil && answerIn("no problem, yes") == nil && answerIn("") == nil)
+    precondition(Texts.languages.allSatisfy { Set(Texts.said("#yes", $0.0)).isDisjoint(with: Texts.said("#no", $0.0) + Texts.said("#no", "en") + Texts.said("#no", "ar")) })
     for (language, said) in [("de", "Stopp!"), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("de", "stop"), ("en", "Cancel"), ("de", "إلغاء")] { precondition(isStop(said, language), said) }
     precondition(["para la música", "no", "stop the music", ""].allSatisfy { !isStop($0, "es") })
     precondition(["اشتراك", "الاشتراك الآن", "الرد", "Para aktar", "Удалить", "УДАЛИТЬ", "Sil", "اشتر الآن"].allSatisfy { isRisky($0) })

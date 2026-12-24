@@ -137,6 +137,46 @@ final class Ear {
     func cancel() { lock.lock(); request = nil; lock.unlock(); task?.cancel() }
 }
 
+/// Listens for yes or no while a question is on the screen. The main queue stands still then, so a timer looks at what was heard.
+final class AnswerEar {
+    private let recognizer: SFSpeechRecognizer, answered: (Bool) -> Void
+    private let lock = NSLock() // the sound and the words come on other threads
+    private var request: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, timer: Timer?
+    private var said = "", since = Date(), over = false, empty = 0
+
+    init(_ recognizer: SFSpeechRecognizer, answered: @escaping (Bool) -> Void) {
+        (self.recognizer, self.answered) = (recognizer, answered)
+        recognizer.queue = OperationQueue()
+        begin()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.look() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+    private func begin() {
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.contextualStrings = Texts.said("#yes") + Texts.said("#no")
+        lock.lock(); (request, said, since, over) = (req, "", Date(), false); lock.unlock()
+        task?.cancel()
+        task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+            guard let self else { return }
+            self.lock.lock(); defer { self.lock.unlock() }
+            guard self.request === req else { return }
+            if let text = result?.bestTranscription.formattedString, !text.isEmpty, text != self.said { (self.said, self.since) = (text, Date()) }
+            if !self.over, error != nil || result?.isFinal == true { (self.over, self.since) = (true, Date()) }
+        }
+    }
+    func add(_ sound: AVAudioPCMBuffer) { lock.lock(); request?.append(sound); lock.unlock() }
+    private func look() {
+        lock.lock(); let (said, still, over) = (said, Date().timeIntervalSince(since), over); lock.unlock()
+        let answer = answerIn(said)
+        // a no counts at once; a yes must stand still, it may become "yesterday"
+        if let answer, !answer || still > 0.5 { close(); answered(answer); return }
+        empty = over && said.isEmpty && still > 0.5 ? empty + 1 : said.isEmpty ? empty : 0
+        if empty > 5 { close() } else if still > (over ? 0.5 : 1), over || !said.isEmpty { begin() } // other talk must not stick to the answer
+    }
+    func close() { timer?.invalidate(); lock.lock(); request = nil; lock.unlock(); task?.cancel() }
+}
+
 /// "OK bye bye", "see you later Vesper": nothing but a goodbye.
 func isGoodbye(_ text: String) -> Bool {
     if goodbyeHere(spokenWords(text).joined(separator: " ")) { return true }
