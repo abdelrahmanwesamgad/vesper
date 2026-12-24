@@ -111,6 +111,16 @@ restart true false
 limit 90 "$V" do "take your time" > /dev/null 2>&1 & GONE=$!; until_ 20 working
 kill_tree $GONE
 check "a caller that hangs up stops its task" 'until_ 20 "! working"'
+if [ -n "${CONSOLE:-}" ]; then # Windows: the same through vesper.com
+  restart true false
+  limit 90 "$CONSOLE" do "open the editor and write hello" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?
+  check "vesper.com do: done, and it is not taken for the caller" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" != [Vv]esper* ]]'
+  helper mcp "$CONSOLE" "type the other line" > "$OUT/mcp-console.txt" 2>&1
+  check "vesper.com mcp: the talk and vesper_do" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp-console.txt" && grep -q "^isError False" "$OUT/mcp-console.txt"'
+  "$CONSOLE" do "take your time" > /dev/null 2>&1 & GONE=$!
+  until_ 20 working && taskkill /F /PID "$(cat /proc/$GONE/winpid)"; KILLED=$? # only this one, not what it started
+  check "vesper.com hangs up: its task stops" '[ $KILLED = 0 ] && until_ 20 "! working"'
+fi
 restart true false
 owner say "take your time"; sleep 3
 v do "open the editor and write hello"
