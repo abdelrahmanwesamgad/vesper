@@ -4,7 +4,7 @@ import Speech
 import UniformTypeIdentifiers
 
 enum SettingsWindow {
-    private static var window: NSWindow?
+    private(set) static var window: NSWindow?
     private static var front: NSRunningApplication?
     /// Without an Edit menu, cmd+V does nothing in a text field.
     static func addEditMenu() {
@@ -74,6 +74,7 @@ struct SettingsPage: View {
     @AppStorage("byName") private var byName = false
     @AppStorage("hideBat") private var hidden = false
     @AppStorage("bypass") private var bypass = false
+    @AppStorage("agents") private var agents = false
     @AppStorage("autoUpdate") private var autoUpdate = false
     @AppStorage("standIn") private var standIn = false
     @AppStorage("aiAddress") private var address = WebAI.home
@@ -152,6 +153,8 @@ struct SettingsPage: View {
             Section(tr("Safety and updates")) {
                 Toggle(tr("Never ask before risky steps"), isOn: $bypass).onChange(of: bypass) { log("bypass permissions \(bypass ? "ON" : "off")") }
                 if bypass { Text(tr("Vesper now deletes, sends and pays without asking when it thinks you want that.")).font(.caption).foregroundStyle(.orange) }
+                Toggle(tr("Let other programs control Vesper"), isOn: $agents).onChange(of: agents) { app?.serveAgents(agents) }
+                if agents { Text(tr("Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.")).font(.caption).foregroundStyle(.secondary) }
                 Toggle(tr("Update automatically"), isOn: $autoUpdate).onChange(of: autoUpdate) { app?.autoUpdate() }
                 LabeledContent(tr("Version"), value: builtFrom.isEmpty ? tr("own build") : String(builtFrom.prefix(7)))
             }

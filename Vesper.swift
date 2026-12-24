@@ -494,6 +494,13 @@ func labelAt(_ p: CGPoint) -> String {
     AXUIElementGetPid(e, &pid)
     return pid == getpid() ? "" : meaning(e)
 }
+/// Is one of Vesper's own windows there?
+func isOurs(_ p: CGPoint) -> Bool {
+    var e: AXUIElement?, pid: pid_t = 0
+    guard pastBat(p, { AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &e) }) == .success, let e else { return false }
+    AXUIElementGetPid(e, &pid)
+    return pid == getpid() || meaning(e).contains("✦")
+}
 
 /// What an action will do, in the app's own words.
 func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> String {
@@ -1571,7 +1578,7 @@ final class Drafting {
     }
 }
 let drafting = Drafting()
-/// Set by the app: takes the bat out of the way if it covers this point (nil: back to normal). true if it did.
+/// Set by the app: takes the bat and its pill out of the way if they cover this point (nil: back to normal). true if it did.
 var letThrough: (CGPoint?) -> Bool = { _ in false }
 var highlight: (CGRect, String, CGRect?) -> Void = { _, _, _ in }
 /// The Int is the number of the thing it belongs to, 0 = a new one.
@@ -1776,8 +1783,10 @@ func sameWords(_ a: String, _ b: String) -> Bool {
 }
 
 /// Runs one command to the end. status shows progress; confirm blocks until the user answers.
-func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status: @escaping (String) -> Void, confirm: (String) -> Bool) -> String {
-    _ = inbox.take()
+/// A task of an agent sees nothing of the user's commands, leaves nothing for them, and has closedToAgents on top.
+func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent: Agents.Task? = nil, status: @escaping (String) -> Void, confirm: (String) -> Bool) -> String {
+    if agent == nil { _ = inbox.take() }
+    func finished(_ line: String) { if let agent { agent.finish() } else { memory.append(line) } }
     var command = command
     var history: [String] = [], read: [String] = []
     var released = gate == nil
@@ -1796,12 +1805,13 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         released = gate!.wait()
         return released
     }
-    if let steps = sideBySide(command), AXIsProcessTrusted() {
+    // both act on the user's own words without a question: not for an agent
+    if agent == nil, let steps = sideBySide(command), AXIsProcessTrusted() {
         if !go() { return "" }
         if steps.allSatisfy({ let r = perform($0, [], cancel); status(r.note); return r.ok && !cancel.isSet }) { memory.append("\(command) -> Done."); return "Done." }
         if cancel.isSet { return "Stopped." }
     } // an app without a window, for example: the AI sees what happened and goes on
-    if let (action, say) = instant(command) {
+    if agent == nil, let (action, say) = instant(command) {
         // keys and scrolling are silently dropped without Accessibility
         if ["key", "scroll", "type", "window", "open_place"].contains(action.kind), muteWord(action.text) == nil, !AXIsProcessTrusted() { return go() ? noAccess : "" }
         if !go() { return "" }
@@ -1814,7 +1824,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
     }
     // without this, clicks and keys are silently dropped and the model believes they worked
     if !AXIsProcessTrusted() { return go() ? noAccess : "" }
-    if let about = aboutPage(command), let text = pageText(), !cancel.isSet {
+    if agent == nil || closedToAgents() == nil, let about = aboutPage(command), let text = pageText(), !cancel.isSet {
         let found = passages(text, about: about)
         if let found { read.append(found) }
         history.append(about.isEmpty ? "read the start of the page or document" : "searched the whole page or document for “\(oneLine(about))”: \(found == nil ? "no text with these words" : "see PAGE TEXT"); read_page finds other words")
@@ -1825,7 +1835,8 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         if released, cancel.isSet { return "Stopped." }
         if gate?.dropped == true { return "" }
         _ = drafting.wait(cancel)
-        for more in inbox.take() { command += " Then the user said: \(more)" }
+        if agent != nil, let why = closedToAgents() { return "I couldn't do that: \(why)." }
+        for more in agent == nil ? inbox.take() : [] { command += " Then the user said: \(more)" }
         func interrupted() -> Bool { cancel.isSet || !inbox.isEmpty || gate?.dropped == true }
         _ = opening.wait(until: interrupted)
         RunLoop.current.run(until: Date().addingTimeInterval(0.02)) // refreshes frontmostApplication
@@ -1836,7 +1847,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         let image = ((screen.elements.count < 8 && focus().role != "AXTextArea") || drawing) && ai.seesPictures ? screenshot(area) : nil // app exposes nothing, or positions are needed: look. A document with few controls is no such app, and a picture costs up to a second
         let prompt = """
         NOW: \(clock.string(from: Date()))\(battery())
-        EARLIER: \(memory.suffix(5).joined(separator: " / "))
+        EARLIER: \(agent == nil ? memory.suffix(5).joined(separator: " / ") : "")
         COMMAND: \(command)
         DONE SO FAR: \(history.joined(separator: "; "))
         SCREEN SIZE: \(Int(area.width)) x \(Int(area.height))
@@ -1871,6 +1882,11 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                     history.append("FAILED: \(failed!)")
                     return false
                 }
+                if agent != nil, let why = closedToAgents(a, area.origin) {
+                    failed = why
+                    history.append("NOT done: \(a.kind), \(why)")
+                    return false
+                }
                 if a.kind == "click_link" { // from here on a click like any other, with the same questions
                     let (searched, found) = findLink(a.text)
                     guard let link = found else {
@@ -1903,7 +1919,8 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 let at = frontPlace(), step = nextStep(a, elements, area.origin)
                 var risk = stepRisk(a, step, at.app, at.window)
                 if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
-                if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
+                if agent != nil, risk == nil { risk = agentRisk(a, step, at.app, focus(), address: address(a, elements), inDock: isInDock(a, area.origin)) }
+                if agent != nil { risk = agentQuestion(a, risk, step, announced) } else if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
                 if ["type", "key", "menu", "window"].contains(a.kind), keyboardPid() != place || (a.kind == "menu" && nextStep(a, elements, area.origin) != step) {
@@ -1921,7 +1938,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
                 if ["open_url", "open_place"].contains(a.kind) || (a.kind == "open_app" && keyboardPid() != place) { opened = true }
                 place = keyboardPid()
                 history.append(oneLine(r.ok ? r.note : "FAILED: " + r.note))
-                status(r.note)
+                status(agent != nil && r.ok && a.kind == "type" ? "typed \(a.text.count) characters" : r.note)
                 if !r.ok { failed = r.note; return false } // the rest of the batch was planned for a screen that did not happen
                 return true
             }
@@ -1950,7 +1967,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, status
         guard let plan, inbox.isEmpty else { continue } // taken over, or the user said more: check and plan again
         if plan.done || (plan.actions.isEmpty && !plan.say.isEmpty) {
             if plan.actions.isEmpty, isNothing(plan.say) { return "…" } // talk that was not meant for Vesper
-            memory.append(oneLine("\(command) -> \(plan.say)"))
+            finished(oneLine("\(command) -> \(plan.say)"))
             return plan.say.isEmpty ? "Done." : plan.say
         }
     }
@@ -2304,6 +2321,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     var teaching: ((String) -> Void)? // gets what was heard while the name is learned
     var heard = "", pressed = -TimeInterval.infinity, busy = false
     var current = Cancel() // the command that is running now
+    var agents: Agents?
+    var agent: Agents.Task? // whose command that is; nil: the user's own
+    var agentEnded = Date.distantPast // by the user talking
+    var escHere: Any?
     var listenStart = Date.distantPast, quickErrors = 0
     var waiting = false
     var session = false // hands-free: the mic reopens after every answer
@@ -2351,7 +2372,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         drawn = { corner in DispatchQueue.main.sync { self.canvas.inWords(from: corner) } }
         changeDrawn = { n, what, spot in DispatchQueue.main.sync { self.canvas.change(n, what, to: spot) } }
         hideOverlays = { hidden in
-            let work = { for w in self.overlays + [self.pet, self.pill, self.panel, self.closer] as [NSWindow] { w.alphaValue = hidden ? 0 : 1 }; self.arrow.window.contentView?.isHidden = hidden }
+            let work = { for w in self.overlays + [self.pet, self.pill, self.panel, self.closer] + [self.agent != nil || !hidden ? SettingsWindow.window : nil].compactMap({ $0 }) as [NSWindow] { w.alphaValue = hidden ? 0 : 1 }; self.arrow.window.contentView?.isHidden = hidden }
             if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work); if hidden { usleep(80_000) } }
         }
 
@@ -2382,12 +2403,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         pet.contentView = bat
         if let s = NSScreen.main?.visibleFrame { pet.setFrameOrigin(NSPoint(x: s.midX - 32, y: s.maxY - 68)) }
         if !UserDefaults.standard.bool(forKey: "hideBat") { pet.orderFrontRegardless() }
-        bat.tap = { [weak self] in self?.openBar() }
+        bat.tap = { [weak self] in if self?.agent != nil { self?.stopNow() } else { self?.openBar() } }
         letThrough = { point in
             DispatchQueue.main.sync {
-                let f = self.pet.frame, top = (NSScreen.screens.first?.frame.maxY ?? 0) - f.maxY
-                self.pet.ignoresMouseEvents = point.map(CGRect(x: f.minX, y: top, width: f.width, height: f.height).contains) ?? false
-                return self.pet.ignoresMouseEvents
+                let top = NSScreen.screens.first?.frame.maxY ?? 0
+                for w in [self.pet, self.pill] { let f = w.frame; w.ignoresMouseEvents = w.isVisible && point.map(CGRect(x: f.minX, y: top - f.maxY, width: f.width, height: f.height).contains) ?? false }
+                return self.pet.ignoresMouseEvents || self.pill.ignoresMouseEvents
             }
         }
         bat.onMove = { [weak self] in self?.layout() }
@@ -2449,8 +2470,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         coverDisplays()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.coverDisplays() }
         layout()
+        serveAgents(Agents.allowed)
         log(String(format: "ready after %.1f s", Date().timeIntervalSince(began)))
     }
+
+    func applicationWillTerminate(_ n: Notification) { agents?.stop() }
 
     static let shortcuts = [("⌥Space", optionKey), ("⇧⌥Space", shiftKey | optionKey), ("⌃⇧Space", controlKey | shiftKey)]
     var hotkeyRef: EventHotKeyRef?
@@ -2545,12 +2569,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     func controlTextDidChange(_ n: Notification) { syncAction() }
 
     func submit(_ text: String) {
-        if busy { inbox.add(text); closeBar(); showPill("got it: " + text) } else { // in the inbox before Vesper goes on
+        if busy { tell(text); closeBar() } else { // in the inbox before Vesper goes on
             closeBar()
             if waiting { waiting = false; settleWork?.cancel(); stopListening(); ear?.cancel() } // the microphone opens again after the command
             start(text)
         }
     }
+
+    /// Said or typed while a command runs: it goes on with that. An agent's task ends, and this is the next command.
+    func tell(_ text: String) { stopAgent(); inbox.add(text); showPill("got it: " + text) }
 
     @objc func micClicked() {
         if sayDeaf() { return }
@@ -2591,9 +2618,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if ready { self.installWhenIdle() }
         }
     }
+    var inUse: Bool { busy || session || (engine.isRunning && !dozing) || waiting || panel.typing || ahead != nil || teaching != nil || NSApp.modalWindow != nil }
     /// Never in the middle of a command, while listening or typing.
     func installWhenIdle() {
-        if busy || session || (engine.isRunning && !dozing) || waiting || panel.typing {
+        if inUse {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.installWhenIdle() }
         } else { Update.install() }
     }
@@ -2644,6 +2672,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
 
     func startSession() {
         if sayDeaf() { return }
+        stopAgent()
         session = true
         quickErrors = 0
         sessionItem?.state = .on
@@ -2678,6 +2707,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
     /// The name was heard. What follows it is the command; the same recognition goes on, so no word is lost.
     func called(_ words: Int) {
+        stopAgent()
         dozing = false
         ear?.called = true
         skip = words
@@ -2706,6 +2736,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     /// at: when the key really moved. Starting the microphone can hold this thread up, and a tap would then pass for a long press.
     /// A tap starts listening until the next tap; holding the key is for one command.
     func hotkey(down: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if down { stopAgent() }
         if down, !busy { comeHere() }
         if down {
             tapEnds = session || busy
@@ -2717,7 +2748,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             listen(); showPill("Listening"); bat.mood = .listening
         } else {
             let held = time - pressed
-            if tapEnds, !busy { return } // it ended a session
+            if tapEnds, !busy, !engine.isRunning || dozing { return } // it ended a session
             if held < 0.35, !busy, !tapEnds { // the microphone stays open, so the first words are not lost
                 if sayDeaf() { stopListening(); bat.mood = .idle; return }
                 session = true; quickErrors = 0
@@ -2733,7 +2764,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if held < 0.35 { // a tap
                 ahead?.decide(false); ahead = nil
                 ear?.cancel()
-                if busy { stopNow() }
+                stopNow() // busy, or that ended while the key was down
                 return
             }
             waiting = true
@@ -2757,11 +2788,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if self.session {
                 self.stopListening()
                 if isGoodbye(self.heard) { self.endSession(isArabic(self.heard) ? "مع السلامة" : "See you later") } else if self.heard.isEmpty { return }
-                else if self.busy, isStop(self.heard) { self.stopNow() }
-                else if self.busy { inbox.add(self.heard); self.showPill("got it: " + self.heard) } // a command was typed meanwhile
+                else if self.busy || Date().timeIntervalSince(self.agentEnded) < 15, isStop(self.heard) { self.stopNow() }
+                else if self.busy { self.tell(self.heard) } // a command was typed meanwhile
                 else { self.begin() }
             }
-            else if self.busy { if !self.heard.isEmpty { inbox.add(self.heard); self.showPill("got it: " + self.heard) } }
+            else if self.busy { if !self.heard.isEmpty { self.tell(self.heard) } }
             else if self.heard.isEmpty {
                 if !self.sayDeaf() { self.showPill("I heard nothing. Click the avatar to type."); self.hidePill(after: 3) }
             }
@@ -2901,12 +2932,83 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         canvas.old = true
         showPill("Working")
         if let m = escMonitor { NSEvent.removeMonitor(m) }
-        escMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in
-            guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != ours else { return }
-            if Date().timeIntervalSince(self.lastEsc) < 1 { self.stopNow() }
-            self.lastEsc = Date()
-        }
+        escMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: escPressed)
     }
+    func escPressed(_ e: NSEvent) {
+        guard e.keyCode == 53, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != ours else { return }
+        if Date().timeIntervalSince(lastEsc) < 1 { stopNow() }
+        lastEsc = Date()
+    }
+
+    // MARK: tasks of other programs
+
+    /// The switch in Settings.
+    func serveAgents(_ on: Bool) {
+        agents?.stop(); agents = nil
+        guard on else { return }
+        let new = Agents(folder: Agents.home, record: URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/agents.log"))
+        new.ownerBusy = { self.soon { self.agent == nil && self.inUse } ?? true }
+        new.take = { task in self.soon { self.take(task) } ?? false }
+        new.look = screenForAgents
+        new.work = { task in
+            run(task.text, cancel: task.cancel, agent: task, status: { s in
+                task.add(s)
+                DispatchQueue.main.async { if self.agent === task, !task.cancel.isSet { self.showAgent(task, s); self.bat.mood = s.hasPrefix("thinking") ? .thinking : .working } }
+            }, confirm: { what in task.question(what) { self.ask(what, for: task) } })
+        }
+        new.over = { task, reply in
+            let gone = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async { self.release(task, reply); gone.signal() }
+            _ = gone.wait(timeout: .now() + 2)
+        }
+        if let why = new.start() { log("agents: \(why)") } else { agents = new; log("agents can control Vesper") }
+    }
+    /// Runs on the main thread, or not at all if that is held up for 2 s, by a question for example.
+    func soon<T>(_ work: @escaping () -> T) -> T? {
+        let lock = NSLock(), done = DispatchSemaphore(value: 0)
+        var late = false, result: T?
+        DispatchQueue.main.async { lock.lock(); if !late { result = work() }; lock.unlock(); done.signal() }
+        _ = done.wait(timeout: .now() + 2)
+        lock.lock(); defer { lock.unlock() }
+        late = true
+        return result
+    }
+    func take(_ task: Agents.Task) -> Bool {
+        if inUse { return false }
+        agent = task
+        current = task.cancel
+        comeHere()
+        canvas.clear() // the last answer to the user is not for the agent
+        takeOver()
+        escHere = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { self.escPressed($0); return $0 } // while its question is in front
+        for w in [pet, pill] { w.worksWhenModal = true } // so Stop works then too
+        pillText.lineBreakMode = .byTruncatingTail
+        showAgent(task, "working")
+        return true
+    }
+    func showAgent(_ task: Agents.Task, _ s: String) { showHeard(tr("Agent: \(task.caller)") + " · " + tr(s.prefix(1).uppercased() + s.dropFirst())) }
+    func release(_ task: Agents.Task, _ reply: String) {
+        for m in [escMonitor, escHere].compactMap({ $0 }) { NSEvent.removeMonitor(m) }
+        escMonitor = nil; escHere = nil
+        agent = nil
+        busy = false
+        drafting.set(false)
+        for w in [pet, pill] { w.worksWhenModal = false }
+        arrow.hide(after: 2)
+        let rest = inbox.take()
+        if !rest.isEmpty { pillText.lineBreakMode = .byTruncatingHead; start(rest.joined(separator: " ")); return }
+        if inUse { pillText.lineBreakMode = .byTruncatingHead; bat.mood = .listening; showPill("Listening"); hearNext(); return } // the user is talking
+        bat.mood = .idle
+        showAgent(task, task.isFinished ? "Done" : task.cancel.isSet ? "Stopped" : reply)
+        pillText.lineBreakMode = .byTruncatingHead
+        hidePill(after: 3)
+    }
+    /// The user wants Vesper: an agent gives way at once.
+    func stopAgent() { if agent != nil { agentEnded = Date(); current.cancel() } }
+    /// A program could play a spoken yes to the question of its own task.
+    static func byVoice(_ task: Agents.Task?) -> Bool { task == nil }
+    /// "Never ask" is only for the user's own commands.
+    static func mustAsk(_ task: Agents.Task?) -> Bool { task != nil || !UserDefaults.standard.bool(forKey: "bypass") }
 
     func launch(_ command: String, gate: Gate?) {
         let cancel = Cancel()
@@ -2915,7 +3017,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             let reply = inLanguage(of: command, run(command, cancel: cancel, gate: gate, status: { s in
                 log("  " + s)
                 DispatchQueue.main.async { self.showHeard(tr(s.prefix(1).uppercased() + s.dropFirst())); self.bat.mood = s.hasPrefix("thinking") ? .thinking : .working }
-            }, confirm: self.ask))
+            }, confirm: { self.ask($0) }))
             // a guess nobody approved (dropped, expired, or failed before the key came up) leaves no trace and never holds the app busy
             if gate?.finish() == false { return }
             log(isNothing(reply) ? "talk that was not for Vesper" : "\(command) -> \(reply)")
@@ -3032,21 +3134,38 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     /// Called off the main thread; waits for the button or a spoken answer.
-    func ask(_ what: String) -> Bool {
-        if UserDefaults.standard.bool(forKey: "bypass") { log("bypass, not asked: \(what)"); return true }
-        var ok = false
-        DispatchQueue.main.sync {
+    func ask(_ what: String, for task: Agents.Task? = nil) -> Bool {
+        if !App.mustAsk(task) { log("bypass, not asked: \(what)"); return true }
+        var ok = false, shown: NSWindow?
+        let question = {
+            if task?.cancel.isSet == true { return }
             let front = NSWorkspace.shared.frontmostApplication
             let alert = NSAlert()
-            alert.messageText = tr("Vesper wants to:") + " " + tr(String(what.prefix(400)))
+            alert.messageText = (task.map { tr("Agent: \($0.caller)") + "\n" } ?? "") + tr("Vesper wants to:") + " " + (task == nil ? tr(String(what.prefix(400))) : what.components(separatedBy: "\n\n").map(tr).joined(separator: "\n\n"))
             alert.addButton(withTitle: tr("Cancel")) // default, so a stray Return cancels
             alert.addButton(withTitle: tr("Allow"))
             NSApp.activate(ignoringOtherApps: true)
-            let answer = self.hearAnswer { yes in log("answered by voice: \(yes ? "yes" : "no")"); endModal(yes ? .alertSecondButtonReturn : .alertFirstButtonReturn) }
+            if task != nil { // it comes up while the user works: a click meant for something else must not allow it
+                let allow = alert.buttons[1]
+                allow.isEnabled = false
+                RunLoop.main.add(Timer(timeInterval: 0.8, repeats: false) { _ in allow.isEnabled = true }, forMode: .common)
+            }
+            let answer = !App.byVoice(task) ? nil : self.hearAnswer { yes in log("answered by voice: \(yes ? "yes" : "no")"); endModal(yes ? .alertSecondButtonReturn : .alertFirstButtonReturn) }
+            shown = alert.window
             ok = alert.runModal() == .alertSecondButtonReturn
             if let answer { answer.close(); self.stopListening(); alert.window.orderOut(nil) }
             front?.activate()
         }
+        if let task { // not in the main queue: that would stand still while the question is open, and Stop with it
+            let done = DispatchSemaphore(value: 0)
+            RunLoop.main.perform(inModes: [.default]) { question(); done.signal() }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+            while done.wait(timeout: .now() + 0.1) == .timedOut {
+                if !task.cancel.isSet { continue }
+                RunLoop.main.perform(inModes: [.modalPanel]) { if let shown, NSApp.modalWindow === shown { endModal(.alertFirstButtonReturn) } }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+        } else { DispatchQueue.main.sync(execute: question) }
         usleep(400_000)
         return ok
     }
@@ -3064,6 +3183,7 @@ func selftest() {
     aiSelftest()
     hearingSelftest()
     textsSelftest()
+    agentsSelftest()
     precondition(parseKey("cmd+shift+n")! == (45, [.maskCommand, .maskShift]))
     precondition(parseKey("Return")!.0 == 36)
     precondition(Codex.explain(["codexErrorInfo": "usageLimitExceeded", "message": "x"]).final && !Codex.explain(["message": "stream lost"]).final)
