@@ -69,6 +69,12 @@ fn notepad_types_tiles_scrolls_and_is_photographed() {
     press("ctrl+a").unwrap();
     assert!(selected_text().contains(text), "{}", selected_text());
 
+    // what is greyed out is decided when the menu is about to be shown
+    press("ctrl+c").unwrap();
+    for item in ["Edit > Paste", "Edit > Delete"] {
+        println!("{:?}", menu(item, Menu::Find).unwrap());
+    }
+
     // a button clicked by its label: the File menu of the new Notepad, or of the classic one
     assert!(!menu_open());
     let file = screen.elements.iter().find(|e| e.label.starts_with("File") && (e.role == "MenuItem" || e.role == "Button"));
@@ -192,7 +198,22 @@ fn the_settings_tell_their_page() {
     start().unwrap();
     let page = |name: &str| {
         assert!(shell_open(format!("ms-settings:{name}")));
-        wait(8000, || front().app == "Settings");
+        // also while it is still starting, a key of an agent asks there
+        let mut seen = vec![];
+        wait(8000, || {
+            let front = front();
+            if class_of(front.id as isize) == FRAME || front.app == "Settings" {
+                let what = format!("{} {}", front.app, front.program);
+                if !seen.contains(&what) {
+                    println!("in front: {what}");
+                    seen.push(what);
+                }
+                let m = crate::guard::Meets { front: front.clone(), ..Default::default() };
+                assert!(crate::guard::asks(&crate::action::Action::new("key", "tab"), "press tab", &m).is_some(), "{front:?}");
+            }
+            front.app == "Settings" && front.program.to_lowercase().ends_with("systemsettings.exe")
+        });
+        assert!(front().program.to_lowercase().ends_with("systemsettings.exe"), "{:?}", front());
         sleep(Duration::from_millis(3000));
         let t = Instant::now();
         let front = front_page();

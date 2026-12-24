@@ -1497,7 +1497,7 @@ impl Job<'_> {
         // the same one for the whole command, unless it does not answer
         let Some(mut ai) = planners(&[]) else { return Err("No AI is installed.".into()) };
         let (mut talk, mut silent) = (Talk::default(), Vec::<String>::new());
-        let (mut command, mut failures, mut begun) = (command.to_string(), 0, false);
+        let (mut command, mut failures, mut begun, mut missed) = (command.to_string(), 0, false, None);
         for _ in 0..15 {
             if os::system_prompt_open() {
                 return Err(if self.go() { PROMPT_REPLY.into() } else { String::new() });
@@ -1579,13 +1579,19 @@ impl Job<'_> {
                 if !said_more() {
                     failures += 1; // a correction is no failure
                 }
+                let why = failed.split("; there is:").next().unwrap_or("").to_string();
                 if failures >= 2 {
-                    return Err(format!("I couldn't do that: {}.", failed.split("; there is:").next().unwrap_or("")));
+                    return Err(format!("I couldn't do that: {why}."));
                 }
+                missed = Some(why).filter(|_| agent);
                 continue; // let the model see the new screen and try another way
             }
             let Some(plan) = plan.filter(|_| !said_more()) else { continue }; // taken over, or the user said more: check and plan again
             if plan.done || (plan.actions.is_empty() && !plan.say.is_empty()) {
+                // the AI may take another way, or say "Done." all the same
+                if let Some(why) = missed {
+                    return Ok(format!("{} One step did not work: {why}.", if plan.say.is_empty() { "Done." } else { &plan.say }));
+                }
                 if plan.actions.is_empty() && is_nothing(&plan.say) {
                     return Ok("…".into()); // talk that was not meant for Vesper
                 }
@@ -2290,6 +2296,8 @@ mod tests {
         };
         assert_eq!(story(note(), vec![(key("ctrl+n"), same), (t("Plan"), select)]).len(), 0);
         assert_eq!(story(note(), vec![(key("ctrl+n"), same), (t("Plan"), || *lock(&os::SELECTED) = Some("his".into()))]).len(), 1, "no new field");
+        let unknown = || (*lock(&os::HOLDER), *lock(&os::SELECTED)) = (0, Some("his".into()));
+        assert_eq!(story(note(), vec![(key("ctrl+n"), same), (t("Plan"), unknown)]).len(), 1, "nothing tells whether it is new");
         assert_eq!(story(note(), vec![(key("ctrl+n"), same), (key("left"), same), (t("Plan"), select)]).len(), 1, "only the next step");
 
         // 11: closing what it did not open
@@ -2368,6 +2376,12 @@ mod tests {
         assert_eq!(probe(true, false, "Edit > Sel"), (vec![], vec!["menu Edit > Select All".into()]));
         assert_eq!(probe(true, false, "Edit > Undo"), (vec![], vec![]), "nothing is pressed or asked");
         assert_eq!(probe(false, false, "Edit > P"), (vec![], vec!["menu Edit > Paste…".into()]), "the owner's");
+        // "Done." does not hide it
+        for (agent, ends) in [(true, "Done. One step did not work: "), (false, "Done.")] {
+            let ai = fake("A", move |n, act| if n == 0 { give(act, &menu("Edit > Undo"), true, "Done.") } else { give(act, &[], true, "Done.") });
+            let said = go("x", &ai, &Test { agent, ..Default::default() });
+            assert!(said.starts_with(ends) && (agent == said.contains("Undo")) && !said.contains("there is:"), "{said}");
+        }
         // another item has the place when it is pressed
         assert_eq!(os::menu("Edit > P", os::Menu::Exactly).unwrap_err(), "the menu changed, it is “Edit > Paste…” now");
         assert_eq!(os::menu("Edit > Paste…", os::Menu::Exactly).unwrap(), "menu Edit > Paste…");

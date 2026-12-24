@@ -90,7 +90,8 @@ pub fn trust(front: &Front) -> Trust {
     let file = stem(&front.program);
     let place = Front { app: file.clone(), window: String::new(), ..Default::default() };
     let known = |f: &Front| risk::is_risky_place(f) || risk::is_launcher(f) || risk::is_desktop(f) || risk::is_settings_app(&f.app) || powerful(&f.app);
-    if file.is_empty() || front.app.trim().is_empty() || known(front) || known(&place) {
+    // the frame of a Store app that is still starting or was put to sleep: what will be in it is not told yet
+    if file.is_empty() || file == "applicationframehost" || front.app.trim().is_empty() || known(front) || known(&place) {
         Trust::Each
     } else if installed(&front.program) && (FREE.contains(&file.as_str()) || BROWSERS.contains(&file.as_str())) {
         Trust::Free
@@ -743,6 +744,12 @@ mod tests {
         }
         for name in ["st", "blackbox", "contour", "cool-retro-term", "waveterm", "wezterm-gui", "totalcmd64", "gnome-software"] {
             assert_eq!(trust(&front("Tool", &format!("/usr/bin/{name}"))), Trust::Each, "{name}");
+        }
+        // a frame that does not tell its app, whatever its title says, and Windows' settings in any language
+        for (name, program) in [("Einstellungen", "ApplicationFrameHost.exe"), ("Calculator", "ApplicationFrameHost.exe"), ("Einstellungen", "SystemSettings.exe"), ("Einstellungen", "")] {
+            let place = if program.is_empty() { String::new() } else { format!(r"C:\Windows\System32\{program}") };
+            let m = Meets { front: front(name, &place), ..Default::default() };
+            assert!(asks(&Action::new("key", "tab"), "press tab", &m).is_some(), "{name} {program}");
         }
     }
 
