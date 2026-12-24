@@ -159,6 +159,10 @@ jobs:
       - name: In a Wayland session
         if: (success() || failure()) && matrix.os == 'ubuntu-24.04'
         run: sudo apt-get install -qy --no-install-recommends mutter xwayland python3-gi gir1.2-atspi-2.0 && bash tests/wayland.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/wayland"
+      - name: Apps that hide themselves in a Wayland session
+        if: (success() || failure()) && matrix.os == 'ubuntu-24.04'
+        env: {XDG_SESSION_TYPE: wayland, XDG_CURRENT_DESKTOP: GNOME, LIBGL_ALWAYS_SOFTWARE: 1}
+        run: XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- mutter --headless --wayland --virtual-monitor 1280x800 -- timeout 120 cargo test --release --locked hides_itself -- --ignored --nocapture
       - name: What people download
         if: success() || failure()
         run: bash package/make.sh ../packages && bash package/test.sh ../packages

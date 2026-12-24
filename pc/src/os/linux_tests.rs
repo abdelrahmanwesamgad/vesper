@@ -300,3 +300,28 @@ fn chrome_shows_its_pages() {
     close();
     assert_eq!(page.map(|p| p.0), Some(url));
 }
+
+/// The same Chrome, but not started by Vesper: it shows nothing, and Vesper knows why. On Wayland once more as an older app.
+#[test]
+#[ignore]
+fn knows_an_app_that_hides_itself() {
+    if !in_path("google-chrome") {
+        println!("skipped, not installed: google-chrome");
+        return;
+    }
+    let _ = start(); // on Wayland it may answer with a notice
+    let kinds = if wayland() { &["wayland", "x11"][..] } else { &["x11"] };
+    for kind in kinds {
+        assert!(!chromium_in_front(), "before it is open: {:?}", front());
+        let home = format!("--user-data-dir={}", std::env::temp_dir().join(format!("hidden-{kind}")).display());
+        let line = [&home, &format!("--ozone-platform={kind}"), "--no-first-run", "--no-default-browser-check", "about:blank"].map(str::to_owned);
+        let mut chrome = std::process::Command::new("google-chrome").args(line).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let known = wait_until(20_000, chromium_in_front);
+        println!("{kind}: known {known}, {} elements in {:?}", read_screen().elements.len(), front());
+        let hidden = read_screen().elements.is_empty();
+        let _ = std::process::Command::new("pkill").args(["-f", "--", &home]).status();
+        let _ = chrome.wait();
+        assert!(known && hidden, "{kind}: known {known}, hidden {hidden}");
+        assert!(wait_until(10_000, || !chromium_in_front()), "after it was closed: {:?}", front());
+    }
+}
