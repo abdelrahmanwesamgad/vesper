@@ -918,7 +918,7 @@ const LOOK: u32 = 200;
 const COLOR: u32 = 220;
 const SHORTCUT: u32 = 300;
 const LANGUAGE: u32 = 400;
-const SPEECH: u32 = 410;
+const SPEECH: u32 = 450;
 
 fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
     let item = |id: u32, name: &str, ticked: bool| MenuItem { id, name: tr(name), ticked, inside: vec![] };
@@ -1510,12 +1510,12 @@ impl App {
                     self.brain.hide_after(6.0, now);
                 }
             }
-            LANGUAGE..=409 => {
+            LANGUAGE..=449 => {
                 let code = (id - LANGUAGE).checked_sub(1).map_or("", |n| LANGUAGES[n as usize].0);
                 settings::set("language", json!(code));
                 self.tray.clear(); // it is painted again in the new language
             }
-            SPEECH..=418 => {
+            SPEECH..=499 => {
                 settings::set("speech", json!(LANGUAGES[(id - SPEECH) as usize].0));
                 if self.brain.voice == Voice::Dozing {
                     self.brain.push(Do::Doze); // the model is fetched now, not at the first command
@@ -2168,6 +2168,18 @@ mod tests {
         let (mut b, _) = working(now);
         tap(&mut b, &mut now);
         assert!(b.job.as_ref().unwrap().1.is_set());
+    }
+
+    #[test]
+    fn every_menu_entry_has_its_own_number() {
+        fn ids(items: &[MenuItem]) -> Vec<u32> {
+            items.iter().flat_map(|i| [vec![i.id], ids(&i.inside)].concat()).filter(|id| ![PARENT, MenuItem::default().id].contains(id)).collect()
+        }
+        let mut all = ids(&menu(false, &[]));
+        let count = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), count);
     }
 
     #[test]

@@ -58,7 +58,7 @@ fn arabic_app(plain: &str) -> Option<&'static str> {
         "كروم" | "хром" | "хроме" => "chrome",
         "ايدج" => "edge",
         "فايرفوكس" => "firefox",
-        "سفاري" | "сафари" | "сафаре" => "safari",
+        "سفاري" | "сафари" | "сафаре" | "сафарі" => "safari",
         "الصور" => "photos",
         "التقويم" => "calendar",
         "الخرائط" => "maps",
@@ -70,7 +70,7 @@ fn arabic_app(plain: &str) -> Option<&'static str> {
         "المتجر" => "store",
         "تلغرام" | "تيليجرام" | "تليجرام" | "телеграм" => "telegram",
         "يوتيوب" | "ютуб" | "ютьюб" | "ютюб" => "youtube",
-        "جوجل" | "قوقل" | "غوغل" | "гугл" => "google",
+        "جوجل" | "قوقل" | "غوغل" | "гугл" | "ґуґл" => "google",
         "جيميل" => "gmail",
         "فيسبوك" => "facebook",
         "انستقرام" | "انستجرام" | "انستغرام" => "instagram",
@@ -318,7 +318,7 @@ fn in_english(command: &str) -> Vec<String> {
 fn names(said: &str, verb: &str) -> Vec<String> {
     static ENDINGS: OnceLock<Vec<(Regex, &str)>> = OnceLock::new();
     let endings = ENDINGS.get_or_init(|| {
-        [("у$", "а"), ("ю$", "я"), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", ""), ("[ea]$", ""), ("y[ea]$", "")].into_iter().map(|(end, name)| (Regex::new(end).expect("a fixed pattern"), name)).collect()
+        [("у$", "а"), ("ю$", "я"), ("ę$", "a"), ("ę$", "e"), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", ""), ("[ea]$", ""), ("y[ea]$", "")].into_iter().map(|(end, name)| (Regex::new(end).expect("a fixed pattern"), name)).collect()
     });
     let bare = said.rsplit_once('\'').map_or(said, |(name, _)| name); // speech also writes "makinesini'ni"
     let others = endings.iter().filter(|(end, _)| end.is_match(bare)).map(|(end, name)| end.replace(bare, *name).into_owned());
@@ -719,8 +719,8 @@ mod tests {
         for go in ["Could you go and open the Notepad", "can you go back to notepad", "open note-pad"] {
             assert_eq!(instant(go, "", &apps(&["Notepad"])).unwrap().0.text, "Notepad", "{go}");
         }
-        for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка"), ("Takvimi aç", "Takvim"), ("müziği aç", "Müzik"), ("Hesap makinesini'ni aç", "Hesap Makinesi"), ("Safari'yi aç", "Safari"), ("Safariyi açar mısın", "Safari")] {
-            assert_eq!(instant(go, "", &apps(&["Notizen", "Calendrier", "Safari", "Calculadora", "Музыка", "Takvim", "Müzik", "Hesap Makinesi"])).unwrap().0.text, app, "{go}");
+        for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка"), ("Takvimi aç", "Takvim"), ("müziği aç", "Müzik"), ("otwórz muzykę", "Muzyka"), ("open de notities", "Notities"), ("відкрий нотатки", "Нотатки"), ("Hesap makinesini'ni aç", "Hesap Makinesi"), ("Safari'yi aç", "Safari"), ("Safariyi açar mısın", "Safari")] {
+            assert_eq!(instant(go, "", &apps(&["Muzyka", "Notities", "Нотатки", "Notizen", "Calendrier", "Safari", "Calculadora", "Музыка", "Takvim", "Müzik", "Hesap Makinesi"])).unwrap().0.text, app, "{go}");
         }
         for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "ve a safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "вернись в сафари", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] {
             assert_eq!(instant(go, "", &apps(&["Safari"])).unwrap().0.text, "Safari", "{go}");

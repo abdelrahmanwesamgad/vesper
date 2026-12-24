@@ -697,7 +697,7 @@ mod tests {
         for s in ["stop", "Stop!", "CANCEL", "وقف", "توقف"] {
             assert!(is_stop(s), "{s}");
         }
-        for (l, s) in [("de", "Stopp!"), ("de", "Hör auf."), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("de", "stop"), ("de", "إلغاء")] {
+        for (l, s) in [("de", "Stopp!"), ("de", "Hör auf."), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("nl", "Hou op!"), ("pl", "Przestań!"), ("uk", "Зупинись"), ("de", "stop"), ("de", "إلغاء")] {
             assert!(stop_in(&[l], s), "{l} {s}");
         }
         assert_eq!(spoken_words("İptal, Vesper"), ["iptal", "vesper"]);
@@ -723,7 +723,7 @@ mod tests {
         assert_eq!(goodbye_reply("see you later"), "See you later");
         for (l, yes, no) in [("de", "danke tschüss vesper", "schreib tschüss"), ("fr", "merci au revoir", "salut"), ("es", "gracias adiós", "escribe adiós"),
             ("it", "grazie arrivederci", "apri ciao"), ("pt", "obrigado tchau", "escreva tchau"), ("ru", "спасибо до свидания", "напиши пока"),
-            ("tr", "teşekkürler hoşça kal", "merhaba"), ("ar", "شكرا الى اللقاء", "سلام"), ("en", "thanks goodbye", "say goodbye")] {
+            ("tr", "teşekkürler hoşça kal", "merhaba"), ("ar", "شكرا الى اللقاء", "سلام"), ("nl", "bedankt tot ziens", "schrijf doei"), ("pl", "dziękuję do widzenia", "napisz pa"), ("uk", "дякую до побачення", "напиши бувай"), ("en", "thanks goodbye", "say goodbye")] {
             assert!(goodbye_in(l, yes) && !goodbye_in(l, no), "{l}: {yes} / {no}");
         }
         assert!(goodbye_in("fr", &normalize_words("D’accord, merci. Arrête d’écouter !")) && !goodbye_in("ru", "пока"));

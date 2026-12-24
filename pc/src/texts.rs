@@ -6,16 +6,19 @@ use std::sync::OnceLock;
 type Table = Vec<(String, String)>;
 
 /// Code, own name, texts.
-pub const LANGUAGES: [(&str, &str, &str); 9] = [
+pub const LANGUAGES: [(&str, &str, &str); 12] = [
     ("en", "English", include_str!("../../texts/en.json")),
     ("ar", "العربية", include_str!("../../texts/ar.json")),
     ("de", "Deutsch", include_str!("../../texts/de.json")),
     ("es", "Español", include_str!("../../texts/es.json")),
     ("fr", "Français", include_str!("../../texts/fr.json")),
     ("it", "Italiano", include_str!("../../texts/it.json")),
+    ("nl", "Nederlands", include_str!("../../texts/nl.json")),
+    ("pl", "Polski", include_str!("../../texts/pl.json")),
     ("pt", "Português", include_str!("../../texts/pt.json")),
     ("ru", "Русский", include_str!("../../texts/ru.json")),
     ("tr", "Türkçe", include_str!("../../texts/tr.json")),
+    ("uk", "Українська", include_str!("../../texts/uk.json")),
 ];
 
 fn table(language: &str) -> &'static Table {
@@ -46,7 +49,7 @@ pub fn language() -> &'static str {
 }
 
 /// The languages of `LANGUAGES` that Vesper understands when they are spoken.
-pub const SPOKEN: [&str; 8] = ["en", "ar", "de", "es", "fr", "it", "pt", "ru"];
+pub const SPOKEN: [&str; 11] = ["en", "ar", "de", "es", "fr", "it", "nl", "pl", "pt", "ru", "uk"];
 
 /// The language the user speaks to Vesper: English until another one is chosen, as the others need a big download.
 pub fn speech() -> &'static str {

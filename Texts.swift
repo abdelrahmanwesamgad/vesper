@@ -5,7 +5,7 @@ import Speech
 
 enum Texts {
     /// Language, and how Apple's recognizer calls it.
-    static let languages = [("en", "en-US"), ("ar", "ar-SA"), ("de", "de-DE"), ("es", "es-ES"), ("fr", "fr-FR"), ("it", "it-IT"), ("pt", "pt-BR"), ("ru", "ru-RU"), ("tr", "tr-TR")]
+    static let languages = [("en", "en-US"), ("ar", "ar-SA"), ("de", "de-DE"), ("es", "es-ES"), ("fr", "fr-FR"), ("it", "it-IT"), ("nl", "nl-NL"), ("pl", "pl-PL"), ("pt", "pt-BR"), ("ru", "ru-RU"), ("tr", "tr-TR"), ("uk", "uk-UA")]
     private static let tables: [String: [String: String]] = Dictionary(uniqueKeysWithValues: languages.map { l in
         let file = Bundle.main.url(forResource: l.0, withExtension: "json", subdirectory: "texts")
         return (l.0, file.flatMap { try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: $0)) } ?? [:])
@@ -97,10 +97,10 @@ func answerIn(_ text: String) -> Bool? {
 func textsSelftest() {
     precondition(answerIn("No!") == false && answerIn("Vesper, stop.") == false && answerIn("yesterday") == nil && answerIn("no problem, yes") == nil && answerIn("") == nil)
     precondition(Texts.languages.allSatisfy { Set(Texts.said("#yes", $0.0)).isDisjoint(with: Texts.said("#no", $0.0) + Texts.said("#no", "en") + Texts.said("#no", "ar")) })
-    for (language, said) in [("de", "Stopp!"), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("de", "stop"), ("en", "Cancel"), ("de", "إلغاء")] { precondition(isStop(said, language), said) }
+    for (language, said) in [("de", "Stopp!"), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("nl", "Hou op!"), ("pl", "Przestań!"), ("uk", "Зупинись"), ("de", "stop"), ("en", "Cancel"), ("de", "إلغاء")] { precondition(isStop(said, language), said) }
     precondition(["para la música", "no", "stop the music", ""].allSatisfy { !isStop($0, "es") })
-    precondition(["اشتراك", "الاشتراك الآن", "الرد", "Para aktar", "Удалить", "УДАЛИТЬ", "Sil", "اشتر الآن"].allSatisfy { isRisky($0) })
-    precondition(["الاشتراكية", "الردهة", "İçe aktar", "Dışa aktar"].allSatisfy { !isRisky($0) })
+    precondition(["اشتراك", "الاشتراك الآن", "الرد", "Para aktar", "Удалить", "УДАЛИТЬ", "Sil", "اشتر الآن", "Verwijderen", "Wyślij", "Usuń konto", "Видалити", "Надіслати"].allSatisfy { isRisky($0) })
+    precondition(["الاشتراكية", "الردهة", "İçe aktar", "Dışa aktar", "Annuleren", "Zapisz", "Anuluj", "Зберегти", "Скасувати"].allSatisfy { !isRisky($0) })
     let keys = ["Stopped.", "Allow", "Cancel", "Vesper wants to:", "delete the selection in {}"]
     for (language, _) in Texts.languages where language != "en" {
         precondition(keys.allSatisfy { Texts.translate(language, $0) != $0 }, language)
