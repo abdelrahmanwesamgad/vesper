@@ -18,11 +18,11 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 - **Asks first** before sending, deleting, buying or overwriting. Answer with a click, or say yes or no while you talk with it. [It can miss some cases](#status-and-known-gaps).
 - **Keeps listening**: after one command it is ready for the next, until you say "bye bye".
 - **Ignores talk that is not for it**: the AI is told to do nothing when it picks up other people's conversation.
-- **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up". It knows them in all nine languages of its menus: "nouvel onglet", "Öffne die Notizen", "busca recetas en Google", "انسخ".
+- **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up". It knows them in all twelve languages of its menus: "nouvel onglet", "Öffne die Notizen", "busca recetas en Google", "انسخ".
 
-Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac you can speak every language of Apple's speech recognition; on Windows and Linux English, Arabic, German, Spanish, French, Italian, Portuguese and Russian (menu **I speak**). Typed commands can be in any language your AI knows.
+Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian, Turkish, Dutch, Polish and Ukrainian. On the Mac you can speak every language of Apple's speech recognition; on Windows and Linux all of these except Turkish (menu **I speak**). Typed commands can be in any language your AI knows.
 
-<p align="center"><img src="docs/languages.png" width="760" alt="The question before a risky step in nine languages"></p>
+<p align="center"><img src="docs/languages.png" width="760" alt="The question before a risky step in twelve languages"></p>
 
 | Points and explains | Asks before it deletes |
 |---|---|
@@ -121,8 +121,8 @@ Young project, built with Claude, Codex and Antigravity. Tested by hand mainly i
 The Windows and Linux version is new. After every change GitHub runs it on Windows 11, Windows Server 2022 (the desktop of Windows 10) and 2025, and on Ubuntu 22.04, 24.04 and 26.04 with GNOME, KDE Plasma, Cinnamon, MATE and Xfce: it opens apps, types, reads, clicks, moves windows, draws, asks, hears recorded speech, installs and updates ([tests](pc/tests)). It has seen few real desks and microphones so far: [tell us](https://github.com/abdelrahmanwesamgad/vesper/issues) what does not work on yours.
 
 - **Risky steps can slip through.** The check goes by button names, keys and app names, so it can miss a neutral button such as OK or Continue.
-- That check knows English, German, French, Spanish, Portuguese, Italian, Russian, Turkish and Arabic, English best. Other languages are not covered, except that every menu item asks in an app whose menus are not in English.
-- On Windows and Linux it does not understand spoken Turkish yet. Arabic needs one more download (about 140 MB), and so do the six other languages together (about 670 MB, and about 1 GB of memory). All of them write names of apps by their sound, which the AI mostly understands, and write your words when you stop talking, not while you talk. In a noisy room about one command in four is misheard.
+- That check knows English, German, French, Spanish, Portuguese, Italian, Russian, Turkish, Arabic, Dutch, Polish and Ukrainian, English best. Other languages are not covered, except that every menu item asks in an app whose menus are not in English.
+- On Windows and Linux it does not understand spoken Turkish yet. Arabic needs one more download (about 140 MB), and so do the nine other languages together (about 670 MB, and about 1 GB of memory). All of them write names of apps by their sound, which the AI mostly understands, and write your words when you stop talking, not while you talk. Short commands in Ukrainian are often misheard; whole sentences are not. In a noisy room about one command in four is misheard.
 - The name can be missed, above all "Vesper" without "Hey", and on Windows and Linux with a strong accent (about one call in four with foreign computer voices): the shortcut always works. Teaching it your voice should help, but this is new and little tested. On the Mac, starting by name does not work with a Bluetooth microphone.
 - Talk that is not for Vesper is ignored by the AI's judgement, so it can get that wrong.
 - On Windows 10, screen recordings and shared screens always show Vesper's drawings, also with "Show drawings in recordings" off.

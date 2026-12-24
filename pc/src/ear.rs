@@ -563,8 +563,10 @@ impl Models {
                 let voice = spoken(sound, rate as usize);
                 let words = self.helped(r, voice, rate).unwrap_or_else(|| whole(r, voice, rate).0);
                 let second = rate as usize;
+                // Polish and Ukrainian are taken for Russian after one second
+                let keep = match self.speech { "pl" => 2, "uk" => 3, _ => 1 };
                 if end && voice.len() > second * 3 / 2 && words.split_whitespace().count() > 2 {
-                    *self.earlier.borrow_mut() = (rate, voice[voice.len() - second..].to_vec());
+                    *self.earlier.borrow_mut() = (rate, voice[voice.len().saturating_sub(second * keep)..].to_vec());
                 }
                 Some(words)
             }
@@ -573,7 +575,7 @@ impl Models {
     }
 
     /// One or two words do not tell which language they are: "zurück" became "Swick". After an earlier sentence of the same
-    /// person they do, so its last second is read once more in front of them, and then left out. More of it helps no more and takes longer.
+    /// person they do, so its end is read once more in front of them, and then left out. More of it takes longer.
     fn helped(&self, r: &OfflineRecognizer, voice: &[f32], rate: i32) -> Option<String> {
         let (its_rate, earlier) = &*self.earlier.borrow();
         if earlier.is_empty() || *its_rate != rate || voice.len() > rate as usize * 5 / 2 {
