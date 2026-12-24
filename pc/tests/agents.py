@@ -16,10 +16,13 @@ python agents.py menus                             how many menus are open (Linu
 python agents.py escape                            Windows: Esc, once
 python agents.py menu                              Windows: Alt+F in the window in front
 python agents.py yellow [question|vesper]          thousandths that are yellow: the screen, the question, Vesper's small windows
+python agents.py start <program> [arguments]       Windows: starts it without the shell and prints its pid
+python agents.py windows                           Windows: every visible window with a title: title, class, program
+python agents.py paging-dialog                     Windows: closes the "temporary paging file" box of GitHub's machine
 python agents.py other-window                      a window "Other app", no dialog, with a History menu (a private menu)
 python agents.py password-window <secret> [file]   Linux: a password field with Edit > Paste; the file is written when it changes
 python agents.py button-window <file>              Linux: a button over the other windows that writes the file"""
-import json, os, re, subprocess, sys, threading, time
+import json, os, re, shutil, subprocess, sys, threading, time
 
 WINDOWS = sys.platform == "win32"
 
@@ -318,18 +321,74 @@ def app():
         pid = subprocess.run(["xdotool", "getactivewindow", "getwindowpid"], capture_output=True, text=True).stdout.strip()
         return open("/proc/%s/comm" % pid).read().strip() if pid else ""
     import ctypes
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    return program(u.GetForegroundWindow())
+
+
+def program(window):
+    """Windows: the file name of the program a window belongs to."""
+    import ctypes
     from ctypes import wintypes
     u, k = ctypes.windll.user32, ctypes.windll.kernel32
-    u.GetForegroundWindow.restype = k.OpenProcess.restype = ctypes.c_void_p
+    k.OpenProcess.restype = ctypes.c_void_p
     u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     k.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_wchar_p, ctypes.c_void_p]
     k.CloseHandle.argtypes = [ctypes.c_void_p]
     pid, size, name = wintypes.DWORD(), wintypes.DWORD(600), ctypes.create_unicode_buffer(600)
-    u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+    u.GetWindowThreadProcessId(window, ctypes.byref(pid))
     process = k.OpenProcess(0x1000, False, pid.value)
     k.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size))
     k.CloseHandle(process)
     return os.path.basename(name.value)
+
+
+def start(args):
+    """Windows: Start-Process once stood still for minutes on GitHub's machine, so no shell. Nothing is inherited: whoever
+    reads this helper's output must see it end."""
+    exe = shutil.which(args[0])
+    if not exe:  # Edge is not on the PATH
+        import winreg
+        exe = winreg.QueryValue(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\%s.exe" % args[0]).strip('"')
+    print(subprocess.Popen([exe, *args[1:]], creationflags=0x00000008 | 0x00000200).pid)  # detached, its own group
+
+
+def windows():
+    import ctypes
+    from ctypes import wintypes
+    u, name, kind = ctypes.windll.user32, ctypes.create_unicode_buffer(300), ctypes.create_unicode_buffer(300)
+
+    def look(h, _):
+        u.GetWindowTextW(h, name, 300)
+        if u.IsWindowVisible(h) and name.value:
+            u.GetClassNameW(h, kind, 300)
+            print("     window %r, class %s, of %s" % (name.value, kind.value, program(h)))
+        return True
+
+    sys.stdout.reconfigure(encoding="utf-8")
+    u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look), 0)
+
+
+def paging_dialog():
+    """GitHub's Windows machine sometimes says that it made a temporary paging file, over the windows of the test. The real
+    System Properties has the same title and class, so the words in the box decide."""
+    import ctypes
+    u, text = ctypes.windll.user32, ctypes.create_unicode_buffer(1000)
+    u.FindWindowExW.restype = ctypes.c_void_p
+    u.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
+    u.SendMessageTimeoutW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+    u.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_size_t]
+    box = None
+    while box := u.FindWindowExW(None, box, "#32770", "System Properties"):
+        line = None
+        while line := u.FindWindowExW(box, line, "Static", None):
+            text.value = ""
+            u.SendMessageTimeoutW(line, 0x0D, 1000, text, 2, 2000, None)  # WM_GETTEXT, not waiting for a hung one
+            if "temporary paging file" in text.value:
+                print("     closed the paging file box of %s" % program(box))
+                u.PostMessageW(box, 0x10, 0, 0)  # WM_CLOSE
+                time.sleep(1)
+                break
 
 
 def screen_size():
@@ -507,6 +566,12 @@ if __name__ == "__main__":
             print(yellow(0, 0, *screen_size()))
     elif what == "button-window":
         button_window(rest[0])
+    elif what == "start":
+        start(rest)
+    elif what == "windows":
+        windows()
+    elif what == "paging-dialog":
+        paging_dialog()
     elif what == "other-window":
         other_window()
     elif what == "password-window":

@@ -501,8 +501,9 @@ fn bar_takes_arabic_typing_and_enter() {
 
     assert!(
         typed.lock().unwrap().iter().any(|s| s == sample),
-        "expected Typing({sample:?}), got {:?}",
-        *typed.lock().unwrap()
+        "expected Typing({sample:?}), got {:?}; the bar was closed: {} (before Esc was due, if the text is cut: it lost the keyboard)",
+        *typed.lock().unwrap(),
+        closed.load(Ordering::SeqCst)
     );
     assert_eq!(*entered.lock().unwrap(), vec![sample.to_string()]);
     assert!(closed.load(Ordering::SeqCst), "Esc should emit BarClosed");
