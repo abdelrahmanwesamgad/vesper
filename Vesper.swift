@@ -714,6 +714,36 @@ func parseKey(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     return (code, flags)
 }
 
+/// The codes above are places on an English keyboard. On a French one cmd+a would be cmd+q there, on a German one cmd+z cmd+y.
+func onThisKeyboard(_ code: CGKeyCode, _ flags: CGEventFlags) -> (CGKeyCode, CGEventFlags) {
+    let layout = { () -> Data? in // macOS answers this only on the main thread
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
+        return layoutData(source)
+    }
+    guard let data = Thread.isMainThread ? layout() : DispatchQueue.main.sync(execute: layout) else { return (code, flags) }
+    return keyPlace(code, flags, data)
+}
+func layoutData(_ source: TISInputSource) -> Data? {
+    TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData).map { Unmanaged<CFData>.fromOpaque($0).takeUnretainedValue() as Data }
+}
+/// Digits stay: they are in the same places everywhere. So does what this keyboard does not have.
+func keyPlace(_ code: CGKeyCode, _ flags: CGEventFlags, _ layout: Data) -> (CGKeyCode, CGEventFlags) {
+    guard let sign = keyCodes.first(where: { $0.value == code && $0.key.count == 1 })?.key, Int(sign) == nil else { return (code, flags) }
+    func sends(_ key: CGKeyCode, _ mods: Int) -> String {
+        layout.withUnsafeBytes { raw in
+            var dead: UInt32 = 0, count = 0, out = [UniChar](repeating: 0, count: 4)
+            guard let table = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return "" }
+            UCKeyTranslate(table, key, UInt16(kUCKeyActionDown), UInt32(mods >> 8), UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 4, &count, &out)
+            return String(utf16CodeUnits: out, count: count)
+        }
+    }
+    let keys = [code] + (0...50).filter { ![36, 48, 49].contains($0) }, held = flags.contains(.maskCommand) ? cmdKey : 0 // with cmd an Arabic keyboard has English letters
+    if let key = keys.first(where: { sends($0, held) == sign }) { return (key, flags) }
+    if sign == "=", let plus = keys.first(where: { sends($0, held) == "+" }) { return (plus, flags) } // zooms in
+    if !flags.contains(.maskShift), let key = keys.first(where: { sends($0, shiftKey) == sign }) { return (key, flags.union(.maskShift)) }
+    return (code, flags)
+}
+
 /// The web page in the front window of an app; nil without one.
 func webArea(_ pid: pid_t = keyboardPid()) -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
@@ -1068,13 +1098,14 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         if flags == .maskCommand, code == 33 || code == 30, named(frontPlace().app, browsers), !canTurn(code == 33 ? "[" : "]") {
             return (false, "there is no page to go \(code == 33 ? "back" : "forward") to")
         }
+        let (place, held) = onThisKeyboard(code, flags)
         for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
-            e?.flags = flags
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: place, keyDown: down)
+            e?.flags = held
             e?.setIntegerValueField(.eventSourceUserData, value: ours)
             e?.post(tap: .cghidEventTap)
         }
-        if !flags.isEmpty { letGo() }
+        if !held.isEmpty { letGo() }
         usleep(60_000)
         return (true, "pressed \(a.text)")
     case "wait":
@@ -2921,6 +2952,15 @@ func selftest() {
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
+    let sources = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
+    func keyboard(_ name: String) -> Data {
+        layoutData(sources.first { Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty($0, kTISPropertyInputSourceID)).takeUnretainedValue() as String == "com.apple.keylayout.\(name)" }!)!
+    }
+    let (english, french, german, arabic) = (keyboard("US"), keyboard("French"), keyboard("German"), keyboard("Arabic"))
+    for (name, code) in keyCodes { precondition(keyPlace(code, .maskCommand, english) == (code, .maskCommand), name) }
+    precondition(keyPlace(0, .maskCommand, french) == (12, .maskCommand) && keyPlace(13, .maskCommand, french) == (6, .maskCommand) && keyPlace(18, .maskCommand, french) == (18, .maskCommand))
+    precondition(keyPlace(6, .maskCommand, german) == (16, .maskCommand) && keyPlace(24, .maskCommand, german) == (30, .maskCommand) && keyPlace(44, [], german) == (26, .maskShift))
+    precondition(keyPlace(0, .maskCommand, arabic) == (0, .maskCommand) && keyPlace(0, .maskControl, arabic) == (0, .maskControl))
     precondition(parseKey("cmd++")! == (24, .maskCommand) && parseKey("cmd+plus")! == (24, .maskCommand) && parseKey("+") == nil && instant("switch to Safari")!.0.kind == "open_app" && instant("switch to dark mode") == nil)
     precondition(instant("open the calculator")!.0.text == "Calculator" && instant("open") == nil && instant("open Finder")!.0.text == "Finder")
     precondition(instant("Volume up.")!.0.text == "volumeup" && instant("Mute!")!.0.text == "mute" && instant("play some jazz") == nil)
