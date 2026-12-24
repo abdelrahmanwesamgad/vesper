@@ -62,7 +62,7 @@ x11rb::atom_manager! {
     Atoms: AtomsCookie {
         _NET_ACTIVE_WINDOW, _NET_CLIENT_LIST_STACKING, _NET_WM_NAME, _NET_WM_PID, _NET_WM_STATE, _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_HIDDEN, _NET_WM_STATE_MAXIMIZED_VERT, _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_SKIP_TASKBAR,
-        _NET_WM_WINDOW_TYPE, _NET_WM_WINDOW_TYPE_DIALOG, CLIPBOARD, _NET_MOVERESIZE_WINDOW, _NET_WORKAREA, _NET_CURRENT_DESKTOP, _NET_FRAME_EXTENTS, _GTK_FRAME_EXTENTS, WM_CHANGE_STATE,
+        _NET_WM_WINDOW_TYPE, _NET_WM_WINDOW_TYPE_DIALOG, _NET_WM_WINDOW_TYPE_MENU, _NET_WM_WINDOW_TYPE_POPUP_MENU, _NET_WM_WINDOW_TYPE_DROPDOWN_MENU, CLIPBOARD, _NET_MOVERESIZE_WINDOW, _NET_WORKAREA, _NET_CURRENT_DESKTOP, _NET_FRAME_EXTENTS, _GTK_FRAME_EXTENTS, WM_CHANGE_STATE,
     }
 }
 
@@ -1370,9 +1370,52 @@ async fn holds_button(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
     }
     false
 }
-/// A menu is open that has not taken the keyboard: nothing tells here, an open menu has it.
+/// A menu is open. It gets the keys, and not every app says that it has the keyboard. Yes if nothing tells.
 pub fn menu_open() -> bool {
-    false
+    let told = match x() {
+        Some(x) => menu_window(x),
+        None => ask(700, async |conn| menu_shown(conn, &front_top(conn).await?.node).await),
+    };
+    told.unwrap_or(true)
+}
+/// On X11 a menu is a window of its own that says what it is.
+fn menu_window(x: &X) -> Option<bool> {
+    let menus = [x.atoms._NET_WM_WINDOW_TYPE_MENU, x.atoms._NET_WM_WINDOW_TYPE_POPUP_MENU, x.atoms._NET_WM_WINDOW_TYPE_DROPDOWN_MENU];
+    let shown = |w: u32| x.conn.get_window_attributes(w).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == xproto::MapState::VIEWABLE);
+    let top = x.conn.query_tree(x.root).ok()?.reply().ok()?.children;
+    Some(top.into_iter().any(|w| prop(x, w, x.atoms._NET_WM_WINDOW_TYPE).iter().any(|kind| menus.contains(kind)) && shown(w)))
+}
+/// None: the app shows nothing of itself, or too much.
+async fn menu_shown(conn: &zbus::Connection, window: &ObjectRefOwned) -> Option<bool> {
+    let app = proxy::<AccessibleProxy>(conn, window).await?.parent().await.ok()?; // a context menu can be beside the window
+    let mut level = vec![(app, None)];
+    let mut seen = 0;
+    while !level.is_empty() {
+        let kids = join_all(level.iter().map(|(n, _)| children(conn, n, false))).await;
+        let mut next = vec![];
+        for ((_, parent), kids) in level.into_iter().zip(kids) {
+            seen += kids.len();
+            if seen > 2000 {
+                return None;
+            }
+            let infos = join_all(kids.iter().map(|n| info(conn, n))).await;
+            for (node, i) in kids.into_iter().zip(infos).filter(|(_, i)| i.is(State::Showing)) {
+                if in_open_menu(i.role, parent) {
+                    return Some(true);
+                }
+                // a page has menus of its own, a long table none
+                if !matches!(i.role, Some(Role::DocumentWeb)) && !i.is(State::ManagesDescendants) {
+                    next.push((node, i.role));
+                }
+            }
+        }
+        level = next;
+    }
+    (seen > 1).then_some(false)
+}
+/// Whether something that shows, by its role and the one of what it is in, belongs to an open menu. What lies in the bar always shows.
+fn in_open_menu(role: Option<Role>, parent: Option<Role>) -> bool {
+    parent != Some(Role::MenuBar) && matches!(role, Some(Role::Menu | Role::PopupMenu | Role::MenuItem | Role::CheckMenuItem | Role::RadioMenuItem))
 }
 /// The very field that has the keyboard, to be compared later. None: nothing tells.
 pub type Holder = ObjectRefOwned;
@@ -1637,6 +1680,7 @@ fn parse_key(combo: &str) -> Option<(Vec<u32>, u32)> {
         "down" => 0xff54,
         "pageup" => PAGE_UP,
         "pagedown" => PAGE_DOWN,
+        "insert" => 0xff63,
         "home" => 0xff50,
         "end" => 0xff57,
         k if k.len() == 1 => k.as_bytes()[0] as u32,
@@ -3516,6 +3560,13 @@ mod tests {
         assert_eq!(languages("C.UTF-8"), Vec::<String>::new());
         assert_eq!((said_name("Google Chrome"), said_name("Google")), ("Chrome".into(), "Google".into()));
         assert_eq!(app_name(&Default::default(), 0), "", "a window without a class is no app");
+    }
+
+    #[test]
+    fn an_open_menu() {
+        let (bar, menu, item) = (Some(Role::MenuBar), Some(Role::Menu), Some(Role::MenuItem));
+        assert!(!in_open_menu(menu, bar) && !in_open_menu(item, bar) && !in_open_menu(bar, Some(Role::Frame)) && !in_open_menu(None, None));
+        assert!(in_open_menu(item, menu) && in_open_menu(item, item) && in_open_menu(Some(Role::PopupMenu), Some(Role::Frame)) && in_open_menu(menu, Some(Role::Window)));
     }
 
     #[test]

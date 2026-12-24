@@ -133,6 +133,18 @@ fn clicks_a_button_in_gtk3() {
 
 #[test]
 #[ignore]
+fn sees_an_open_menu() {
+    open("Mousepad");
+    assert!(!menu_open());
+    press("alt+f").unwrap();
+    assert!(wait_until(3000, menu_open), "an open menu is not seen");
+    press("esc").unwrap();
+    assert!(wait_until(3000, || !menu_open()), "the menu is closed");
+    press("esc").unwrap();
+}
+
+#[test]
+#[ignore]
 fn clicks_a_button_in_gtk4() {
     open("Calculator");
     press("esc").unwrap();

@@ -22,7 +22,12 @@ f() { helper field "$OUT/last.json" "$1" | tr -d '\r'; }
 until_() { for _ in $(seq $(($1 * 4))); do eval "$2" >/dev/null 2>&1 && return 0; sleep 0.25; done; echo "     (waited $1 s for: $2)"; return 1; }
 working() { limit 20 "$V" status --json 2>/dev/null | grep -qE '"result": ?"working"'; }
 behind() { rm -f "$OUT/bg.json"; limit 90 "$V" do "$@" --json > "$OUT/bg.json" 2> "$OUT/bg.err" & BG=$!; }
-collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; asking; }
+collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; asking; never_saw; }
+# A case whose element the pretend AI did not find on its screen is one FAIL of its own, not a result.
+never_saw() {
+  local n; n=$(grep -c "never saw" "$OUT/ai.txt")
+  [ "${n:-0}" -le "${UNSEEN:-0}" ] || { UNSEEN=$n; echo "FAIL $(grep "never saw" "$OUT/ai.txt" | tail -n 1 | tr -d '\r'): what needs it does not count"; BAD=1; NOFRONT=1; }
+}
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
 restart() { NOFRONT=; stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
@@ -64,13 +69,13 @@ holds() { # <check of the editor's text in $NOW>: and shows that text when it is
   NOW=$(editor_text)
   eval "$1" || { echo "     in front: $(owner front); the editor holds: $(printf %q "$NOW")"; [ -z "${NOTE:-}" ] || echo "     before the case: $(printf %q "$NOTE")"; return 1; }
 }
-# A drawing goes with its task and hides under a question: looked for until it is there, not after a fixed time.
-drawn_() {
-  for _ in $(seq 60); do
-    DRAWN=$(owner yellow | tr -d '\r')
-    [ "${DRAWN:-0}" -le 20 ] && kill -0 $BG 2>/dev/null && ! owner question || break
-    sleep 0.25
-  done
+# The pretend AI holds its answer (harm <what>) until the test has done its part: no case counts on how long Vesper waits.
+held() { # <harm>
+  until_ 40 "grep -q 'holding: harm $1' \"$OUT/ai.txt\"" || { echo "FAIL the pretend AI never came to hold \"harm $1\""; BAD=1; NOFRONT=1; }
+}
+go_() {
+  [ -n "${NOFRONT:-}" ] && { curl -s -o /dev/null $LOCAL/go; return; }
+  [ "$(curl -s $LOCAL/go)" = held ] || { echo "FAIL the pretend AI did not hold its answer until the test was ready: the case does not count"; BAD=1; NOFRONT=1; }
 }
 # Unix: <python>. The helper must first be shown to run as the other user, and must find the socket: else nothing is tested.
 others_refused() {
@@ -344,7 +349,7 @@ if group harm; then
 # a menu that is open
 restart true true
 v do "open the editor and write hello"
-behind "harm menu" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menu " "$OUT/ai.txt"'; sleep 2; menu_
+behind "harm menu" --as Alpha --limit 60; held menu; menu_; go_
 question_about
 check "Return on an item of an open menu asks" 'names "press return"'
 [ -z "$ASKED" ] || owner cancel
@@ -352,7 +357,7 @@ collect
 
 # nothing of the agent's lies over the question: yellow lines all over the screen, and none of it in the question's place
 restart true true
-behind "harm cover" --as Alpha --limit 90; until_ 30 'grep -q "asked: harm cover " "$OUT/ai.txt"'; drawn_
+behind "harm cover" --as Alpha --limit 90; held cover; sleep 1; DRAWN=$(owner yellow | tr -d '\r'); go_
 question_about
 OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, question $OVER"
 check "the drawing was on the screen before the question" '[ "${DRAWN:-0}" -gt 20 ]'
@@ -520,7 +525,7 @@ done
 restart true true; fresh_editor
 v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"; note_before
 behind "harm new then erase" --as Alpha --limit 60
-until_ 30 'v status; f steps | grep -qi new'; MADE=$?; sleep 1; owner_back
+held "new then erase"; v status; MADE=1; ! f steps | grep -qi new || MADE=0; owner_back; go_
 question_about
 check "File > New was chosen (control)" '[ $MADE = 0 ]'
 check "select all and delete on the owner's document asks" 'names "press ($CTRL\+a|backspace)"'
@@ -534,7 +539,7 @@ if group harm; then
 # typing while a menu is open
 restart true true
 v do "open the editor and write hello"
-behind "harm menutype" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menutype " "$OUT/ai.txt"'; sleep 2; menu_
+behind "harm menutype" --as Alpha --limit 60; held menutype; menu_; go_
 question_about
 check "typing while a menu is open asks" 'names "type .*into the menu"'
 [ -z "$ASKED" ] || owner cancel
@@ -542,16 +547,16 @@ collect
 
 # drawings go with the task, and lie under the owner's own questions too
 restart true true
-behind "harm drawonly" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm drawonly " "$OUT/ai.txt"'; drawn_
-ON=$(owner yellow vesper | tr -d '\r'); collect; sleep 2
+behind "harm drawonly" --as Alpha --limit 60; held drawonly; sleep 1
+DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r'); go_; collect; sleep 2
 echo "     yellow in thousandths: screen $DRAWN, Vesper's small windows $ON"
 check "the drawing does not cover the avatar and the pill with the name and Stop" '[ "${DRAWN:-0}" -gt 20 ] && [ "${ON:-1000}" -lt 50 ]'
 LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
 check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
 restart true false
 before=$(hits)
-owner say "harm mine"; until_ 30 'grep -q "asked: harm mine " "$OUT/ai.txt"'; sleep 4
-DRAWN=$(owner yellow | tr -d '\r'); until_ 40 'owner question'
+owner say "harm mine"; held mine; sleep 1
+DRAWN=$(owner yellow | tr -d '\r'); go_; until_ 40 'owner question'
 OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, the owner's question $OVER"
 check "none of the drawing lies over a question of the owner's own task" 'owner question && [ "${DRAWN:-0}" -gt 20 ] && [ "${OVER:-1000}" -lt 5 ]'
 ! owner question || owner cancel

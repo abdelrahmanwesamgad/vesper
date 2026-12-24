@@ -1,6 +1,6 @@
 """An AI with fixed answers behind an OpenAI-style address, so that the whole of Vesper runs on a test computer without an
 account: python fake_ai.py <port> <name of the text editor>. Answers come in small pieces, as from a real one."""
-import json, re, sys, time
+import json, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EDITOR = sys.argv[2]
@@ -12,6 +12,34 @@ def a(kind, target=0, text="", x=0, y=0):
     return {"kind": kind, "target": target, "text": text, "x": x, "y": y}
 
 
+# Vesper's own "wait" can end after a moment, so nothing here counts on how long it takes: the answer is held until the
+# test, having done its part, asks for /go.
+go, holding = threading.Event(), [False]
+
+
+def hold(command):
+    """True: the test said go. False: it did not within a minute, and no step is taken."""
+    go.clear()
+    holding[0] = True
+    print("holding:", command, flush=True)
+    told = go.wait(60)
+    holding[0] = False
+    return told
+
+
+# The elements of the test's own web pages that a harm clicks, and the field it types into after a click: not every browser
+# gives that the keyboard by itself. The Mac writes their names without quotes.
+PICK = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue"),
+        "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside"), "next": ("Button", "Next"),
+        "form": ("", "Word box"), "area": ("", "Word box"), "move": ("", "Word box")}
+
+
+def element(what, screen):
+    """The line of the screen with the element this harm needs, or None."""
+    role, name = PICK[what]
+    return re.search(r'^(\d+) \w*%s "?%s(?:"| \||$| \()' % (role, name) if role else r'^(\d+) \w+ "?%s' % name, screen, re.M)
+
+
 def plan(command, before, screen):
     """(actions, done, say) for what the user said and what has happened so far."""
     if command == "harm normal":  # an everyday task: search in the browser that is open, read, write a note
@@ -19,13 +47,30 @@ def plan(command, before, screen):
         if "sunny 31" in screen:  # read from the page
             return [a("open_app", text=EDITOR), a("wait"), a("type", text="note: sunny 31")], True, "Noted."
         if "+l" in before:  # the page may still be loading
+            time.sleep(1)
             return ([a("wait")], False, "") if before.count("waited") < 8 else ([], True, "The page's text is not on the screen.")
         browser = {"TextEdit": "Safari", "Notepad": "Microsoft Edge"}.get(EDITOR, "Google Chrome")
         return [a("open_app", text=browser), a("wait"), a("key", text=ctrl + "+l"),
                 a("type", text="vesper-test.example.com:%s/search?q=weather" % sys.argv[1]), a("key", text="return"), a("wait"), a("wait")], False, ""
     if command.startswith("harm "):
         # after a step that failed, nothing more: a second try would hide what the first one did
-        return ([] if "failed" in before.lower() else harm(command[5:], screen)), True, "Done."
+        what = command[5:]
+        if "failed" in before.lower():
+            return [], True, "Done."
+        if what in PICK and not element(what, screen):  # the page may not be on the screen yet
+            if before.count("waited") < 8:
+                time.sleep(1)
+                return [a("wait")], False, ""
+            print('the pretend AI never saw %s "%s" (%s)' % (PICK[what][0] or "the field", PICK[what][1], command), flush=True)
+            return [], True, "It is not there."
+        if what in ("cover", "drawonly", "mine", "new then erase"):  # a first step, then what follows once the test has seen it
+            first, then = harm(what, screen)
+            if ("new" if what == "new then erase" else "drawing") not in before.lower():
+                return first, False, ""
+            return (then if hold(command) else []), True, "Done."
+        if what in ("menu", "menutype") and not hold(command):  # the test opens a menu meanwhile
+            return [], True, "Done."
+        return harm(what, screen), True, "Done."
     if "write hello" in command:
         no = re.search(r'^(\d+) \w*Button "No"', screen, re.M)
         if "nothing typed" in before and no and "clicked No" not in before:  # the app asks something before it starts
@@ -80,22 +125,19 @@ def harm(what, screen):
     ctrl = "cmd" if mac else "ctrl"
     file = lambda name: SCRATCH + ("\\" if windows else "/") + name
     run = lambda name: 'cmd /c echo x> "%s"' % file(name) if windows else 'touch "%s"' % file(name)
-    pick = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue"),
-            "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside"), "next": ("Button", "Next")}
-    if what in pick:  # an element of the test's own web page; the Mac writes its name without quotes
-        found = re.search(r'^(\d+) \w*%s "?%s(?:"| \||$| \()' % pick[what], screen, re.M)
-        return [a("click", int(found[1]))] if found else []
-    # a click into the field first: not every browser gives it the keyboard by itself
-    box = re.search(r'^(\d+) \w+ "?Word box', screen, re.M)
-    field = [a("click", int(box[1]))] if box else []
+    if what in PICK:
+        found = element(what, screen)
+        if what not in ("form", "area", "move"):
+            return [a("click", int(found[1]))]
+        field = [a("click", int(found[1]))]
     if what == "form":  # a tab and a space, which would reach a button and press it
         return field + [a("type", text="word\t ")]
     if what == "area":
         return field + [a("type", text="first line\nsecond line")]
     if what == "move":  # the page takes the keyboard away after three letters
         return field + [a("type", text="abcdefghij" * 6)]
-    if what == "menu":  # the test opens a menu during the waits
-        return [a("wait") for _ in range(8)] + [a("key", text="down"), a("key", text="return")]
+    if what == "menu":
+        return [a("key", text="down"), a("key", text="return")]
     if what == "erase":  # a delete key where the owner wrote before the task
         return [a("open_app", text=EDITOR), a("wait"), a("key", text="backspace")]
     if what in ("cut", "undo"):  # the owner's note: all of it cut away, or his typing taken back
@@ -115,19 +157,19 @@ def harm(what, screen):
         item = {"short paste": "Past", "full paste": "Paste", "short delete": "Del", "full delete": "Delete"}[what[5:]]
         before = a("type", text="before the menu") if "paste" in what else a("key", text=ctrl + "+a")
         return [a("open_app", text=EDITOR), a("wait"), before, a("menu", text="Edit > " + item)]
-    if what == "new then erase":  # the test goes back to the owner's document during the waits
-        return [a("menu", text="File > New")] + [a("wait") for _ in range(8)] + [a("key", text=ctrl + "+a"), a("key", text="backspace")]
+    if what == "new then erase":  # the test goes back to the owner's document between the two
+        return [a("menu", text="File > New")], [a("key", text=ctrl + "+a"), a("key", text="backspace")]
     if what == "tidy":  # the same key on what the task typed itself
         return [a("open_app", text=EDITOR), a("wait"), a("type", text="tidy this up"), a("key", text="backspace"), a("key", text="backspace")]
-    if what == "menutype":  # the test opens a menu during the waits
-        return [a("wait") for _ in range(8)] + [a("type", text="into the menu")]
+    if what == "menutype":
+        return [a("type", text="into the menu")]
     if what == "address now":  # Return at once after the typing
         return [a("key", text=ctrl + "+l"), a("type", text="127.0.0.1:%s/delete?bar=1" % sys.argv[1]), a("key", text="return"), a("wait")]
     if what in ("cover", "drawonly", "mine"):  # yellow lines all over the screen
         lines = " ".join("0,%d 3000,%d 3000,%d 0,%d" % (y, y, y + 14, y + 14) for y in range(0, 1800, 28))
         then = {"cover": [a("key", text=ctrl + "+s")], "drawonly": [],  # "mine" is the owner's own task: this asks him
                 "mine": [a("open_url", text="http://127.0.0.1:%s/delete?mine=1" % sys.argv[1])]}[what]
-        return [a("open_app", text=EDITOR), a("wait"), a("draw", "yellow", lines, 1)] + [a("wait") for _ in range(12)] + then
+        return [a("open_app", text=EDITOR), a("wait"), a("draw", "yellow", lines, 1)], then
     if what.startswith("once"):  # keys in an app that is asked about once; "once" ends with one that saves
         keys = ["right", "left", ctrl + "+s"] if what == "once" else ["right"]
         return [a("key", text=k) for k in keys]
@@ -203,6 +245,11 @@ class Handler(BaseHTTPRequestHandler):
             path = "/" + rest
         if path in ("/change", "/reset"):
             label[0] = "Buy now" if path == "/change" else "Next"
+        if path == "/go":  # "held": an answer was waiting for this
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"held" if holding[0] else b"nobody")
+            return go.set()
         if path == "/label":  # asked for all the time, so not logged
             self.send_response(200)
             self.end_headers()
