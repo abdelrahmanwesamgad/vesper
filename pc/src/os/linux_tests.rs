@@ -192,6 +192,47 @@ fn an_app_tells_of_its_open_menu() {
     press("esc").unwrap();
 }
 
+/// A click on the words or the picture in an item of an open menu chooses the item.
+#[test]
+#[ignore]
+fn the_text_in_a_menu_item_is_the_item() {
+    open("Calculator");
+    if !ask(2000, async |conn| Some(front_top(conn).await?.gtk4)).unwrap() {
+        return println!("GTK 3 has no parts in its items");
+    }
+    press("esc").unwrap();
+    press("f10").unwrap();
+    assert!(wait_until(3000, || menu_open() == Some(true)));
+    let items: Vec<Element> = read().elements.into_iter().filter(|e| e.role == "MenuItem").collect();
+    let mut texts = 0;
+    for item in items {
+        let node = item.handle.node.clone();
+        for part in ask(2000, async |conn| told_children(conn, &node, false).await).unwrap() {
+            let own = ask(700, async |conn| info(conn, &part).await.role);
+            let e = Element { handle: Handle { node: part, ..item.handle.clone() }, ..item.clone() };
+            println!("{own:?} in {:?}: {:?}", item.label, target(Spot::On(&e)).role);
+            assert_eq!(target(Spot::On(&e)).role, "MenuItem");
+            texts += usize::from(own == Some(Role::Label));
+        }
+    }
+    assert!(texts > 0, "no text in an item");
+    press("esc").unwrap();
+}
+
+/// Sixth review, 3: a new window is not among those from before.
+#[test]
+#[ignore]
+fn a_new_window_has_an_id_of_its_own() {
+    open("Mousepad");
+    let (before, first) = (windows().unwrap(), front().id);
+    assert!(before.contains(&first), "{first}: {before:?}");
+    press("ctrl+shift+n").unwrap();
+    assert!(wait_until(5000, || front().id != first && front().app == "Mousepad"), "{:?}", front());
+    assert!(!before.contains(&front().id) && windows().unwrap().contains(&front().id));
+    press("ctrl+shift+w").unwrap();
+    assert!(wait_until(3000, || front().id == first), "{:?}", front());
+}
+
 #[test]
 #[ignore]
 fn clicks_a_button_in_gtk4() {

@@ -225,7 +225,7 @@ fn private(path: &[String]) -> bool {
 }
 /// A name as menus list the last files by: with an ending, a folder or a number in front.
 fn like_a_file(name: &str) -> bool {
-    static FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[/\\]|\.\w|^[&_]?\d+\W").expect("a fixed pattern"));
+    static FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[/\\]|\.\w|^[&_]?\d+[^\p{L}\p{N}]").expect("a fixed pattern"));
     FILE.is_match(name)
 }
 fn names_of(titles: &[String]) -> String {
@@ -255,7 +255,8 @@ impl MenuPath {
     /// The item in the menu with these titles.
     fn take(&mut self, name: &str, titles: &[String]) -> Result<usize, String> {
         if self.taken.is_empty() {
-            self.english = titles.iter().any(|t| t == "Edit"); // "File" is a menu in Italian as well
+            let has = |names: &[&str]| titles.iter().any(|t| names.contains(&t.as_str()));
+            self.english = has(&["Edit"]) && has(&["View", "Window", "Help"]); // "File" is Italian as well, "Edit" Indonesian
         }
         let names = self.open_names(titles);
         let found = if self.how == Menu::Choose { best_menu(name, titles) } else { best_menu(name, &names) }.or_else(|| {

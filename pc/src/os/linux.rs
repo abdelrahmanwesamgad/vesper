@@ -644,9 +644,7 @@ pub fn front() -> Front {
     let read = ask(500, async |conn| {
         let t = front_top(conn).await?;
         let area = extents(conn, &t.node, t.coords).await.filter(|_| t.coords.placed).unwrap_or_default();
-        let mut hash = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&(t.node.name_as_str(), t.node.path_as_str()), &mut hash);
-        let id = std::hash::Hasher::finish(&hash).max(1);
+        let id = window_id(&t.node);
         let dialog = matches!(info(conn, &t.node).await.role, Some(Role::Dialog | Role::Alert | Role::FileChooser));
         let app = front_name(known_name(&t.app_name), &(t.app_name.clone(), t.app_name));
         Some(Front { app, window: t.title, id, area, program: program_path(t.pid), dialog })
@@ -661,6 +659,25 @@ pub fn front() -> Front {
         (None, Some(read)) => read,
         (None, None) => Front { app: UNKNOWN.into(), ..Default::default() },
     }
+}
+
+/// Wayland has no numbers for windows.
+fn window_id(node: &ObjectRefOwned) -> u64 {
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&(node.name_as_str(), node.path_as_str()), &mut hash);
+    std::hash::Hasher::finish(&hash).max(1)
+}
+/// Every window, on Wayland those of the app in front, to know a new one later. None: nothing tells.
+pub fn windows() -> Option<Vec<u64>> {
+    let mut all: Vec<u64> = server().map(|x| clients(x).into_iter().map(u64::from).collect()).unwrap_or_default();
+    if x().is_none() {
+        let its = ask(700, async |conn| {
+            let app = proxy::<AccessibleProxy>(conn, &front_top(conn).await?.node).await?.parent().await.ok()?;
+            told_children(conn, &app, false).await
+        });
+        all.extend(its?.iter().map(window_id));
+    }
+    Some(all).filter(|all| !all.is_empty())
 }
 
 // ---------------------------------------------------------------- Plasma
@@ -1322,6 +1339,9 @@ pub fn target(of: Spot) -> Target {
         for _ in 0..200 {
             let p: AccessibleProxy = proxy(conn, &node).await?;
             let role = p.get_role().await.ok()?;
+            if role_word(role, false, false) == Some("MenuItem") {
+                to.role = "MenuItem".into(); // the text or the picture in it is the item
+            }
             match role {
                 Role::DocumentWeb => pages.push(address(conn, &node).await.unwrap_or_default()),
                 Role::Link if !pressed && pages.is_empty() => {

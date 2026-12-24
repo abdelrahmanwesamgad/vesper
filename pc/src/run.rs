@@ -904,6 +904,7 @@ struct BeforeNew {
     front: Front,
     /// None: nothing tells, or it was for a tab
     field: Option<os::Holder>,
+    windows: Option<Vec<u64>>,
     tabs: Option<os::Tabs>,
 }
 
@@ -913,6 +914,8 @@ struct Judged {
     asks: Option<String>,
     target: os::Target,
     place: String,
+    /// a menu is open, as far as anything tells
+    menu: bool,
     /// what is sent off from an address bar
     value: Option<String>,
 }
@@ -1133,13 +1136,14 @@ impl Job<'_> {
         if agent {
             let announced = r.announced.take();
             let element = usize::try_from(a.target).ok().filter(|_| a.kind == "click").and_then(|i| elements.get(i));
-            if spot.is_some() && (judged.target.role == "MenuItem" || element.is_some_and(|e| e.role == "MenuItem")) {
+            if spot.is_some() && (judged.menu || judged.target.role == "MenuItem" || element.is_some_and(|e| e.role == "MenuItem")) {
                 told = Some(String::new()); // its name is the app's, nobody has sent it
             }
             let question = |risk: Option<String>, step: &str| agent_question(&a, risk.as_deref(), step, announced.as_deref(), &judged.place);
+            // the AI's own words can hold what is kept back here
             asked = told.as_ref().and_then(|t| {
                 let its = if t.is_empty() { "click a menu item".into() } else { format!("choose {t}") };
-                question(risk.as_ref().map(|r| r.replace(&step, &its)), &its)
+                agent_question(&a, Some(&risk.as_ref().map_or(its.clone(), |r| r.replace(&step, &its))), &its, None, &judged.place)
             });
             risk = question(risk, &step);
         } else if let Some(text) = r.announced.take() {
@@ -1199,6 +1203,7 @@ impl Job<'_> {
         let changes = agent && (a.kind == "type" || (a.kind == "key" && a.text.chars().count() == 1) || crate::guard::removes(&a));
         let (there, mine) = if changes { (os::writing(), self.wrote.iter().position(|w| os::still_holds(&w.0))) } else { (None, None) };
         let tabs = if agent && crate::guard::makes_new(&a) { os::tabs() } else { None };
+        let windows = if agent && crate::guard::makes_new(&a) { os::windows() } else { None };
         let running = if agent && a.kind == "open_app" { os::open_apps() } else { vec![] };
         let done = perform(&a, linked.as_deref().unwrap_or(&r.screen.elements), cancel, &r.display, self.stage, bound.as_ref());
         if before.is_some() && done.is_ok() && crate::guard::copies(&a, &step) {
@@ -1232,11 +1237,12 @@ impl Job<'_> {
                     None => in_field && ["type", "key"].contains(&a.kind.as_str()),
                 };
                 let link = in_browser && judged.target.role == "Link" && judged.target.link.as_ref().is_some_and(|l| !l.is_empty());
-                self.after(&a, guard::may_open_menu(&a, field, link), there.as_ref());
+                let opens = guard::may_open_menu(&a, field, link) || (judged.menu && guard::is_arrow(&a));
+                self.after(&a, opens, there.as_ref());
             }
             if guard::makes_new(&a) && done.is_ok() {
                 let field = b.field.clone().filter(|_| a.kind == "menu" || !a.text.ends_with(['t', 'T']));
-                self.before_new = Some(BeforeNew { front: b.front.clone(), field, tabs });
+                self.before_new = Some(BeforeNew { front: b.front.clone(), field, tabs, windows });
             }
         }
         let now = os::front();
@@ -1325,12 +1331,9 @@ impl Job<'_> {
         let browser = guard::browses(&front.app, &front.program);
         let target = look(a, element, spot, browser, &focus);
         let mut m = Meets { target, other, front, focus, own_copy: self.copied.is_some() && self.copied == os::copies(), ..Default::default() };
-        let new = self.before_new.take();
-        if let Some(new) = &new {
-            self.took_in(new, &m.front);
-        }
+        let new = self.before_new.take().filter(|new| self.took_in(new, &m.front));
         m.opened = guard::closes(a) && self.has_opened(a, &m.front);
-        if ["type", "key", "menu"].contains(&a.kind.as_str()) {
+        if click || ["type", "key", "menu"].contains(&a.kind.as_str()) {
             let told = loop {
                 let now = Instant::now(); // before the look, so the last one is after the time
                 match os::menu_open() {
@@ -1342,8 +1345,9 @@ impl Job<'_> {
             if told == Some(false) {
                 self.none_in_front();
             }
-            m.menu = told.unwrap_or(self.menu.is_some());
-            if m.focus.writing {
+            // the role tells of a control, not of what lies over a place
+            m.menu = told.unwrap_or(self.menu.is_some() && a.kind != "click");
+            if !click && m.focus.writing {
                 (m.foreign, m.only_own) = self.whose(a, new.as_ref());
             }
         }
@@ -1403,7 +1407,7 @@ impl Job<'_> {
             }
         }
         let value = m.value.filter(|_| asks.is_some());
-        Ok(Judged { asks, target: m.target, place: site, value })
+        Ok(Judged { asks, menu: m.menu || m.focus.role.starts_with("Menu"), target: m.target, place: site, value })
     }
     /// A window that the task has opened is in front, without a menu.
     fn came(&mut self, window: u64) {
@@ -1449,16 +1453,18 @@ impl Job<'_> {
             }
         }
     }
-    /// After a command for something new: which window or tab the task has opened with it.
-    fn took_in(&mut self, new: &BeforeNew, front: &Front) {
+    /// After a command for something new: which window or tab the task has opened with it. false: another window is in front, one
+    /// that was there before or that nothing tells of.
+    fn took_in(&mut self, new: &BeforeNew, front: &Front) -> bool {
         if (new.front.id, &new.front.program) != (front.id, &front.program) {
-            if new.front.program == front.program {
+            let came = new.front.program == front.program && new.windows.as_ref().is_some_and(|w| !w.contains(&front.id));
+            if came {
                 self.opened.push(front.id);
                 self.came(front.id);
             }
-            return;
+            return came;
         }
-        let Some(before) = &new.tabs else { return };
+        let Some(before) = &new.tabs else { return true };
         let until = Instant::now() + moment(400); // a new tab takes a moment
         loop {
             if let Some(now) = os::tabs()
@@ -1466,10 +1472,11 @@ impl Job<'_> {
                 && let Some(tab) = now.front.map(|i| &now.all[i])
                 && os::among(tab, &before.all) == Some(false)
             {
-                return self.tabs.push(tab.clone());
+                self.tabs.push(tab.clone());
+                return true;
             }
             if self.cancel.is_set() || Instant::now() > until {
-                return;
+                return true;
             }
             pause(self.cancel, 50);
         }
@@ -1880,6 +1887,7 @@ mod tests {
         lock(&os::MENU).take();
         *lock(&os::OPEN_MENU) = Some(false);
         *lock(&os::LATE) = false;
+        *lock(&os::WINDOWS) = Some(vec![]);
         lock(&os::OPEN_APPS).clear();
         lock(&os::TABS).take();
         lock(&os::AT).clear();
@@ -2275,7 +2283,7 @@ mod tests {
         let english = ["History > PRIVATE Bank: “a.b”…", "History > PRIVATE Tag > PRIVATE Seite", "Edit > Undo"];
         let recent = ["File > Open Recent > PRIVATE Bank: “a.b”…", "File > Open Recent > PRIVATE Tag > PRIVATE Seite", "Edit > Undo"];
         for (bar, menu) in [(german, "Verlauf"), (italian, "File"), (english, "History"), (recent, "File > Open Recent")] {
-            *lock(&os::MENU) = Some(bar);
+            *lock(&os::MENU) = Some(bar.to_vec());
             // a part, other signs, a menu in it
             for name in ["PRIVATE", "P", "private bank", "private bank: ab", "private tag > private", "none"] {
                 let (heard, asked, prompts) = run(true, false, &format!("{menu} > {name}"));
@@ -2298,18 +2306,24 @@ mod tests {
             assert_eq!(did()[0], format!("menu {menu} > PRIVATE Bank: “a.b”…"));
         }
         // there twice: the same words as for none
-        *lock(&os::MENU) = Some(["History > PRIVATE", "History > Private…", "Edit > Undo"]);
+        *lock(&os::MENU) = Some(vec!["History > PRIVATE", "History > Private…", "Edit > Undo"]);
         assert_eq!(run(true, false, "History > private").0, run(true, false, "History > none").0);
+        // "File" and "Edit" are Indonesian as well, only a third menu proves English
+        *lock(&os::MENU) = Some(vec!["File > PRIVATE Berkas", "Edit > PRIVATE Urungkan", "Tampilan > Zoom"]);
+        for menu in ["File", "Edit"] {
+            let (heard, asked, prompts) = run(true, false, &format!("{menu} > PRIV"));
+            assert!(asked.is_empty() && did().is_empty() && !heard.contains("PRIVATE") && !prompts.contains("Berkas") && !prompts.contains("Urungkan"), "{heard} {prompts}");
+        }
         // a harmless menu is as before
-        *lock(&os::MENU) = Some(["File > Export as PDF…", "File > Print…", "Edit > Undo"]);
+        *lock(&os::MENU) = Some(vec!["File > Export as PDF…", "File > Print…", "Edit > Undo", "View > Zoom"]);
         let (heard, asked, _) = run(true, false, "File > Exp");
         assert!(heard.starts_with("choose File > Exp in Notepad") && heard.contains("|chose File > Exp|") && !heard.contains("PDF"), "{heard}");
         assert_eq!(asked[0], "choose File > Export as PDF… in Notepad");
         assert!(run(true, false, "File > None").2.contains("there is: Export as PDF…, Print…"));
         // the last files stand right in the File menu
-        for file in ["PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "C:\\PRIVATE", "12: PRIVATE", "PRIVATE Bank.docx (2)"] {
-            let paths = [format!("File > {file}"), "File > Print…".into(), "Edit > Undo".into()].map(|p| &*p.leak());
-            *lock(&os::MENU) = Some(paths);
+        for file in ["PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "C:\\PRIVATE", "12: PRIVATE", "7. PRIVATE", "7_PRIVATE", "PRIVATE Bank.docx (2)"] {
+            let paths = [format!("File > {file}"), "File > Print…".into(), "Edit > Undo".into(), "Help > About".into()].map(|p| &*p.leak());
+            *lock(&os::MENU) = Some(paths.to_vec());
             for part in ["None", &file[..file.len() - 2]] {
                 let (heard, asked, prompts) = run(true, false, &format!("File > {part}"));
                 assert!(asked.is_empty() && did().is_empty() && heard.contains("there is no such menu item"), "{file}: {heard}");
@@ -2345,6 +2359,92 @@ mod tests {
                     assert!(!heard.contains("menu item"), "{heard}");
                 }
             }
+        }
+    }
+
+    /// Sixth review, 2: the text or the picture in an item is the item, whatever its role.
+    #[test]
+    fn every_click_asks_while_a_menu_is_open() {
+        let _one = computer(&["PRIVATE"]);
+        *lock(&os::AT) = "PRIVATE".into();
+        let at = Action { x: 5, y: 5, ..Action::new("click_xy", "") };
+        for role in ["StaticText", "Image", "Cell", "TextArea", "Link", ""] {
+            lock(&SHOWS).as_mut().unwrap().1.elements[0].role = role.into();
+            for step in [click(0), at.clone()] {
+                for (open, late, asks) in [(Some(true), false, true), (Some(false), true, true), (Some(false), false, false)] {
+                    if !asks && role.is_empty() {
+                        continue; // that asks by itself
+                    }
+                    let change: Change = Box::new(move || (*lock(&os::OPEN_MENU), *lock(&os::LATE)) = (open, late));
+                    let before = if late { key("shift+f10") } else { key("left") };
+                    *lock(&os::OPEN_MENU) = Some(false);
+                    let (asked, lines, _) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(before, same()), (step.clone(), change)]);
+                    let asked: Vec<_> = asked.iter().filter(|q| q.starts_with("click ")).collect();
+                    assert_eq!(asked.len(), usize::from(asks), "{role} {step:?} {open:?} {late}");
+                    assert_eq!(lines.last().is_some_and(|l| l == "clicked a menu item"), asks, "{lines:?}");
+                }
+            }
+        }
+        // where nothing tells, a place asks after what may have opened one, and a control goes by its role
+        lock(&SHOWS).as_mut().unwrap().1.elements[0].role = "StaticText".into();
+        for (step, asks) in [(at, 1), (click(0), 0)] {
+            let change: Change = Box::new(|| *lock(&os::OPEN_MENU) = None);
+            let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(key("shift+f10"), change), (step, same())]);
+            assert_eq!(asked.iter().filter(|q| q.starts_with("click ")).count(), asks);
+        }
+    }
+
+    /// Sixth review, 6: the next menu comes a moment after the arrow, and the one before is gone by then.
+    #[test]
+    fn an_arrow_in_a_menu_may_open_one() {
+        let _one = computer(&["Bold"]);
+        for (open, asks) in [(true, 1), (false, 0)] {
+            for arrow in ["left", "right", "up", "down"] {
+                *lock(&os::OPEN_MENU) = Some(open);
+                let gone: Change = Box::new(|| (*lock(&os::OPEN_MENU), *lock(&os::LATE)) = (Some(false), true));
+                let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(key(arrow), same()), (Action::new("type", "x"), gone)]);
+                assert_eq!(asked.len(), asks, "{arrow} {open}: {asked:?}");
+            }
+        }
+    }
+
+    /// Sixth review, 3: only a window that was not there before the command is the task's.
+    #[test]
+    fn a_window_from_before_is_not_new() {
+        let _one = computer(&["Bold"]);
+        for (windows, asks) in [(Some(vec![1]), 0), (Some(vec![1, 2]), 1), (None, 1)] {
+            for then in [key("ctrl+w"), Action::new("type", "x")] {
+                *lock(&os::WINDOWS) = windows.clone();
+                let other: Change = Box::new(|| {
+                    lock(&SHOWS).as_mut().unwrap().0 = window(2, "Notepad");
+                    (*lock(&os::HOLDER), *lock(&os::FIELD), *lock(&os::SELECTED)) = (7, Some("his letter".into()), Some("his letter".into()));
+                });
+                let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(key("ctrl+n"), same()), (Action::new("wait", ""), same()), (then.clone(), other)]);
+                assert_eq!(asked.len(), asks, "{windows:?} {then:?}: {asked:?}");
+            }
+        }
+    }
+
+    /// Sixth review, 4: the program hears neither what it did not send nor the AI's words beside it, and no title.
+    #[test]
+    fn words_that_are_kept_back_stay_back() {
+        let _one = computer(&["PRIVATE"]);
+        lock(&SHOWS).as_mut().unwrap().1.elements[0].role = "MenuItem".into();
+        *lock(&os::MENU) = Some(vec!["Edit > PRIVATE", "Edit > Undo", "View > Zoom"]);
+        let heard = |front: Front, step: Action, says: &str| {
+            lock(&SHOWS).as_mut().map(|s| (s.0, s.2) = (front, field("Text", "TextArea")));
+            let steps = [Action::new("confirm", says), step];
+            let stage = Test { agent: true, ..Default::default() };
+            go("x", &fake("A", move |_, act| give(act, &steps, true, "Done.")), &stage);
+            (lock(&stage.asked).concat(), lock(&stage.told).concat())
+        };
+        for step in [Action::new("menu", "Edit > Priv"), Action::new("menu", "Edit > Undo"), click(0)] {
+            let (asked, told) = heard(titled("Notepad", "PRIVATE.txt"), step.clone(), "I open PRIVATE");
+            assert!(asked.contains("The AI says: “I open PRIVATE”") && !told.is_empty() && !told.contains("PRIVATE") && !told.contains("AI says"), "{step:?}: {told}");
+        }
+        for front in [titled("Tool", "PRIVATE.txt"), Front { app: "".into(), ..titled("Tool", "/home/PRIVATE.txt") }] {
+            let (_, told) = heard(front, Action::new("type", "x"), "typing");
+            assert!(!told.is_empty() && !told.contains("PRIVATE"), "{told}");
         }
     }
 
@@ -2774,7 +2874,7 @@ mod tests {
         let _one = computer(&[]);
         let menu = |s: &str| vec![Action::new("menu", s)];
         let probe = |agent, no, path| probe(agent, no, window(1, "Notepad"), field("", "TextArea"), menu(path));
-        *lock(&os::MENU) = Some(["Edit > Paste…", "Edit > Select All", "Tools > Word Count"]);
+        *lock(&os::MENU) = Some(vec!["Edit > Paste…", "Edit > Select All", "Tools > Word Count", "Window > Next"]);
         for words in ["Edit > Pas", "edit > paste", "Edit > P.aste", "Edit > P"] {
             assert_eq!(probe(true, true, words), (vec!["choose Edit > Paste… in Notepad".into()], vec![]), "{words}");
         }
@@ -2911,7 +3011,7 @@ mod tests {
         }
         assert_eq!(outward(ANOTHER_WINDOW), ANOTHER_WINDOW);
         // in the answer, once and after a second failure, and in the steps
-        *lock(&os::MENU) = Some(["Edit > Paste…", "Edit > PRIVATE", "Tools > Word Count"]);
+        *lock(&os::MENU) = Some(vec!["Edit > Paste…", "Edit > PRIVATE", "Tools > Word Count", "Help > About"]);
         lock(&SHOWS).as_mut().unwrap().2 = Focus { role: "Button".into(), label: "PRIVATE".into(), ..Default::default() };
         for step in [Action::new("menu", "Edit > Undo"), Action::new("type", "hello")] {
             for fails in [1, 2] {

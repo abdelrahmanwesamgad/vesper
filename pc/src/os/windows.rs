@@ -194,6 +194,12 @@ fn top_windows() -> Vec<isize> {
     list.retain(|&h| unsafe { IsWindowVisible(hwnd(h)) }.as_bool() && !cloaked(h));
     list
 }
+/// Every window, also those that are not seen, to know a new one later.
+pub fn windows() -> Option<Vec<u64>> {
+    let mut list: Vec<isize> = vec![];
+    unsafe { EnumWindows(Some(collect_window), LPARAM(&raw mut list as isize)) }.ok()?;
+    Some(list.into_iter().map(|h| h as u64).collect())
+}
 fn child_windows(of: isize) -> Vec<isize> {
     let mut list: Vec<isize> = vec![];
     let _ = unsafe { EnumChildWindows(Some(hwnd(of)), Some(collect_window), LPARAM(&raw mut list as isize)) };
@@ -998,6 +1004,9 @@ pub fn target(of: Spot) -> Target {
                 return Some(to);
             }
             let kind = unsafe { e.CurrentControlType() }.ok()?;
+            if kind == UIA_MenuItemControlTypeId {
+                to.role = "MenuItem".into(); // the text or the picture in it is the item
+            }
             if kind == UIA_DocumentControlTypeId {
                 pages.push(value(&e));
             } else if kind == UIA_HyperlinkControlTypeId && !pressed && pages.is_empty() {
@@ -1713,7 +1722,8 @@ fn is_of(app: &App, h: isize) -> bool {
 /// The start menu, the quick settings, the view of all windows and the like let nothing else come to the front while they are open.
 pub fn leave_panel() {
     let front = || class_of(foreground());
-    wait(500, || front() != "ForegroundStaging"); // between two windows
+    let settled = || wait(500, || !["", "ForegroundStaging"].contains(&front().as_str())); // between two windows
+    settled();
     let open = || [CORE, "ControlCenterWindow", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame"].contains(&front().as_str());
     // a click elsewhere closes them too, a moment later: Esc would then reach the window behind
     if open() && !wait(250, || !open()) {
@@ -1722,10 +1732,11 @@ pub fn leave_panel() {
         for _ in 0..3 {
             chord(&[], 0x1B);
             if wait(1000, || !open()) {
-                return;
+                break;
             }
         }
     }
+    settled(); // else the window behind comes only after what is opened now
 }
 
 fn to_front(h: isize) -> bool {

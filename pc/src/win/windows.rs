@@ -73,6 +73,7 @@ const WM_APP_CALLED: u32 = WM_APP + 2;
 const WM_APP_LISTEN: u32 = WM_APP + 3;
 const WM_APP_WAKE: u32 = WM_APP + 4;
 const WM_APP_ESC: u32 = WM_APP + 5;
+const WM_APP_BAR_LOST: u32 = WM_APP + 6;
 
 const TIMER_HOTKEY: usize = 1;
 const TIMER_RECLAIM: usize = 2;
@@ -127,9 +128,18 @@ struct UiBridge {
     bar_hint_rtl: bool,
     // Some(true) = Esc (hide & restore previous focus), Some(false) = lost focus (hide only)
     bar_close_requested: Option<bool>,
+    // when it was opened and which window was in front, until it has taken the keyboard back
+    bar_new: Option<(Instant, isize)>,
 }
 
 impl UiBridge {
+    fn lose_bar(&mut self) {
+        if self.bar_open {
+            self.bar_open = false;
+            self.bar_close_requested = Some(false);
+            self.push_event(Event::BarClosed);
+        }
+    }
     fn push_event(&mut self, e: Event) {
         if e == Event::Displays && self.events.back() == Some(&Event::Displays) {
             return;
@@ -790,8 +800,10 @@ impl Windows {
         }
 
         self.bar_open = true;
+        owner_switches(); // from here on
         BRIDGE.with(|b| {
             let mut br = b.borrow_mut();
+            br.bar_new = Some((Instant::now(), self.bar_prev_hwnd.map_or(0, |h| h.0 as isize)));
             br.bar_suppress_change = false;
             br.bar_opening = false;
         });
@@ -1393,6 +1405,11 @@ fn is_own_window(hwnd: HWND) -> bool {
     }
 }
 
+/// Whether a mouse button, Alt or the Windows key is down or was pressed since the last call: that is how a person goes to
+/// another window.
+fn owner_switches() -> bool {
+    [1, 2, 4, 5, 6, VK_MENU.0, VK_LWIN.0, VK_RWIN.0].into_iter().filter(|&k| unsafe { GetAsyncKeyState(k as i32) } != 0).count() > 0
+}
 unsafe fn nudge_foreground_lock() {
     let inp = INPUT {
         r#type: INPUT_MOUSE,
@@ -1836,11 +1853,35 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 BRIDGE.with(|b| {
                     let mut br = b.borrow_mut();
                     if br.bar_open && !br.bar_opening {
-                        br.bar_open = false;
-                        br.bar_close_requested = Some(false);
-                        br.push_event(Event::BarClosed);
+                        let new = br.bar_new.is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(1));
+                        // only after this message is it told which window has come
+                        if !new || owner_switches() || unsafe { PostMessageW(Some(hwnd), WM_APP_BAR_LOST, WPARAM(0), LPARAM(0)) }.is_err() {
+                            br.lose_bar();
+                        }
                     }
                 });
+            }
+            LRESULT(0)
+        }
+        WM_APP_BAR_LOST => {
+            let front = unsafe { GetForegroundWindow() };
+            let (open, edit, new) = BRIDGE.with(|b| {
+                let mut br = b.borrow_mut();
+                (br.bar_open, br.bar_edit, br.bar_new.take())
+            });
+            if !open || front == hwnd {
+                return LRESULT(0);
+            }
+            // Windows was still closing the start menu and gave the keyboard to the window before; any other one was opened by somebody
+            if front.is_invalid() || new.is_some_and(|(_, before)| before == front.0 as isize) {
+                unsafe {
+                    nudge_foreground_lock();
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = SetFocus(Some(edit));
+                }
+            }
+            if unsafe { GetForegroundWindow() } != hwnd {
+                BRIDGE.with(|b| b.borrow_mut().lose_bar());
             }
             LRESULT(0)
         }

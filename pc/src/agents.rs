@@ -43,28 +43,37 @@ struct Book {
     count: u64,
     /// the one that runs, else the last one
     task: Option<Task>,
-    /// no tasks before this moment; whether the program itself made the pause, by ending a task while a question was open
-    paused: Option<(Instant, bool)>,
+    /// no tasks before this moment, and who made the pause; a program does by ending a task while a question is open
+    paused: Option<(Instant, Ender)>,
     /// the owner's last No
     no: Option<Instant>,
     /// what `status` said last: only another answer gets a line in the log
     said: Value,
 }
 
+/// Who ended a task. Of two the first one here is named.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Ender {
+    Owner,
+    Another,
+    Sender,
+}
+
 impl Book {
-    fn pause(&mut self, until: Instant, by_agent: bool) {
-        // never shorter, and the owner's own stop is never called the program's
+    fn pause(&mut self, until: Instant, by: Ender) {
+        // never shorter, and the owner's own stop is never called a program's
         let same = self.paused.filter(|p| p.0 > Instant::now());
-        self.paused = Some(same.map_or((until, by_agent), |(t, agent)| (t.max(until), agent && by_agent)));
+        self.paused = Some(same.map_or((until, by), |(t, who)| (t.max(until), who.min(by))));
     }
     fn refuses(&self) -> Option<Value> {
-        let (until, by_agent) = self.paused?;
+        let (until, by) = self.paused?;
         let left = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
-        Some(if by_agent {
-            wrong("refused", &format!("This task was cancelled by the program that sent it. Wait {} seconds.", left.as_secs_f64().ceil()))
-        } else {
-            wrong("refused", "The owner stopped agents. Try again later.")
-        })
+        let who = match by {
+            Ender::Owner => return Some(wrong("refused", "The owner stopped agents. Try again later.")),
+            Ender::Another => "another program",
+            Ender::Sender => "the program that sent it",
+        };
+        Some(wrong("refused", &format!("This task was cancelled by {who}. Wait {} seconds.", left.as_secs_f64().ceil())))
     }
 }
 
@@ -129,17 +138,17 @@ impl Desk {
     }
     /// The owner stopped an agent's task.
     pub fn halt(&self, now: Instant) {
-        self.book().pause(now + 5 * MINUTE, false);
+        self.book().pause(now + 5 * MINUTE, Ender::Owner);
     }
     /// The owner said no.
     pub fn no(&self, now: Instant) {
-        self.refused(now, false);
+        self.refused(now, Ender::Owner);
     }
-    fn refused(&self, now: Instant, by_agent: bool) {
+    fn refused(&self, now: Instant, by: Ender) {
         let mut book = self.book();
         let again = book.no.is_some_and(|t| now.saturating_duration_since(t) < 10 * MINUTE);
         book.no = Some(now);
-        book.pause(now + if again { 10 } else { 1 } * MINUTE, by_agent);
+        book.pause(now + if again { 10 } else { 1 } * MINUTE, by);
     }
     #[cfg(test)]
     pub fn paused(&self) -> bool {
@@ -204,10 +213,10 @@ impl Desk {
         (self.post)(Order::Stop(id));
     }
     /// A caller ends it. With a question open that is a No, else it could ask until a yes slips through; not after the owner's own stop.
-    fn withdraw(&self, id: u64) {
-        let asked = self.book().task.as_ref().is_some_and(|t| t.id == id && t.asked.is_some() && !t.cancel.is_set());
-        if asked {
-            self.refused(Instant::now(), true);
+    fn withdraw(&self, id: u64, caller: &str) {
+        let sender = self.book().task.as_ref().filter(|t| t.id == id && t.asked.is_some() && !t.cancel.is_set()).map(|t| t.by == caller);
+        if let Some(sender) = sender {
+            self.refused(Instant::now(), if sender { Ender::Sender } else { Ender::Another });
         }
         self.stop(id, false);
     }
@@ -274,7 +283,7 @@ impl Desk {
                 _ => {
                     let id = self.book().task.as_ref().filter(|t| t.end.is_none()).map(|t| t.id);
                     if let Some(id) = id {
-                        self.withdraw(id);
+                        self.withdraw(id, &by);
                     }
                     let mut a = answer("done");
                     (a["id"], a["result"]) = (json!(id.map(|id| id.to_string())), json!(if id.is_some() { "Stopped." } else { "No agent's task is running." }));
@@ -337,7 +346,7 @@ impl Desk {
                     Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                     _ => {
                         self.note(by, "do", text, "hung up");
-                        return self.withdraw(id);
+                        return self.withdraw(id, by);
                     }
                 },
             }
@@ -1009,7 +1018,7 @@ mod tests {
         o.desk.halt(now);
         assert_eq!(until(&o), 600, "never shorter");
         // it ends by itself
-        o.desk.book().paused = Some((now, false));
+        o.desk.book().paused = Some((now, Ender::Owner));
         assert!(!o.desk.paused());
         // and with the switch
         o.desk.halt(now);
@@ -1032,7 +1041,7 @@ mod tests {
         o.desk.finish(id, Err("Stopped.".into()));
 
         // the same with stop, from whomever; after the owner's own stop it adds nothing
-        for owner_first in [false, true] {
+        for (owner_first, caller, who) in [(false, "Alpha", "the program that sent it"), (false, "Beta", "another program"), (true, "Alpha", "")] {
             let o = office();
             let _l = o.call(DO);
             let (id, .., cancel) = o.work();
@@ -1040,16 +1049,16 @@ mod tests {
             if owner_first {
                 cancel.set();
             }
-            o.ask(r#"{"v":1,"op":"stop"}"#);
+            o.ask(&format!(r#"{{"v":1,"op":"stop","caller":"{caller}"}}"#));
             assert_eq!(o.desk.paused(), !owner_first);
             if !owner_first {
                 // it is told what it did, and how long it has to wait
                 let why = || o.ask(std::str::from_utf8(DO).unwrap().trim())["error"].as_str().unwrap().to_string();
-                let wait: u64 = why().strip_prefix("This task was cancelled by the program that sent it. Wait ").unwrap().strip_suffix(" seconds.").unwrap().parse().unwrap();
+                let wait: u64 = why().strip_prefix(&format!("This task was cancelled by {who}. Wait ")).unwrap().strip_suffix(" seconds.").unwrap().parse().unwrap();
                 assert!((50..=60).contains(&wait), "{wait}");
                 o.desk.halt(Instant::now());
                 assert_eq!(why(), "The owner stopped agents. Try again later.");
-                o.desk.refused(Instant::now(), true);
+                o.desk.refused(Instant::now(), Ender::Sender);
                 assert_eq!(why(), "The owner stopped agents. Try again later.", "still the owner's");
             }
         }

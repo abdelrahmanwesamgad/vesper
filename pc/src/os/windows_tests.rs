@@ -91,6 +91,36 @@ fn menu_comes(when: &str) -> Option<Duration> {
     told
 }
 
+/// A click on the words or the picture in an item of an open menu chooses the item. Only the new Notepad has such parts.
+#[test]
+#[ignore]
+fn the_text_in_a_menu_item_is_the_item() {
+    open("Notepad");
+    let before = windows().unwrap();
+    assert!(before.contains(&front().id));
+    press("alt+f").unwrap();
+    assert!(wait(3000, || menu_open() == Some(true)));
+    let screen = read();
+    let item = screen.elements.iter().find(|e| e.role == "MenuItem" && e.label.to_lowercase().starts_with("save as")).expect("no Save as").clone();
+    let (x, y) = item.area.mid();
+    println!("at its middle: {:?}", target(Spot::At(x, y)).role);
+    assert_eq!(target(Spot::At(x, y)).role, "MenuItem");
+    let own = item.handle.clone();
+    let parts = ask(Duration::from_secs(3), move |uia| {
+        let own = own;
+        let all = all_of(own.element.as_ref()?, TreeScope_Descendants, &unsafe { uia.CreateTrueCondition() }.ok()?);
+        Some(all.into_iter().map(|e| Handle { element: Some(e), window: own.window }).collect::<Vec<_>>())
+    });
+    for handle in parts.flatten().unwrap() {
+        let role = target(Spot::On(&Element { handle, ..item.clone() })).role;
+        println!("a part of it: {role}");
+        assert_eq!(role, "MenuItem");
+    }
+    press("esc").unwrap();
+    press("esc").unwrap();
+    press("alt+f4").unwrap();
+}
+
 #[test]
 #[ignore]
 fn an_open_menu_is_seen_every_time() {
