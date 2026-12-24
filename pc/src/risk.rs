@@ -898,6 +898,16 @@ fn prefix_chars(s: &str, max: usize) -> &str {
     }
 }
 
+/// The browser's own pages with saved passwords and cards, and password managers on the web. The same list as in Vesper.swift.
+pub fn password_page(address: &str) -> bool {
+    let low = address.trim().to_lowercase();
+    let own = ["about:", "chrome:", "edge:", "brave:", "opera:", "vivaldi:", "arc:", "chromium:"].iter().any(|s| low.starts_with(s));
+    let words = ["password", "passkey", "login", "wallet", "payment", "autofill"];
+    let host = low.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#', ':']).next().unwrap_or(""));
+    let hosts = ["passwords.google.com", "vault.bitwarden.com", "vault.bitwarden.eu", "1password.com", "1password.eu", "1password.ca", "lastpass.com", "app.dashlane.com", "pass.proton.me", "app.nordpass.com", "keepersecurity.com", "keepersecurity.eu"];
+    (own && words.iter().any(|w| low.contains(w))) || hosts.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))
+}
+
 /// What clicks, presses or types in the window in front.
 pub fn touches_window(a: &Action) -> bool {
     matches!(a.kind.as_str(), "click" | "click_xy" | "key" | "type" | "menu")
@@ -1046,6 +1056,16 @@ mod tests {
         assert!(parse_key("ctrl+").is_none());
         assert!(parse_key("hyper+n").is_none());
         assert!(parse_key("banana").is_none());
+    }
+
+    #[test]
+    fn password_pages() {
+        for a in ["chrome://password-manager/passwords", "edge://wallet/passwords", "about:logins", "https://my.1password.com/vaults", "https://passwords.google.com/"] {
+            assert!(password_page(a), "{a}");
+        }
+        for a in ["https://example.com/login", "https://not1password.com", "chrome://settings/appearance", "about:blank", ""] {
+            assert!(!password_page(a), "{a}");
+        }
     }
 
     #[test]
