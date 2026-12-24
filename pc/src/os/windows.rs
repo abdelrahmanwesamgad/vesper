@@ -1949,17 +1949,6 @@ fn menu_title(raw: &str) -> String {
     let name = raw.split('\t').next().unwrap_or("");
     one_line(&name.replace("&&", "\u{0}").replace('&', "").replace('\u{0}', "&")).trim().to_string()
 }
-/// Which of these menu names is meant: the same name without its dots, else the only one that begins with it.
-fn best_menu(name: &str, titles: &[String]) -> Option<usize> {
-    let plain = |s: &str| one_line(s).to_lowercase().replace(['.', '…', '“', '”', '"'], "").trim().to_string();
-    let want = plain(name);
-    let have: Vec<String> = titles.iter().map(|t| plain(t)).collect();
-    if want.is_empty() {
-        return None;
-    }
-    let mut near = (0..have.len()).filter(|&i| have[i].starts_with(&want));
-    have.iter().position(|h| *h == want).or_else(|| near.next().filter(|_| near.next().is_none()))
-}
 /// Menus that list the user's own pages, windows, files or contacts: their names stay on this PC.
 fn private(path: &[String]) -> bool {
     let lists = ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
@@ -1979,7 +1968,7 @@ fn is_menu(taken: &[String], titles: &[String]) -> String {
 }
 
 /// The old menu bars of Windows itself: read and chosen without opening them.
-fn classic_menu(window: isize, bar: HMENU, names: &[String]) -> Result<String, String> {
+fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Result<String, String> {
     let title = |m: HMENU, i: i32| {
         let mut b = [0u16; 256];
         unsafe { GetMenuStringW(m, i as u32, Some(&mut b), MF_BYPOSITION) };
@@ -2004,6 +1993,9 @@ fn classic_menu(window: isize, bar: HMENU, names: &[String]) -> Result<String, S
     }
     if unsafe { GetMenuState(menu, i as u32, MF_BYPOSITION) } & (MF_GRAYED.0 | MF_DISABLED.0) != 0 {
         return Err(format!("“{path}” is greyed out now"));
+    }
+    if let Some(done) = how.ends(&path, &names.join(" > ")) {
+        return done;
     }
     let id = unsafe { GetMenuItemID(menu, i) };
     if id == 0 || id == u32::MAX || unsafe { PostMessageW(Some(hwnd(window)), WM_COMMAND, WPARAM(id as usize), LPARAM(0)) }.is_err() {
@@ -2038,7 +2030,7 @@ fn opened_items(uia: &IUIAutomation, window: isize, item: &IUIAutomationElement,
     found
 }
 /// Menu bars drawn by the app: each level has to be opened to be read.
-fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], opened: &mut Vec<IUIAutomationExpandCollapsePattern>) -> Result<String, String> {
+fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], how: Menu, opened: &mut Vec<IUIAutomationExpandCollapsePattern>) -> Result<String, String> {
     let none = || "this app has no menu bar".to_string();
     let root = unsafe { uia.ElementFromHandle(hwnd(window)) }.map_err(|_| none())?;
     let (bars, items) = (of_kind(uia, UIA_MenuBarControlTypeId).ok_or_else(none)?, of_kind(uia, UIA_MenuItemControlTypeId).ok_or_else(none)?);
@@ -2069,6 +2061,8 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], opened: &mut
                     let _ = unsafe { p.Expand() };
                     opened.push(p.clone());
                 }
+                // it may be a command
+                None if how != Menu::Choose => return Err(format!("“{path}” is no menu that can be looked into")),
                 None => {
                     activate(&item);
                 }
@@ -2080,6 +2074,9 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], opened: &mut
             let _ = unsafe { p.Expand() };
             opened.push(p);
             return Err(is_menu(&taken, &opened_items(uia, window, &item, &items).iter().map(current_name).collect::<Vec<_>>()));
+        }
+        if let Some(done) = how.ends(&path, &names.join(" > ")) {
+            return done;
         }
         return match activate(&item) {
             Some(Ok(())) => Ok(format!("chose {path}")),
@@ -2093,7 +2090,7 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], opened: &mut
 }
 
 /// "Format > Font…": an item of the menu bar of the front app. The error lists the names that exist.
-pub fn menu(path: &str) -> Result<String, String> {
+pub fn menu(path: &str, how: Menu) -> Result<String, String> {
     let names: Vec<String> = path.split('>').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
     let h = foreground();
     if h == 0 {
@@ -2105,12 +2102,12 @@ pub fn menu(path: &str) -> Result<String, String> {
     allowed()?;
     let bar = unsafe { GetMenu(hwnd(h)) };
     if !bar.is_invalid() && unsafe { GetMenuItemCount(Some(bar)) } > 0 {
-        return classic_menu(h, bar, &names);
+        return classic_menu(h, bar, &names, how);
     }
     ask(Duration::from_secs(4), move |uia| {
         let mut opened = vec![];
-        let done = drawn_menu(uia, h, &names, &mut opened);
-        if done.is_err() {
+        let done = drawn_menu(uia, h, &names, how, &mut opened);
+        if done.is_err() || how == Menu::Find {
             for p in opened.iter().rev() {
                 let _ = unsafe { p.Collapse() };
             }

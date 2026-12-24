@@ -1316,7 +1316,8 @@ pub fn target(of: Spot) -> Target {
         let (mut pages, mut pressed) = (vec![], own_link(conn, &node).await && holds_button(conn, &node).await);
         for _ in 0..200 {
             let p: AccessibleProxy = proxy(conn, &node).await?;
-            match p.get_role().await.ok()? {
+            let role = p.get_role().await.ok()?;
+            match role {
                 Role::DocumentWeb => pages.push(address(conn, &node).await.unwrap_or_default()),
                 Role::Link if !pressed && pages.is_empty() => {
                     let link: Option<HyperlinkProxy> = proxy(conn, &node).await;
@@ -1327,17 +1328,23 @@ pub fn target(of: Spot) -> Target {
                     pressed = true;
                 }
                 Role::Button | Role::ToggleButton | Role::PushButtonMenu | Role::MenuItem | Role::CheckBox | Role::RadioButton | Role::ComboBox => pressed = true,
-                Role::Frame | Role::Window | Role::Dialog => {
-                    (to.part, to.frame) = part_of_pages(&pages);
-                    return Some(to);
-                }
                 _ => {}
             }
-            node = p.parent().await.ok()?;
+            let up = p.parent().await.ok()?;
+            if is_window(role, info(conn, &up).await.role) {
+                (to.part, to.frame) = part_of_pages(&pages);
+                return Some(to);
+            }
+            node = up;
         }
         None
     });
     found.unwrap_or_default()
+}
+/// A real window, by its role and the one of what it is in. Chrome and Firefox call a dialog inside a page a dialog too, and
+/// never call anything in a page an application.
+fn is_window(role: Role, parent: Option<Role>) -> bool {
+    matches!(role, Role::Frame | Role::Window | Role::Dialog) && parent == Some(Role::Application)
 }
 async fn own_link(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
     info(conn, node).await.role == Some(Role::Link)
@@ -2963,18 +2970,6 @@ pub fn window(how: &str) -> Result<String, String> {
 
 // ---------------------------------------------------------------- menus
 
-/// Which of these menu names is meant: the same name without its dots, else the only one that begins with it.
-fn best_menu(name: &str, titles: &[String]) -> Option<usize> {
-    let plain = |s: &str| one_line(s).to_lowercase().replace(['.', '…', '“', '”', '"'], "").trim().to_owned();
-    let want = plain(name);
-    if want.is_empty() {
-        return None;
-    }
-    let have: Vec<String> = titles.iter().map(|t| plain(t)).collect();
-    let near: Vec<usize> = (0..have.len()).filter(|i| have[*i].starts_with(&want)).collect();
-    have.iter().position(|h| *h == want).or_else(|| (near.len() == 1).then(|| near[0]))
-}
-
 /// Menus that list the user's own pages, windows, files or contacts: their names stay on this PC.
 fn is_private(path: &[String]) -> bool {
     const PRIVATE: &[&str] = &["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
@@ -3012,7 +3007,7 @@ async fn menu_bar(conn: &zbus::Connection, top: &ObjectRefOwned) -> Option<Objec
     None
 }
 
-async fn choose(conn: &zbus::Connection, path: &str) -> Result<String, String> {
+async fn choose(conn: &zbus::Connection, path: &str, how: Menu) -> Result<String, String> {
     let none = || "this app has no menu bar".to_string();
     let top = front_top(conn).await.ok_or_else(none)?;
     let bar = menu_bar(conn, &top.node).await.ok_or_else(none)?;
@@ -3047,6 +3042,9 @@ async fn choose(conn: &zbus::Connection, path: &str) -> Result<String, String> {
     if !info(conn, &item).await.is(State::Sensitive) {
         return Err(format!("“{shown}” is greyed out now"));
     }
+    if let Some(done) = how.ends(&shown, path) {
+        return done;
+    }
     let p: ActionProxy = proxy(conn, &item).await.ok_or_else(failed)?;
     let i = click_action(&p).await.unwrap_or(0);
     // an item that opens a dialog may answer only when the dialog closes
@@ -3058,9 +3056,9 @@ async fn choose(conn: &zbus::Connection, path: &str) -> Result<String, String> {
 }
 
 /// "Format > Font…": an item of the menu bar of the front app. The error lists the names that exist.
-pub fn menu(path: &str) -> Result<String, String> {
+pub fn menu(path: &str, how: Menu) -> Result<String, String> {
     let bus = bus().ok_or(NO_A11Y)?;
-    let done = bus.rt.block_on(async { tokio::time::timeout(ms(4000), choose(&bus.a11y, path)).await });
+    let done = bus.rt.block_on(async { tokio::time::timeout(ms(4000), choose(&bus.a11y, path, how)).await });
     let done = done.unwrap_or_else(|_| Err("the app does not answer".into()));
     sleep(ms(120));
     done
@@ -3451,6 +3449,14 @@ mod tests {
         assert_eq!(languages("C.UTF-8"), Vec::<String>::new());
         assert_eq!((said_name("Google Chrome"), said_name("Google")), ("Chrome".into(), "Google".into()));
         assert_eq!(app_name(&Default::default(), 0), "", "a window without a class is no app");
+    }
+
+    #[test]
+    fn a_dialog_in_a_page_is_no_window() {
+        let app = Some(Role::Application);
+        assert!([Role::Frame, Role::Window, Role::Dialog].into_iter().all(|r| is_window(r, app)));
+        assert!([Some(Role::DocumentWeb), Some(Role::Section), Some(Role::Embedded), None].into_iter().all(|p| !is_window(Role::Dialog, p)));
+        assert!(!is_window(Role::Panel, app));
     }
 
     #[test]

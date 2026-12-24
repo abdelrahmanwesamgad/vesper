@@ -19,6 +19,10 @@ pub static LINK: Mutex<Option<String>> = Mutex::new(None);
 pub static FRAME: Mutex<Option<String>> = Mutex::new(None);
 pub static HOLDER: Mutex<u64> = Mutex::new(1);
 pub static SELECTED: Mutex<Option<String>> = Mutex::new(Some(String::new()));
+/// The whole paths in the menu bar; None: every one that is asked for.
+pub static MENU: Mutex<Option<[&str; 3]>> = Mutex::new(None);
+/// The words at every place.
+pub static AT: Mutex<String> = Mutex::new(String::new());
 /// The keyboard moves to another field with the first piece that is typed.
 pub static JUMPS: Mutex<bool> = Mutex::new(false);
 
@@ -84,7 +88,7 @@ pub fn web_page() -> Option<(String, Option<bool>)> {
 }
 /// The words on what is at this place, "" if unknown.
 pub fn label_at(_x: f64, _y: f64) -> String {
-    String::new()
+    AT.lock().unwrap().clone()
 }
 /// The window that a click at this place reaches; a menu counts as the window it belongs to. None: nothing tells.
 pub fn under(_x: f64, _y: f64) -> Option<Front> {
@@ -199,8 +203,15 @@ pub fn window(how: &str) -> Result<String, String> {
     did(format!("window {how}"))
 }
 /// "Format > Font…": an item of the menu bar of the front app. The error lists the names that exist.
-pub fn menu(path: &str) -> Result<String, String> {
-    did(format!("menu {path}"))
+pub fn menu(path: &str, how: Menu) -> Result<String, String> {
+    let shown = MENU.lock().unwrap().map_or_else(
+        || Ok(path.to_owned()),
+        |all| {
+            let all = all.map(String::from);
+            best_menu(path, &all).map(|i| all[i].clone()).ok_or(format!("no “{path}”"))
+        },
+    )?;
+    how.ends(&shown, path).unwrap_or_else(|| did(format!("menu {shown}")))
 }
 /// JPEG of one display without Vesper's own windows, scaled so that one pixel is one point.
 pub fn screenshot(_of: &Display) -> Option<Vec<u8>> {
