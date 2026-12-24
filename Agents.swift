@@ -7,11 +7,14 @@ final class Agents {
     /// One task of an agent. The worker, its caller's thread and the window all look at it.
     final class Task {
         let id: Int, caller: String, text: String, cancel = Cancel()
-        /// Apps the owner allowed for this task, and the clipboard's count after its own last copy. Only run() uses them.
-        var used: Set<String> = [], copied: Int?
+        /// The caller in a question: what it calls itself stands in quotes.
+        let shown: String
+        /// Apps and sites the owner allowed for this task, the clipboard's count after its own last copy, what it typed and the hosts it met. Only run() uses them.
+        var used: Set<String> = [], copied: Int?, written = ""
+        let hosts = Hosts()
         private let lock = NSLock()
         private var steps: [String] = [], asked: String?, since: Date?, finished = false, ending: String?, reply = "", state: String?, no = false
-        init(id: Int, caller: String, text: String) { (self.id, self.caller, self.text) = (id, caller, text) }
+        init(id: Int, caller: String, text: String, shown: String = "") { (self.id, self.caller, self.text, self.shown) = (id, caller, text, shown) }
         private func sync<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
 
         func add(_ step: String) { if step != "thinking…" { sync { steps.append(step) } } }
@@ -195,7 +198,7 @@ final class Agents {
             send(c, a); hangUp(c)
         }
         let r = line.count > 65_536 ? nil : try? JSONDecoder().decode(Request.self, from: line)
-        let caller = Agents.caller(r?.caller ?? "", Agents.program(c))
+        let program = Agents.program(c), caller = Agents.caller(r?.caller ?? "", program)
         guard let r, r.v == 1 else { answer(Answer(state: "failed", error: line.count > 65_536 ? "the request is longer than 64 KB" : r == nil ? "this is no request Vesper understands" : "Vesper speaks version 1 only"), caller); return }
         if ["do", "screen"].contains(r.op), sync({ closedUntil > clock() }) { answer(Answer(state: "refused", error: "The owner stopped agents. Try again later."), caller, r.op, r.text ?? ""); return }
         switch r.op {
@@ -203,7 +206,7 @@ final class Agents {
             let text = (r.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), limit = r.limit ?? 120
             guard !text.isEmpty, text.unicodeScalars.count <= 4000 else { answer(Answer(state: "failed", error: "text must have 1 to 4000 characters"), caller, r.op); return }
             guard (1...600).contains(limit) else { answer(Answer(state: "failed", error: "limit must be 1 to 600 seconds"), caller, r.op, text); return }
-            let (task, by) = begin(caller, text)
+            let (task, by) = begin(caller, text, shown: Agents.caller(r.caller ?? "", program, quoted: true))
             guard let task else { answer(Answer(state: "busy", by: by), caller, r.op, text); return }
             watch(task, Double(limit), c) { answer($0, caller, r.op, text) }
         case "screen":
@@ -227,11 +230,11 @@ final class Agents {
         }
     }
     /// The task, already at work, or who is using Vesper.
-    private func begin(_ caller: String, _ text: String) -> (Task?, by: String?) {
+    private func begin(_ caller: String, _ text: String, shown: String) -> (Task?, by: String?) {
         let (new, by) = sync { () -> (Task?, String?) in
             if let current { return (nil, current.caller) }
             count += 1
-            current = Task(id: count, caller: caller, text: text)
+            current = Task(id: count, caller: caller, text: text, shown: shown)
             return (current, nil)
         }
         guard let task = new else { return (nil, by) }
@@ -273,9 +276,9 @@ final class Agents {
         return String(String.UnicodeScalarView(seen.prefix(40))).trimmingCharacters(in: .whitespaces)
     }
     /// A caller can call itself anything, so the program that started it always stands behind that.
-    static func caller(_ said: String, _ program: String) -> String {
-        let name = name(said), program = Agents.name(program)
-        return (name.isEmpty || name.lowercased() == "owner" ? "unnamed" : name) + " (\(program.isEmpty ? "unknown" : program))"
+    static func caller(_ said: String, _ program: String, quoted: Bool = false) -> String {
+        let said = name(said), name = said.isEmpty || said.lowercased() == "owner" ? "unnamed" : said, program = Agents.name(program)
+        return (quoted ? "“\(name)”" : name) + " (\(program.isEmpty ? "unknown" : program))"
     }
     /// What started the program at the other end.
     private static func program(_ c: Int32) -> String {
@@ -335,6 +338,7 @@ func closedToAgents(_ a: Action, _ corner: CGPoint = .zero) -> String? {
         guard let path = appPath(a.text) else { return "no app named \(a.text)" }
         if (a.text + path).lowercased().contains("vesper") { return onlyTheOwner }
     }
+    if a.kind == "type" || (a.kind == "key" && actsOnWindow(a)), inPassword() { return typeItYourself }
     if a.kind == "key", !readableKey(a.text) { return "unknown key \(a.text)" }
     if a.kind == "key", let (code, flags) = parseKey(a.text), Int(code) == kVK_Space, [.maskAlternate, [.maskShift, .maskAlternate], [.maskControl, .maskShift]].contains(flags) { return onlyTheOwner } // Vesper's shortcuts
     if a.kind == "click_xy", isOurs(CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)) { return onlyTheOwner }
@@ -343,10 +347,12 @@ func closedToAgents(_ a: Action, _ corner: CGPoint = .zero) -> String? {
 /// One line without the characters nobody sees.
 func inSight(_ s: String) -> String { String(String.UnicodeScalarView(oneLine(s).unicodeScalars.filter { ![.control, .format].contains($0.properties.generalCategory) })) }
 /// The question about an agent's step, nil if there is none. The step itself comes first and says how much of it is not shown: the agent can make the AI's words as long as it likes.
-func agentQuestion(_ a: Action, _ risk: String?, _ step: String, _ announced: String?) -> String? {
+/// place: the app and the site, as Vesper read them.
+func agentQuestion(_ a: Action, _ risk: String?, _ step: String, _ announced: String?, _ place: String) -> String? {
     guard risk != nil || announced != nil else { return nil }
     let what = inSight(risk ?? step), said = inSight(announced ?? "")
     return String(what.prefix(400)) + (["type", "open_url"].contains(a.kind) && a.text.count > 200 || what.count > 400 ? "\n\nThis is only the start of it: \(max(a.text.count, what.count)) characters" : "")
+        + (place.isEmpty ? "" : "\n\n" + inSight(place).prefix(200))
         + (said.isEmpty ? "" : "\n\nThe AI says: “\(said.prefix(150))”")
 }
 func screenForAgents() -> (text: String?, why: String) {
@@ -504,11 +510,11 @@ func agentsSelftest() {
     let act = { (kind: String, text: String) in Action(kind: kind, target: 0, text: text, x: 0, y: 0) }
     precondition(closedToAgents(act("open_app", "Vesper.app")) != nil && ["alt+space", "shift+option+space", "ctrl+shift+space"].allSatisfy { closedToAgents(act("key", $0)) != nil } && closedToAgents(act("open_app", "TextEdit")) == nil)
     // the question: the real step first, whatever the AI says about it
-    let pushed = agentQuestion(act("click", ""), "click “Delete”", "click “Delete”", "All is fine.\n\nNext step: nothing\n" + String(repeating: "x", count: 900))!
-    precondition(pushed.hasPrefix("click “Delete”\n\nThe AI says: “All is fine.  Next step: nothing x") && pushed.count < 190 && pushed.components(separatedBy: "\n").count == 3)
-    precondition(agentQuestion(act("click", ""), nil, "click “Bold\nItalic”", "") == "click “Bold Italic”" && agentQuestion(act("click", ""), nil, "click “Bold”", nil) == nil)
+    let pushed = agentQuestion(act("click", ""), "click “Delete”", "click “Delete”", "All is fine.\n\nNext step: nothing\n" + String(repeating: "x", count: 900), "Safari · a.example")!
+    precondition(pushed.hasPrefix("click “Delete”\n\nSafari · a.example\n\nThe AI says: “All is fine.  Next step: nothing x") && pushed.count < 210 && pushed.components(separatedBy: "\n").count == 5)
+    precondition(agentQuestion(act("click", ""), nil, "click “Bold\nItalic”", "", "") == "click “Bold Italic”" && agentQuestion(act("click", ""), nil, "click “Bold”", nil, "Notes") == nil)
     let long = String(repeating: "a", count: 900)
-    precondition(agentQuestion(act("type", long), "run this in Terminal: " + long.prefix(200), "", nil)!.hasSuffix("only the start of it: 900 characters"))
+    precondition(agentQuestion(act("type", long), "run this in Terminal: " + long.prefix(200), "", nil, "")!.hasSuffix("only the start of it: 900 characters"))
     precondition(App.byVoice(nil) && !App.byVoice(task))
     // the log
     for (text, kept) in [("open TextEdit and write hello there", "open TextEdit and write [hidden]"), ("search “my illness” in Safari", "search [hidden] in Safari"), ("say 'it’s me' to Bob's cat", "say [hidden] to Bob's cat"), ("open \"abc", "open [hidden]"),
