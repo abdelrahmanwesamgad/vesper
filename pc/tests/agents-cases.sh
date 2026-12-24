@@ -569,11 +569,14 @@ esac
 LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
 check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
 restart true false
-before=$(hits)
+# the question has a little yellow of its own (its icon, what shines through its corners): measured without a drawing
+owner say "harm mine plain"; until_ 40 'owner question'; BASE=$(owner yellow question | tr -d '\r')
+! owner question || owner cancel
+sleep 2; before=$(hits)
 owner say "harm mine"; held mine; sleep 1
 DRAWN=$(owner yellow | tr -d '\r'); go_; until_ 40 'owner question'
-OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, the owner's question $OVER"
-check "none of the drawing lies over a question of the owner's own task" 'owner question && [ "${DRAWN:-0}" -gt 20 ] && [ "${OVER:-1000}" -lt 5 ]'
+OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, the owner's question $OVER, the same question with no drawing $BASE"
+check "none of the drawing lies over a question of the owner's own task" 'owner question && [ "${DRAWN:-0}" -gt 20 ] && [ "${BASE:-1000}" -lt 1000 ] && [ "${OVER:-1000}" -le $((BASE + 2)) ]'
 ! owner question || owner cancel
 sleep 2; check "and his No holds" '[ $(hits) = $before ]'
 
