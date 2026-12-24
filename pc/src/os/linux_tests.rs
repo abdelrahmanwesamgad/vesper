@@ -161,10 +161,9 @@ fn an_app_tells_of_its_open_menu() {
     assert!(wait_until(3000, || told() == Some(true)), "GTK 3: {:?}", told());
     press("esc").unwrap();
     press("esc").unwrap();
-    // the menu of the text field, as the note at menu_shown says
+    // the menu of the text field
     press("shift+f10").unwrap();
-    sleep(ms(700));
-    println!("GTK 3 of the menu of its text field: {:?}", told());
+    assert!(wait_until(3000, || told() == Some(true)), "GTK 3, the menu of its text field: {:?}", told());
     press("esc").unwrap();
 }
 
