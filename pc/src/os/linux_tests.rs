@@ -163,12 +163,17 @@ fn an_app_that_hangs_has_not_said_that_it_has_no_tabs() {
 fn an_app_tells_of_its_open_menu() {
     let told = || ask(2000, async |conn| menu_shown(conn, &front_top(conn).await?).await);
     open("Calculator");
+    // from version 42 on it is made with GTK 4; Ubuntu 22.04 has 41, with GTK 3, which is not believed when it shows none
+    let gtk4 = ask(2000, async |conn| Some(front_top(conn).await?.gtk4)).unwrap();
+    let old = std::fs::read_to_string("/etc/os-release").is_ok_and(|s| s.contains("VERSION_ID=\"22.04\""));
+    assert_eq!(gtk4, !old);
+    let none = gtk4.then_some(false);
     press("esc").unwrap();
-    assert!(wait_until(3000, || told() == Some(false)), "GTK 4 says that none is open: {:?}", told());
+    assert!(wait_until(3000, || told() == none), "Calculator, no menu: {:?}", told());
     press("f10").unwrap();
-    assert!(wait_until(3000, || told() == Some(true)), "GTK 4: {:?}", told());
+    assert!(wait_until(3000, || told() == Some(true)), "Calculator, its menu: {:?}", told());
     press("esc").unwrap();
-    assert!(wait_until(3000, || told() == Some(false)), "GTK 4, closed again: {:?}", told());
+    assert!(wait_until(3000, || told() == none), "Calculator, closed again: {:?}", told());
     open("Mousepad");
     assert_eq!(told(), None, "GTK 3 is not believed");
     press("alt+f").unwrap();
@@ -327,7 +332,8 @@ fn chrome_shows_its_pages() {
     std::fs::write(config().join("google-chrome/First Run"), "").unwrap(); // else its terms come first
     let chrome = apps().into_iter().find(|a| a.name == "Google Chrome").expect("not among the apps");
     println!("{:?}", open_app(&chrome));
-    assert!(wait_until(20_000, || !read_screen().elements.is_empty()), "nothing can be read in {:?}", front());
+    // not of a window that another test has left there
+    assert!(wait_until(20_000, || front().app.contains("Chrome") && !read_screen().elements.is_empty()), "nothing can be read in {:?}", front());
     println!("as an app: {} elements in {:?}", read_screen().elements.len(), front());
     close();
 
