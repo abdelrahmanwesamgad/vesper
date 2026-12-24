@@ -352,13 +352,13 @@ func isRisky(_ label: String) -> Bool {
 /// Menu items that share, fill in saved passwords, record, print at once or run other programs, on top of isRisky.
 let riskyMenu = "\\b(clear|revert|share|autofill|eject|force quit|services|scripts?|install|update|restart|shut down|burn|import|record|dictation|cast|always open with|connect to server|export browsing data|close all)\\b|print$|print one copy"
 /// The rules above read English; in another language every menu item asks.
-/// "File" is a menu in Italian as well, "Help" in Dutch.
-func isEnglish(_ bar: [String]) -> Bool { !Set(["Edit", "View", "Window"]).isDisjoint(with: bar) }
-func englishMenus() -> Bool {
-    guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return true }
-    let titles = (attr(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []).map { attr($0, kAXTitleAttribute) as? String ?? "" }
-    return titles.count < 3 || isEnglish(titles)
+/// "File" is a menu in Italian as well, "Help" in Dutch, "Edit" in Indonesian and Malay.
+func isEnglish(_ bar: [String]) -> Bool { !Set(["View", "Window"]).isDisjoint(with: bar) }
+func menuTitles() -> [String] {
+    guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return [] }
+    return (attr(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []).map { attr($0, kAXTitleAttribute) as? String ?? "" }
 }
+func englishMenus() -> Bool { let titles = menuTitles(); return titles.count < 3 || isEnglish(titles) }
 /// Labels come from web pages; a line break in one could pass for a line of the prompt.
 /// The same for text whose line breaks matter: they are written as \n.
 func shown(_ s: String) -> String { s.components(separatedBy: .newlines).joined(separator: "\\n") }
@@ -522,9 +522,9 @@ func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint, agent: Bool
     }
 }
 
-/// The step for the program that asked: a menu item as findMenu tells it, and one that is clicked without its name, which only the screen has.
+/// The step for the program that asked: a menu item as findMenu tells it, and a click while a menu is open without the name, which only the screen has.
 func toldStep(_ a: Action, _ step: String, _ m: Meets) -> String {
-    if a.kind.hasPrefix("click"), m.role == "AXMenuItem" { return "click a menu item" }
+    if a.kind.hasPrefix("click"), m.role == "AXMenuItem" || m.menuOpen { return "click a menu item" }
     guard a.kind == "menu", case let (item, _, told) = findMenu(a.text, agent: true), item != nil else { return step }
     return "choose " + told
 }
@@ -868,7 +868,7 @@ func walkMenu<Item>(_ path: String, _ bar: [Item], agent: Bool, title: (Item) ->
     let names = path.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     if names.count < 2 { return (nil, "menu needs a path like “Format > Font”", path) }
     var level = bar, chosen: Item?, taken: [String] = [], told: [String] = []
-    let english = bar.map(title).contains("Edit") // "File" is a menu in Italian as well
+    let menus = bar.map(title), english = menus.contains("Edit") && !Set(["View", "Window", "Help"]).isDisjoint(with: menus) // one alone is a word of other languages too
     func secret() -> Bool { agent ? !(taken.isEmpty || (english && isHarmless(taken))) : isPrivate(taken) }
     for name in names {
         let titles = level.map(title), hidden = secret(), open = agent ? titles.map { looksLikeFile($0) ? "" : $0 } : titles // recent files can stand in the File menu itself
@@ -887,8 +887,8 @@ func walkMenu<Item>(_ path: String, _ bar: [Item], agent: Bool, title: (Item) ->
 func isPrivate(_ path: [String]) -> Bool {
     path.contains { name in ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"].contains { name.hasPrefix($0) } }
 }
-/// A file name or a path in a menu, or one of a numbered list of them: a dot with an extension, a slash, "1 " in front.
-func looksLikeFile(_ title: String) -> Bool { title.range(of: "[/\\\\]|\\.[\\p{L}\\p{N}]|^\\s*[1-9][.)]?\\s", options: .regularExpression) != nil }
+/// A file name or a path in a menu, or one of a numbered list of them: a dot with an extension, a slash, "1 " or "12: " in front.
+func looksLikeFile(_ title: String) -> Bool { title.range(of: "[/\\\\]|\\.[\\p{L}\\p{N}]|^\\s*\\p{N}+[^\\p{L}\\p{N}]", options: .regularExpression) != nil }
 /// Menus whose names an agent may be told: by their English titles, because nothing protects the private ones in another language.
 func isHarmless(_ path: [String]) -> Bool {
     ["File", "Edit", "View", "Format", "Insert", "Tools", "Help"].contains(path[0]) && !path.contains("") && !isPrivate(path)
@@ -1977,11 +1977,11 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin, agent: true) }
                     if risk == nil, m.browser, !named(at.app, browsers) { risk = stepRisk(a, step, "Safari", at.window) } // the owner's rules do not know this one
                     if risk == nil, let own = agentRisk(a, step, m) { (rule, risk) = own }
-                    let firsts = [(Rule.firstUse, firstUse(a, m)), (.firstTyping, risk == nil ? firstTyping(a, step, m) : nil)].compactMap { rule, first in first.map { (rule: rule, key: $0.key, question: $0.question) } }.filter { !agent.used.contains($0.key) }
+                    let firsts = [(Rule.firstUse, firstUse(a, m)), (.firstTyping, risk == nil ? firstTyping(a, step, m) : nil)].compactMap { rule, first in first.map { (rule: rule, key: $0.key, question: $0.question, told: $0.told) } }.filter { !agent.used.contains($0.key) }
                     func sameField() -> Bool { !keys || keyboardField().map { now in field.map { CFEqual($0, now) } ?? false } ?? (field == nil) }
                     let told = toldStep(a, step, m)
                     menuTold = told
-                    for (rule, what, forIt) in firsts.map({ first in let what = first.question + "\n\n" + inSight(m.place).prefix(200); return (first.rule, what, what) }) + [agentQuestions(a, risk, step, told, announced, m.place)].compactMap({ $0.map { (risk == nil ? .announced : rule, $0, $1) } }) {
+                    for (rule, what, forIt) in firsts.map({ first in let place = "\n\n" + inSight(m.place).prefix(200); return (first.rule, first.question + place, first.told + place) }) + [agentQuestions(a, risk, step, told, announced, m.place)].compactMap({ $0.map { (risk == nil ? .announced : rule, $0, $1) } }) {
                         log("an agent's step asks, rule: \(rule.rawValue)")
                         agent.asks = forIt
                         if !confirm(what) { cancelled = true; return false }
@@ -3036,8 +3036,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     /// The switch in Settings.
     func serveAgents(_ on: Bool) {
         agents?.stop(); agents = nil
-        guard on else { return }
         let new = Agents(folder: Agents.home, record: URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/agents.log"))
+        guard on else { _ = new.sweep(); return }
         new.ownerBusy = { self.soon { self.agent == nil && self.inUse } ?? true }
         new.take = { task in self.soon { self.take(task) } ?? false }
         new.look = screenForAgents
@@ -3340,9 +3340,9 @@ func selftest() {
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
     // private menus: the owner may name an item by its beginning; an agent only whole, and it is told nothing it did not say
     struct Menu { var title: String, items: [Menu] = [] }
-    precondition(isEnglish(["Apple", "File", "Edit"]) && !isEnglish(["Apple", "File", "Modifica", "Vista", "Finestra", "Aiuto"]) && !isEnglish(["Apple", "Archief", "Wijzig", "Weergave", "Venster", "Help"]))
+    precondition(isEnglish(["Apple", "File", "View"]) && isEnglish(["Window"]) && !isEnglish(["Apple", "File", "Edit", "Lihat", "Jendela", "Bantuan"]) && !isEnglish(["Apple", "File", "Modifica", "Vista", "Finestra", "Aiuto"]) && !isEnglish(["Apple", "Archief", "Wijzig", "Weergave", "Venster", "Help"]))
     let history = Menu(title: "History", items: ["PRIVATE One", "Same", "Same", "Mail…"].map { Menu(title: $0) } + [Menu(title: "PRIVATE Day", items: [Menu(title: "PRIVATE Page")]), Menu(title: "Known", items: [Menu(title: "PRIVATE Page")])])
-    let bar = [Menu(title: "File", items: [Menu(title: "Open Recent", items: [Menu(title: "PRIVATE.txt")]), Menu(title: "Export as PDF…")]), Menu(title: "Edit"), history]
+    let bar = [Menu(title: "File", items: [Menu(title: "Open Recent", items: [Menu(title: "PRIVATE.txt")]), Menu(title: "Export as PDF…")]), Menu(title: "Edit"), Menu(title: "View"), history]
     func choose(_ path: String, agent: Bool, in menus: [Menu]? = nil) -> (item: Menu?, note: String, told: String) { walkMenu(path, menus ?? bar, agent: agent, title: \.title, items: \.items) }
     for (path, note) in [("History > PRIVATE O", "History > PRIVATE One"), ("File > Open Rec > PRIVATE", "File > Open Recent > PRIVATE.txt"), ("History > PRIVATE D > PRIVATE", "History > PRIVATE Day > PRIVATE Page"), ("History > Same", "History > Same")] { precondition(choose(path, agent: false).item != nil && choose(path, agent: false).note == note, path) }
     for (path, parent) in [("History > P", "History"), ("History > Same", "History"), ("History > None", "History"), ("File > Open Rec > P", "File > Open Recent"), ("Hist > Known > P", "History > Known")] {
@@ -3351,25 +3351,27 @@ func selftest() {
     }
     precondition(!choose("History > Known", agent: true).note.contains("PRIVATE") && choose("Hist > mail", agent: true).item?.title == "Mail…" && choose("History > PRIVATE One", agent: true).item != nil && choose("File > Exp", agent: true).item?.title == "Export as PDF…")
     // in another language no menu is known as harmless: whole names only, nothing is listed, and the program hears its own words. "File" alone makes no English menu
-    let abroad = ["Verlauf", "File", ""].map { Menu(title: $0, items: [Menu(title: "Private Bank: \"a\"…"), Menu(title: "Twice"), Menu(title: "twice…"), Menu(title: "PRIVATE Day", items: [Menu(title: "PRIVATE Page")])]) } + [Menu(title: "Bearbeiten")]
+    let abroad = ["Verlauf", "File", ""].map { Menu(title: $0, items: [Menu(title: "Private Bank: \"a\"…"), Menu(title: "Twice"), Menu(title: "twice…"), Menu(title: "PRIVATE Day", items: [Menu(title: "PRIVATE Page")])]) } + [Menu(title: "Edit"), Menu(title: "Lihat")] // "Edit" alone makes none either
     for menu in ["Verlauf", "File"] {
         let found = choose("\(menu) > private bank: \"a\"", agent: true, in: abroad)
         precondition(found.item != nil && found.note == "\(menu) > Private Bank: \"a\"…" && found.told == "\(menu) > private bank: \"a\"", found.told)
         let press = Action(kind: "menu", target: 0, text: "", x: 0, y: 0), asked = agentQuestions(press, "choose \(found.note) in Safari", "choose " + found.note, "choose " + found.told, nil, "Safari")!
         precondition(asked.0.contains("Private Bank: \"a\"…") && !asked.1.contains("Private") && asked.1.contains("private bank") && stepNote(press, (true, "chose " + found.note), agent: true, told: "choose " + found.told) == "chose " + found.told)
+        precondition(!agentQuestions(press, nil, "choose " + found.note, "choose " + found.told, "open Private Bank", "Safari")!.1.contains("Private"))
         for name in ["Private", "private bank a", "Twice", "None"] { let (item, note, _) = choose("\(menu) > \(name)", agent: true, in: abroad); precondition(item == nil && note == "no “\(name)” in \(menu)", note) }
         precondition(choose("\(menu) > private day", agent: true, in: abroad).note == "“\(menu) > PRIVATE Day” is a menu" && choose("\(menu) > Private B", agent: false, in: abroad).item != nil)
     }
     // recent files in a harmless menu: not listed, whole names only; a name that was not whole stays as the agent wrote it
-    let recent = [Menu(title: "File", items: ["Open…", "PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "Save As...", "Close"].map { Menu(title: $0) }), Menu(title: "Edit")]
+    let recent = [Menu(title: "File", items: ["Open…", "PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "Save As...", "Close"].map { Menu(title: $0) }), Menu(title: "Edit"), Menu(title: "Help")]
     for name in ["PRIV", "1", "~", "None"] { let (item, note, _) = choose("File > \(name)", agent: true, in: recent); precondition(item == nil && note == "no “\(name)” in File; there is: Open…, Save As..., Close", note) }
     precondition(choose("File > private.txt", agent: true, in: recent).note == "File > PRIVATE.txt" && choose("File > PRIV", agent: false, in: recent).item != nil)
     precondition(choose("File", agent: true, in: recent).item == nil && choose("Fi > sav", agent: true, in: recent).told == "Fi > sav" && choose("Fi > sav", agent: true, in: recent).note == "File > Save As..." && choose("File > save as", agent: true, in: recent).told == "File > Save As...")
-    precondition(["a.txt", "x\\y", "/etc", "9 a", "2. a"].allSatisfy(looksLikeFile) && !["Save As...", "Export…", "Font", "10 Lines", "Find...", ""].contains(where: looksLikeFile))
+    precondition(["a.txt", "x\\y", "/etc", "9 a", "2. a", "10 Budget", "1: Budget", "12. Budget", "3-Budget"].allSatisfy(looksLikeFile) && !["Save As...", "Export…", "Font", "2D Lines", "Find...", ""].contains(where: looksLikeFile))
     let item = Action(kind: "click", target: 0, text: "", x: 0, y: 0), shows = "click “PRIVATE.txt”"
     var inOpen = Meets()
     inOpen.role = "AXMenuItem"
     let words = toldStep(item, shows, inOpen), both = agentQuestions(item, shows + " in Preview", shows, words, "Open PRIVATE.txt", "Preview")!
+    precondition(["click", "click_xy"].allSatisfy { kind in var open = Meets(); open.menuOpen = true; return toldStep(Action(kind: kind, target: 0, text: "", x: 0, y: 0), shows, open) == words })
     precondition(toldStep(item, shows, Meets()) == shows && both.0.contains("PRIVATE") && both.1 == "click a menu item in Preview\n\nPreview" && stepNote(item, (true, "clicked PRIVATE.txt"), agent: true, told: words) == "clicked a menu item")
     precondition(choose("File > Exp", agent: true).told == "File > Exp" && choose("File > None", agent: true).note.contains("there is: Open Recent") && !isHarmless(["Tools", ""]) && !isHarmless(["File", "Open Recent"]) && !isHarmless(["Window"]) && isHarmless(["Format", "Font"]))
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
