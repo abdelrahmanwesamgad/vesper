@@ -1,10 +1,11 @@
 //! What an agent's step needs the owner's yes for, on top of risk.rs. Asking is the default: only what is listed here as
 //! harmless goes through. Plain functions of what was seen; the owner's own tasks never come here.
 use crate::action::Action;
-use crate::os::{Focus, Front, Part, Target};
+use crate::os::{Focus, Front, Part, Target, Written};
 use crate::risk::{self, ALT, CTRL, SHIFT, SUPER, named, parse_key};
 use regex::Regex;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 /// Free: only the risky steps ask. Once: one question per task. Each: every step asks.
@@ -46,11 +47,17 @@ const POWERFUL: &[&str] = &["code", "vscodium", "codium", "cursor", "windsurf", 
     "wallet", "exodus", "electrum", "ledger", "trezor", "metamask", "bitcoin", "bitcoin-qt", "monero", "wasabi", "sparrow", "atomic", "daedalus", "phantom",
     "rufus", "ventoy", "etcher", "gparted", "partitionmanager", "gnome-disks", "disks", "rpi-imager", "imager", "popsicle", "mediawriter", "usb-creator-gtk", "usb-creator-kde", "win32diskimager", "diskpart",
     "mamp", "xampp", "wamp", "wampmanager", "wampserver", "laragon", "orbstack", "podman", "podman-desktop", "rancher", "rancher-desktop",
+    "st", "wave", "rio", "apps", "nova", "utm", "gnome-software", "discover", "plasma-discover", "winstore.app", "microsoft store", "app store", "software",
     "gnome-shell", "plasmashell", "xfce4-panel", "xfdesktop", "msiexec", "setup"];
 /// And parts of names.
 #[rustfmt::skip]
 const POWERFUL_PARTS: &[&str] = &["terminal", "powershell", "visual studio", "visual-studio", "jetbrains", "android studio", "sublime", "jupyter", "script", "sql", "mongodb", "database", "claude", "chatgpt", "openai", "codex", "antigravity", "copilot", "ollama", "lm studio", "lmstudio", "lm-studio",
-    "remote desktop", "vnc", "virtualbox", "vmware", "qemu", "docker", "wallet", "etcher", "launcher", "run dialog", "xdg-desktop-portal"];
+    "remote desktop", "vnc", "virtualbox", "vmware", "qemu", "docker", "wallet", "etcher", "launcher", "run dialog",
+    "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm", "tabby", "termius", "ssh", "spotlight", "raycast", "alfred", "launch", "quicksilver", "missioncontrol", "siri", "shortcuts", "automator", "keyboardmaestro", "bettertouchtool", "hammerspoon", "macro", "clicker",
+    "vscode", "vscodium", "xcode", "panic.nova", "bbedit", "textmate", "coteditor", "eclipse", "netbeans", "emacs", "arduino", "rstudio", "godot", "unity", "blender", "roblox", "playground", "instruments", "sequel", "tableplus", "dbeaver", "postico", "pgadmin", "redis",
+    "anthropic", "cursor", "todesktop", "windsurf", "gemini", "perplexity", "grok", "mistral", "deepseek", "teamviewer", "anydesk", "rustdesk", "screensharing", "remotedesktop", "parsec", "nomachine", "parallels", "cyberduck", "filezilla", "transmit", "forklift", "path finder", "commander", "doublecmd", "totalcmd",
+    "exodus", "binance", "coinbase", "metamask", "ledger", "trezor", "electrum", "monero", "bitcoin", "ethereum", "unstoppable", "imager", "ventoy", "diskmaker", "mamp", "xampp", "orbstack", "podman", "rancher", "kiro", "trae", "voideditor", "positron", "mathematica", "wolfram", "matlab",
+    "devin", "postman", "gitkraken", "waveterm", "contour", "cool-retro-term", "black box", "blackbox", "karabiner", "streamdeck", "stream deck", "xdg-desktop-portal"];
 
 /// "/usr/bin/gedit" and "C:\Windows\notepad.exe" as "gedit" and "notepad".
 pub fn stem(program: &str) -> String {
@@ -113,7 +120,8 @@ pub struct Meets {
     /// The host of the page, and of the address this step leads to, is out on the internet.
     pub page_out: bool,
     pub goal_out: bool,
-    /// Something is selected that this task did not write into this field, or nothing tells.
+    /// Something is selected that this task did not write into this field, or nothing tells; also when the last key selected
+    /// something and the app says that nothing is selected.
     pub foreign: bool,
     /// What a delete key or undo reaches there is of this task alone.
     pub only_own: bool,
@@ -139,11 +147,16 @@ impl Meets {
             _ => String::new(),
         };
         let frame = self.target.frame.as_deref().map(named_by).filter(|f| *f != site).unwrap_or_default();
-        let all = [first(self.place(), 60), first(&site, 100), first(&frame, 100)];
+        let all = [first(self.place(), 60), end_of(&site), end_of(&frame)];
         all.iter().filter(|p| !p.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
     }
 }
 
+/// Whose a host is stands at its end.
+pub fn end_of(host: &str) -> String {
+    let n = host.chars().count();
+    if n > 100 { format!("…{}", host.chars().skip(n - 100).collect::<String>()) } else { host.into() }
+}
 fn named_by(address: &str) -> String {
     host_of(address).filter(|h| !h.is_empty()).unwrap_or_else(|| first(address, 60))
 }
@@ -355,7 +368,7 @@ fn edits(a: &Action) -> bool {
     }
 }
 /// Takes text away: the last sign, the selection, or whatever was done last.
-fn removes(a: &Action) -> bool {
+pub fn removes(a: &Action) -> bool {
     static NAMES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(undo|redo|cut|delete|clear|erase|remove)\b"));
     match a.kind.as_str() {
         "menu" => NAMES.is_match(&a.text),
@@ -367,7 +380,34 @@ fn removes(a: &Action) -> bool {
         _ => false,
     }
 }
-fn closes(a: &Action) -> bool {
+/// It goes back to anything that was there before.
+pub fn undoes(a: &Action) -> bool {
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(undo|redo)\b"));
+    match a.kind.as_str() {
+        "menu" => NAMES.is_match(&a.text),
+        "key" => matches!(parse_key(&a.text), Some(("y" | "z", held)) if held & CTRL != 0),
+        _ => false,
+    }
+}
+/// The keys and the menu item that select, and those that leave a selection as it is.
+pub fn selects(a: &Action, before: bool) -> bool {
+    match a.kind.as_str() {
+        "menu" => a.text.to_lowercase().contains("select"),
+        "key" => match parse_key(&a.text) {
+            Some(("a", held)) => held & CTRL != 0,
+            Some(("left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown", held)) => held & SHIFT != 0,
+            Some(("c" | "b" | "i" | "u", CTRL)) => before,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+/// Closes one tab, not the window with all of them.
+pub fn closes_a_tab(a: &Action) -> bool {
+    static MORE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(window|all|others?|tabs|left|right|quit|exit)\b"));
+    a.kind == "key" || !MORE.is_match(&a.text)
+}
+pub fn closes(a: &Action) -> bool {
     static NAMES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(close|quit|exit)\b"));
     match a.kind.as_str() {
         "menu" => NAMES.is_match(&a.text),
@@ -375,12 +415,12 @@ fn closes(a: &Action) -> bool {
         _ => false,
     }
 }
-/// The command for a new document, whose title is often selected.
+/// The command for a new document, whose title is often selected, or a new tab.
 pub fn makes_new(a: &Action) -> bool {
     static NEW: LazyLock<Regex> = LazyLock::new(|| regex(r"^File > New\b"));
     match a.kind.as_str() {
         "menu" => NEW.is_match(&a.text),
-        "key" => parse_key(&a.text) == Some(("n", CTRL)),
+        "key" => matches!(parse_key(&a.text), Some(("n" | "t", CTRL))),
         _ => false,
     }
 }
@@ -395,17 +435,109 @@ fn replaces(a: &Action, focus: &Focus) -> bool {
         "type" => true,
         "menu" => !HARMLESS.is_match(&a.text),
         "key" => match parse_key(&a.text) {
-            Some(("tab", held)) if held & CTRL == 0 => focus.role == "TextArea",
+            // in a field of one line it goes to the next one
+            Some(("tab", held)) if held & CTRL == 0 => focus.writing && !matches!(focus.role.as_str(), "TextField" | "ComboBox"),
             Some((key, held)) if held & CTRL != 0 => matches!(key, "x" | "v" | "backspace" | "delete" | "del" | "return"),
             _ => !moves(&a.text),
         },
         _ => false,
     }
 }
-/// Whether the task typed this itself, however the app breaks its lines.
-pub fn is_own(selected: &str, wrote: &str) -> bool {
+/// Whether what was typed is there, however the app breaks its lines.
+pub fn shows(typed: &str, all: &str) -> bool {
     let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    plain(wrote).contains(&plain(selected))
+    plain(all).contains(&plain(typed))
+}
+
+// What a task typed into a field is known by its place there, not by its words: the owner may have written the same ones.
+// The same as ownPlaces, isOwn, reach and pieces in AgentRules.swift.
+
+/// Which letters of a text the task typed, and the pieces that are not to be found: one that is there more often than it was
+/// typed may be the owner's.
+fn own_places(pieces: &[String], text: &[char]) -> (Vec<bool>, Vec<String>) {
+    let mut times = std::collections::BTreeMap::new();
+    for p in pieces.iter().filter(|p| !p.is_empty()) {
+        *times.entry((std::cmp::Reverse(p.chars().count()), p)).or_insert(0usize) += 1;
+    }
+    let (mut own, mut lost) = (vec![false; text.len()], vec![]);
+    for ((_, piece), times) in times {
+        let letters: Vec<char> = piece.chars().collect();
+        let mut found = vec![];
+        for (at, there) in text.windows(letters.len()).enumerate() {
+            if there == letters && own[at..at + letters.len()].contains(&false) {
+                found.push(at);
+                if found.len() > times {
+                    break;
+                }
+            }
+        }
+        if found.is_empty() || found.len() > times {
+            lost.extend(std::iter::repeat_n(piece.clone(), times));
+        } else {
+            found.iter().for_each(|at| own[*at..at + letters.len()].fill(true));
+        }
+    }
+    (own, lost)
+}
+/// Also what stands for a picture or another object.
+fn blank(c: char) -> bool {
+    c == '\u{fffc}' || c.is_whitespace()
+}
+/// Whether the task typed all that lies there. Spaces around that do not count, but only blanks are never its own: a picture
+/// looks like that.
+pub fn is_own(there: Range<usize>, w: &Written, pieces: &[String]) -> bool {
+    let own = own_places(pieces, &w.text).0;
+    let words = there.clone().any(|i| own[i] && !blank(w.text[i])) && there.clone().all(|i| w.text[i] != '\u{fffc}' && (own[i] || blank(w.text[i])));
+    words || (w.from == w.to && there.clone().all(|i| own[i]))
+}
+/// What a step that takes text away can change, rather too much than too little.
+pub fn reach(a: &Action, w: &Written) -> Range<usize> {
+    let all = 0..w.text.len();
+    let Some((key, held)) = (if a.kind == "key" { parse_key(&a.text) } else { None }) else {
+        return if undoes(a) || w.from == w.to { all } else { w.from..w.to };
+    };
+    if undoes(a) {
+        return all;
+    }
+    if w.from < w.to {
+        return w.from..w.to;
+    }
+    let (back, at) = (key == "backspace", w.from);
+    let next = |i: usize| if back { i.checked_sub(1).map(|i| w.text[i]) } else { w.text.get(i).copied() };
+    let step = |i: usize| if back { i - 1 } else { i + 1 };
+    let go = |mut i: usize, on: fn(char) -> bool| {
+        while next(i).is_some_and(on) {
+            i = step(i);
+        }
+        i
+    };
+    let to = match (key, held) {
+        ("backspace" | "delete" | "del", _) if next(at).is_none() => at,
+        ("backspace", 0 | SHIFT) | ("delete" | "del", 0) if next(at).is_some_and(|c| c.is_ascii()) => step(at),
+        // a sign can have several parts
+        ("backspace", 0 | SHIFT | CTRL) | ("delete" | "del", 0 | CTRL) => go(go(at, |c| !c.is_alphanumeric()), |c| !blank(c)),
+        _ => return all,
+    };
+    to.min(at)..to.max(at)
+}
+/// The pieces after something was taken out of the text, and something typed there.
+pub fn pieces_after(before: &[String], w: &Written, gone: Range<usize>, typed: &str) -> Vec<String> {
+    let (own, mut all) = own_places(before, &w.text);
+    let mut now = String::new();
+    for i in 0..=w.text.len() {
+        if i == gone.start {
+            now += typed;
+        }
+        if gone.contains(&i) {
+            continue;
+        }
+        if i < w.text.len() && own[i] {
+            now.push(w.text[i]);
+        } else if !now.is_empty() {
+            all.push(std::mem::take(&mut now));
+        }
+    }
+    all
 }
 /// The host for the question of the first change on a site, outside a search field.
 pub fn first_change(a: &Action, m: &Meets) -> Option<String> {
@@ -443,7 +575,8 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     let harmless = match &m.target.part {
         _ if !browser => true,
         Part::Around => true,
-        Part::Page(address) => m.page_out && harmless_page(address) && m.target.frame.as_deref().is_none_or(harmless_page),
+        // about:blank can be a window that a page has opened and filled
+        Part::Page(address) => m.page_out && harmless_page(address) && host_of(address).is_some() && m.target.frame.as_deref().is_none_or(harmless_page),
         Part::Unknown => false,
     };
     if !harmless && !matches!(key, Some(("l" | "t", CTRL))) {
@@ -515,8 +648,10 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
             let Some(value) = &m.value else { return ask() };
             return leads(value, m.goal_out).then(|| format!("open {}", first(value, 300)));
         }
-    } else if presses && (role == "MenuItem" || FILES.is_match(label) || PROGRAM.is_match(label)) {
+    } else if presses && (role == "MenuItem" || (click && role.is_empty()) || FILES.is_match(label) || PROGRAM.is_match(label)) {
         return ask();
+    } else if presses && let Some(to) = &m.target.link {
+        return if to.is_empty() || is_button(to, "") { ask() } else { leads(to, m.goal_out).then(|| format!("open {}", first(to, 300))) };
     }
     // no window tells which folder of the disk it shows, and a mounted one can have any name
     if (files && click) || (presses && PASTES.is_match(label) && !m.own_copy) {
@@ -574,6 +709,35 @@ mod tests {
             ("Command Prompt", r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe", Each), ("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", Each), ("Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy!x", Each), ("Tool", "/usr/bin/bash", Each),
         ] {
             assert_eq!(trust_to_open(name, id), kind, "{name} {id}");
+        }
+    }
+
+    #[test]
+    fn its_own_letters() {
+        let at = |text: &str, from: usize, to: usize| Written { text: text.chars().collect(), from, to };
+        let all = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let own = |w: &Written, pieces: &[&str]| is_own(w.from..w.to, w, &all(pieces));
+        assert!(own(&at("his tidy up", 4, 11), &["tidy up"]) && !own(&at("his tidy up", 3, 3 + 1), &["tidy up"]) && !own(&at("his tidy up", 0, 11), &["tidy up"]));
+        assert!(!own(&at("milk milk", 5, 9), &["milk"]) && own(&at("milk milk", 5, 9), &["milk", "milk"]), "once more than it was typed");
+        assert!(own(&at("a b", 0, 3), &["a", "b"]) && !own(&at("a\u{fffc}b", 0, 3), &["a", "b"]));
+        let gone = |k: &str, w: &Written| reach(&Action::new("key", k), w);
+        for (k, text, from, there) in [("backspace", "one two", 7, 6..7), ("ctrl+backspace", "one two", 7, 4..7), ("ctrl+delete", "one two", 0, 0..3), ("delete", "one", 3, 3..3), ("shift+delete", "one two", 2, 0..7), ("ctrl+x", "one", 1, 0..3), ("ctrl+z", "one", 3, 0..3), ("backspace", "a \u{1f468}\u{200d}\u{1f469}", 5, 1..5)] {
+            let there = if there == (1..5) { 0..5 } else { there };
+            assert_eq!(gone(k, &at(text, from, from)), there, "{k} {text}");
+        }
+        assert_eq!((gone("backspace", &at("one two", 1, 3)), gone("ctrl+z", &at("one two", 1, 3))), (1..3, 0..7));
+        assert_eq!(pieces_after(&all(&["tidy up"]), &at("x tidy up", 9, 9), 8..9, ""), ["tidy u"]);
+        assert_eq!(pieces_after(&all(&["Mlk"]), &at("Mlk", 1, 2), 1..2, "il"), ["Milk"]);
+        assert_eq!(pieces_after(&all(&["Milk"]), &at("his Milk", 0, 0), 0..0, "Oh "), ["Oh ", "Milk"]);
+    }
+
+    #[test]
+    fn names_of_the_common_list() {
+        for name in ["iTerm2", "Warp", "Termius", "Raycast", "Xcode", "Nova", "BBEdit", "Sequel Ace", "Postico", "Parallels Desktop", "Cyberduck", "Path Finder", "Total Commander", "Binance", "Coinbase", "Unstoppable", "UTM", "st", "Rio", "Black Box", "Contour", "cool-retro-term", "Wave", "waveterm", "Devin", "Postman", "GitKraken", "Stream Deck", "Karabiner-Elements", "Microsoft Store"] {
+            assert_eq!(trust(&front(name, "/usr/bin/x")), Trust::Each, "{name}");
+        }
+        for name in ["st", "blackbox", "contour", "cool-retro-term", "waveterm", "wezterm-gui", "totalcmd64", "gnome-software"] {
+            assert_eq!(trust(&front("Tool", &format!("/usr/bin/{name}"))), Trust::Each, "{name}");
         }
     }
 
@@ -652,13 +816,13 @@ mod tests {
         };
         let at = |front: Front, focus: &Focus| Meets { front, focus: focus.clone(), ..Default::default() };
         // the free apps are free
-        assert!(!ask("type", "hello\nyou", at(editor(), &text)) && !ask("key", "ctrl+a", at(editor(), &text)) && !ask("click", "Bold", at(editor(), &text)) && !ask("scroll", "down", at(editor(), &text)));
+        assert!(!ask("type", "hello\nyou", at(editor(), &text)) && !ask("key", "ctrl+a", at(editor(), &text)) && !ask("click", "Bold", Meets { target: role("Button", &Meets::default()), ..at(editor(), &text) }) && ask("click", "Bold", at(editor(), &text)) && !ask("scroll", "down", at(editor(), &text)));
         for (path, asks) in [("Edit > Copy", false), ("Edit > Select All", false), ("Format > Font…", false), ("File > New", false), ("File > Open…", true), ("File > Save", true), ("File > Print…", true), ("Edit > Paste", true), ("Edit > Preferences", true), ("Tools > External Tools", true), ("Bearbeiten > Kopieren", true), ("Copy", true)] {
             assert_eq!(ask("menu", path, at(editor(), &text)), asks, "{path}");
         }
         assert!(!ask("menu", "Edit > Paste", Meets { own_copy: true, ..at(editor(), &text) }));
         for label in ["Open", "Save", "Print…", "Speichern", "Открыть", "حفظ", "Paste", "setup.exe"] {
-            assert!(ask("click", label, at(editor(), &text)), "{label}");
+            assert!(ask("click", label, Meets { target: role("Button", &Meets::default()), ..at(editor(), &text) }), "{label}");
         }
         assert!(ask("click", "Word Wrap", Meets { target: role("MenuItem", &Meets::default()), ..at(editor(), &text) }) && ask("key", "s", at(editor(), &on("MenuItem", "File"))));
         assert!(ask("key", "return", at(editor(), &on("Button", "Save"))) && !ask("key", "return", at(editor(), &on("Button", "Bold"))));
@@ -675,7 +839,7 @@ mod tests {
             assert!(ask(kind, words, Meets { foreign: true, ..at(editor(), &text) }), "{kind} {words}");
         }
         assert!(!ask("key", "ctrl+c", Meets { foreign: true, ..at(editor(), &text) }) && !ask("key", "left", chosen) && !ask("type", "x", Meets { foreign: true, target: part(Part::Around), ..at(chrome(), &one) }));
-        assert!(is_own("b\n  c", "a b c d") && !is_own("b d", "a b c d"));
+        assert!(shows("b\n  c", "a b c d") && !shows("b d", "a b c d"));
         for (words, asks) in [("Edit > Transformations > Make Upper Case", true), ("Format > Font", true), ("Edit > Paste", true), ("Edit > Copy", false), ("Edit > Find", false), ("View > Zoom", false)] {
             assert_eq!(ask("menu", words, Meets { foreign: true, own_copy: true, ..at(editor(), &text) }), asks, "{words}");
         }
@@ -742,7 +906,7 @@ mod tests {
         for (kind, words) in [("type", "javascript"), ("key", "ctrl+a"), ("key", "backspace"), ("key", "left"), ("key", "ctrl+c")] {
             assert!(!ask(kind, words, around(&one)), "{kind} {words} in the address bar");
         }
-        assert!(!ask("key", "down", Meets { target: part(Part::Page("chrome://newtab/".into())), ..page(&text) }) && !ask("scroll", "down", page(&text)));
+        assert!(ask("key", "down", Meets { target: part(Part::Page("chrome://newtab/".into())), ..page(&text) }) && !ask("scroll", "down", page(&text)));
 
         // files, and everything that opens something
         let files = || front("Files", "/usr/bin/nautilus");
