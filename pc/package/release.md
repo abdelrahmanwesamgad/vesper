@@ -5,7 +5,7 @@
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
 **New in 0.4.10**
-- Vesper asks before it presses "Call" or "Accept", in all twelve languages. Before, it asked for sending, deleting and paying, but not for these.
+- Vesper asks before many more buttons, in all twelve languages: "Call", "Accept", "Sign", "Start free trial", "Upgrade", "Invite", "Block", "Leave group", "Close account", "Book now", and order buttons in French, Spanish, Italian, Turkish and Arabic that it did not know.
 - Dutch, Polish and Ukrainian: better texts, more ways to say the short commands, and more buttons that pay, send or delete ask first. Words that people also say without giving permission ("jasne", "дозвольте") no longer count as yes.
 - Dutch, Polish and Ukrainian: a few short commands are understood that speech recognition writes with a wrong letter.
 

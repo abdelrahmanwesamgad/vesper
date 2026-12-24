@@ -394,8 +394,9 @@ fn calls_somebody(label: &str) -> bool {
     let words: Vec<&str> = low.split_whitespace().skip_while(|w| matches!(*w, "video" | "voice" | "audio")).collect();
     words.len() > 1 && words[0] == "call" && !NOUNS.split('|').any(|n| n == words[1])
 }
-/// Calls and contracts, only when it is all the button says: "Call", not "Call log"; "Accept", not "Accept all cookies".
-/// Left out: "Aceptar" is OK in Spanish, "Ara" is Search in Turkish, "Ligar" is Turn on in Portuguese.
+/// Calls, contracts, trials that cost money later, blocking and the like, only when it is all the button says: "Call", not "Call log"; "Accept", not "Accept all cookies".
+/// Left out: "Aceptar" is OK in Spanish, "Ara" is Search in Turkish, "Ligar" is Turn on in Portuguese,
+/// "Recharger" is Reload in French, "İptal et" is Cancel in Turkish.
 fn risky_whole_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -413,6 +414,18 @@ fn risky_whole_re() -> &'static Regex {
             r"(за|пере)телефонувати|подзвонити|(відео|аудіо)дзвінок|прийняти|приймаю|погоджуюся|погоджуюсь",
             r"اتصل( الآن)?|مكالمة( (صوتية|مرئية|فيديو))?|قبول|أقبل|أوافق",
             r"(r?appeler|llamar a|(ri)?chiama|(по|пере)звонить|bel|zadzwoń do|(за|пере)телефонувати|подзвонити) \S.*|اتصل ب\S.*|.*\S (anrufen|bellen)",
+            r"(start|begin|try)( (my|your))? (free )?trial|start for free|upgrade( now| plan| to (pro|premium|plus))?|(e-?)?sign( now| document)?|invite( (people|friends|members|to .+))?|block( (user|contact|sender|.+ and report))?|report( (spam|abuse|user|post|message|and block))|deactivate( account)?|close account|leave (group|channel|server|team|chat|meeting and .+)|book( now)?|revoke( access)?|top up|renew( now)?|rent( now)?",
+            r"(jetzt )?kostenlos testen|probeabo starten|testphase starten|upgraden|auf (pro|premium|plus) upgraden|unterschreiben|unterzeichnen|signieren|einladen|(.+ )?blockieren|spam melden|konto (schließen|deaktivieren)|(gruppe|kanal|server|team|chat) verlassen|(jetzt )?buchen|jetzt reservieren|auszahlen|widerrufen|zugriff entziehen|einreichen|kommentieren|guthaben aufladen|verlängern",
+            r"passer (la )?commande|(commencer|démarrer) l['’]essai( gratuit)?|essayer gratuitement|passer à (premium|pro|plus|la version .+)|signer|inviter( .+)?|bloquer( .+)?|signaler( .+)?|(fermer|désactiver) (le|mon) compte|quitter (le|la) (groupe|canal|serveur|discussion)|réserver( maintenant)?|révoquer( .+)?|soumettre|commenter|recharger (le|mon) compte|renouveler",
+            r"(realizar|hacer|tramitar) (el )?pedido|(iniciar|empezar) (la )?prueba( gratuita| gratis)?|probar gratis|mejorar (el )?plan|(hazte|pasar a|pásate a) (premium|pro|plus)|firmar|invitar( a .+)?|bloquear( a .+)?|denunciar( .+)?|(cerrar|desactivar) (la )?cuenta|(salir del|abandonar el) (grupo|canal|chat)|reservar( ahora)?|retirar (dinero|fondos|saldo)|revocar( .+)?|presentar|comentar|recargar saldo|renovar( ahora)?",
+            r"(effettua|conferma|completa) (l['’])?ordine|(inizia|avvia) (la )?prova( gratuita)?|prova gratis|passa a (premium|pro|plus)|firma( ora)?|invita( .+)?|blocca( .+)?|segnala( .+)?|(chiudi|disattiva) (l['’])?account|(abbandona|esci dal) (il )?(gruppo|canale)|prenota( ora)?|preleva|revoca( .+)?|commenta|ricarica (saldo|credito|conto)|rinnova( ora)?",
+            r"(iniciar|começar) (o )?(teste|período de teste)( grátis| gratuito)?|testar grátis|(fazer|faça) upgrade|(seja|assine o) (premium|pro|plus)|convidar( .+)?|bloquear( .+)?|denunciar( .+)?|(encerrar|desativar|fechar) (a )?conta|sair do (grupo|canal)|reservar( agora)?|sacar|resgatar|revogar( .+)?|comentar|recarregar saldo|renovar( agora)?",
+            r"начать (бесплатный )?пробный период|попробовать бесплатно|улучшить (план|тариф)|перейти на (premium|pro|plus|премиум)|подписать( документ)?|пригласить( .+)?|заблокировать( .+)?|пожаловаться( .+)?|закрыть сч[её]т|(деактивировать|закрыть) (аккаунт|уч[её]тную запись)|(покинуть|выйти из) (группу|группы|чата|канала)|вывести (деньги|средства)|отозвать( .+)?|(про)?комментировать|пополнить( .+)?|продлить( .+)?",
+            r"siparişi (tamamla|onayla|ver)|(ücretsiz )?denemeyi başlat|ücretsiz dene|(planı )?yükselt|(premium|pro|plus)['’]?[ay]a geç|imzala|davet et|.+ davet et|engelle|(kişiyi|kullanıcıyı) engelle|şikayet et|hesabı (kapat|devre dışı bırak)|(gruptan|kanaldan) (çık|ayrıl)|rezervasyon yap|para (çek|yükle)|bakiye yükle|erişimi iptal et|yorum yap|yenile ve öde",
+            r"إتمام (الطلب|الشراء)|تأكيد الطلب|(ابدأ|بدء) (الفترة|النسخة) التجريبية|جر[ّ]?ب مجان[اً]+|ترقية( .+)?|توقيع|وق[ّ]?ع|دعوة( .+)?|حظر( .+)?|إبلاغ( .+)?|الإبلاغ عن .+|إغلاق الحساب|تعطيل الحساب|مغادرة( .+)?|احجز( الآن)?|حجز|سحب (الأموال|الرصيد|المبلغ)|إبطال( .+)?|تعليق|شحن الرصيد|تجديد( .+)?",
+            r"(gratis )?proefperiode starten|(start )?gratis (proefperiode|proberen)|probeer gratis|upgraden( naar .+)?|(onder)?tekenen|onderteken|uitnodigen|.+ uitnodigen|blokkeren|blokkeer( .+)?|.+ blokkeren|rapporteren|rapporteer( .+)?|account (sluiten|deactiveren)|(groep|kanaal|server|chat) verlaten|geld opnemen|(saldo )?opwaarderen|intrekken|verlengen|huren|huur nu",
+            r"rozpocznij (bezpłatny |darmowy )?okres próbny|wypróbuj (za darmo|bezpłatnie)|ulepsz( .+)?|przejdź na (premium|pro|plus)|podpisz( .+)?|zaproś( .+)?|zablokuj( .+)?|dezaktywuj( .+)?|opuść (grupę|kanał|serwer|czat)|cofnij (dostęp|zgodę)|odnów( .+)?",
+            r"почати (безкоштовний |безплатний )?пробний період|спробувати безкоштовно|покращити план|перейти на (premium|pro|plus|преміум)|підписати( .+)?|запросити( .+)?|заблокувати( .+)?|поскаржитис[яь]( .+)?|(закрити|деактивувати) (рахунок|обліковий запис|акаунт)|(покинути|вийти з) (групу|групи|чату|каналу)|вивести (гроші|кошти)|відкликати( .+)?|(про)?коментувати|подовжити( .+)?",
         ]
         .join("|");
         Regex::new(&format!(r"(?i)^\s*({pattern})[\s.…!]*$")).unwrap()
@@ -887,10 +900,10 @@ mod tests {
         assert!(!is_risky("All Clear"));
         assert!(!is_risky("Running shoes"));
         assert!(!is_risky("Forward"));
-        for label in ["Call", "Video call", "Accept", "I agree", "Anrufen", "Zustimmen", "Appeler", "J’accepte", "Llamar", "Videochamada", "Accetta", "Позвонить", "Принять", "Kabul et", "Bellen", "Zadzwoń", "Прийняти", "اتصل", "قبول", "Call Anna", "Video call Mom", "Call +1 555 0100", "Anna anrufen", "Appeler Anna", "Llamar a Ana", "Chiama Anna", "Позвонить Анне", "Bel Anna", "Zadzwoń do Anny", "اتصل بأحمد"] {
+        for label in ["Call", "Video call", "Accept", "I agree", "Anrufen", "Zustimmen", "Appeler", "J’accepte", "Llamar", "Videochamada", "Accetta", "Позвонить", "Принять", "Kabul et", "Bellen", "Zadzwoń", "Прийняти", "اتصل", "قبول", "Call Anna", "Video call Mom", "Call +1 555 0100", "Anna anrufen", "Appeler Anna", "Llamar a Ana", "Chiama Anna", "Позвонить Анне", "Bel Anna", "Zadzwoń do Anny", "اتصل بأحمد", "Start free trial", "Upgrade", "Sign", "Leave group", "Passer la commande", "Realizar pedido", "Effettua ordine", "Siparişi tamamla", "إتمام الطلب", "Unterschreiben", "Пригласить", "Заблокировать", "Uitnodigen", "Zaproś znajomych", "Підписати", "Convidar"] {
             assert!(is_risky(label), "{label}");
         }
-        for label in ["Call log", "Missed calls", "Accept all", "Aceptar", "Ara", "Ligar", "Anrufliste", "Recall", "موافق", "اتصال", "Agreement", "Call history", "Call settings", "Voice call quality", "Calling plans", "Bellevue", "Appel manqué"] {
+        for label in ["Call log", "Missed calls", "Accept all", "Aceptar", "Ara", "Ligar", "Anrufliste", "Recall", "موافق", "اتصال", "Agreement", "Call history", "Call settings", "Voice call quality", "Calling plans", "Bellevue", "Appel manqué", "Sign in", "Signature", "Invitation", "Blocked contacts", "Reports", "Bookmarks", "Recharger", "İptal et", "Leave", "Upgrade history of Rome", "Signets", "Invitados", "Commentaires"] {
             assert!(!is_risky(label), "{label}");
         }
         assert!(is_risky("Ｓｅｎｄ"));
