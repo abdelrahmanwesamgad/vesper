@@ -115,6 +115,8 @@ private func upwards(_ e: AXUIElement) -> [AXUIElement] {
     while all.count < 1000, role(all.last!) != kAXApplicationRole, let p = attr(all.last!, kAXParentAttribute) { all.append(p as! AXUIElement) }
     return all
 }
+/// The roles from e up to its app, for the log.
+func trail(_ e: AXUIElement?) -> String { e.map { upwards($0).map { role($0).isEmpty ? "?" : role($0) }.suffix(40).joined(separator: " < ") } ?? "nothing" }
 /// From the roles of upwards(): the outermost page around it. A chain that does not end at a window of the app may have left one out: in a page, but no telling which.
 func insidePage(_ roles: [String]) -> (inPage: Bool, area: Int?) {
     let whole = roles.suffix(2) == [kAXWindowRole, kAXApplicationRole], area = roles.lastIndex(of: "AXWebArea")
@@ -156,6 +158,13 @@ private func pageAddress(_ area: AXUIElement) -> String? {
         usleep(50_000)
     }
     return nil
+}
+func browserInFront() -> Bool { isBrowser(NSRunningApplication(processIdentifier: keyboardPid())?.bundleIdentifier ?? "") }
+/// Whether the browser says what has the keyboard, and the address of the page it is in.
+func keyboardKnown() -> Bool {
+    guard let e = keyboardField() else { return false }
+    let up = upwards(e), at = insidePage(up.map(role))
+    return !at.inPage || at.area.flatMap { pageAddress(up[$0]) } != nil
 }
 private func under(_ p: CGPoint) -> AXUIElement? {
     var e: AXUIElement?
@@ -434,6 +443,8 @@ func besidePage(_ a: Action, _ m: Meets) -> Bool { m.browser && !m.inPage && (a.
 func unchanged(_ a: Action, _ before: Meets, _ now: Meets) -> Bool {
     var now = now
     if besidePage(a, before), before.page == nil || now.page == nil { now.page = before.page }
+    // an address that came late: the part that gets the step is the same one, so its page is too. At a mere point, or for scrolling, it could be another
+    if before.inPage, before.page == nil, ["type", "key", "menu", "click"].contains(a.kind) { (now.page, now.frame) = (nil, before.frame) }
     // a look-up that ran out of time and has its answer now
     if now.pageOut { now.pageOut = before.pageOut }
     if now.goalOut { now.goalOut = before.goalOut }
@@ -896,7 +907,8 @@ func agentRulesSelftest() {
     // the page while the question was open
     let there = at("Google Chrome")
     func with(_ m: Meets, _ page: String?, _ value: String? = nil) -> Meets { var m = m; (m.page, m.value) = (page, value); return m }
-    precondition(unchanged(press, there, there) && !unchanged(press, there, with(there, "https://b.example")) && !unchanged(press, there, with(there, nil)) && !unchanged(press, with(there, nil), there))
+    precondition(unchanged(press, there, there) && !unchanged(press, there, with(there, "https://b.example")) && !unchanged(press, there, with(there, nil)) && unchanged(press, with(there, nil), there) && !unchanged(act("click_xy", ""), with(there, nil), there) && !unchanged(act("scroll", "down"), with(there, nil), there)
+        && !unchanged(press, with(there, nil), there.with { $0.role = "AXButton" }) && !unchanged(press, with(there, nil), there.with { $0.inPage = false }))
     precondition(unchanged(enter, bar, with(bar, nil)) && unchanged(enter, with(bar, nil), bar) && !unchanged(enter, bar, with(bar, "https://b.example")) && !unchanged(enter, bar, with(bar, nil, "javascript:x()")))
     precondition(!unchanged(act("menu", ""), bar, with(bar, nil)) && !unchanged(act("scroll", "down"), bar, with(bar, nil)))
     for link in ["zoommtg://x", "file:///etc/hosts", "http://localhost/x", "javascript:x()", "shortcuts://run"] { precondition(asks("click", "", at("Safari") { $0.link = link }) && asks("key", "return", at("Safari", Focus(role: "AXLink")) { $0.link = link }), link) }
