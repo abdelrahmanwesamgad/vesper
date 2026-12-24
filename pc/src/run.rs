@@ -1107,16 +1107,25 @@ impl Job<'_> {
         if agent && self.answered && crate::guard::acts(&a) {
             // the yes was for what the question named
             let element = usize::try_from(a.target).ok().filter(|_| a.kind == "click").and_then(|i| elements.get(i));
-            let focus = os::focus();
-            let now = look(&a, element, spot, in_browser, &focus);
-            let then = &judged.target;
-            let why = if !page_stays(&then.part, &now.part) || now.frame != then.frame {
-                Some("another page came to the front")
-            } else if now.link != then.link || (spot.is_some() && now.role != then.role) || (!focus.writing && spot.is_none() && (focus.role, focus.label) != before) || next_step(&a, elements, &r.display) != step || (judged.value.is_some() && os::field() != judged.value) {
-                Some("it is not the same any more")
-            } else {
-                None
+            let differs = || {
+                let focus = os::focus();
+                let (then, now) = (&judged.target, look(&a, element, spot, in_browser, &focus));
+                if !page_stays(&then.part, &now.part) || now.frame != then.frame {
+                    return Some("another page came to the front");
+                }
+                let same = now.link == then.link
+                    && (spot.is_none() || now.role == then.role)
+                    && (focus.writing || spot.is_some() || (focus.role, focus.label) == before)
+                    && next_step(&a, elements, &r.display) == step
+                    && (judged.value.is_none() || os::field() == judged.value);
+                (!same).then_some("it is not the same any more")
             };
+            let mut why = differs();
+            let until = Instant::now() + Duration::from_millis(300); // the window gets the keyboard back from the question
+            while why.is_some() && !cancel.is_set() && Instant::now() < until {
+                pause(cancel, 50);
+                why = differs();
+            }
             if let Some(why) = why {
                 return self.failed(r, why, format!("FAILED: {why}, nothing was done"));
             }
