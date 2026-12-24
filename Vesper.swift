@@ -909,6 +909,7 @@ func focused() -> AXUIElement? {
     AXUIElementSetMessagingTimeout(app, 1)
     return attr(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
 }
+func keyboardField() -> AXUIElement? { attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute).map { $0 as! AXUIElement } }
 /// The space bar presses a button that has the keyboard, and a letter can choose "No" in a dialog: no words go there.
 /// Digits do (calculators).
 func pressedByWords(_ text: String, _ role: String) -> Bool {
@@ -1165,9 +1166,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
             if cancel.isSet || Date() > moved { return (false, "nothing typed: the keyboard is on the \(f.role.dropFirst(2)) “\(f.label.prefix(80))”, not in a text field") }
             usleep(40_000)
         }
-        // an agent's line break sends or runs what stands in a one-line field
-        let text = bound == nil || focus().role == "AXTextArea" ? a.text : plainText(a.text).replacingOccurrences(of: "\n", with: " ")
-        guard typeText(text, cancel, still: still) else { return (false, still?() == false ? anotherWindow + ", only the start of the text is there" : "typing was interrupted, only the start of the text is there") }
+        guard typeText(a.text, cancel, still: still) else { return (false, still?() == false ? anotherWindow + ", only the start of the text is there" : "typing was interrupted, only the start of the text is there") }
         usleep(40_000)
         return (true, "typed \(a.text.prefix(60))")
     case "key":
@@ -1923,20 +1922,27 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
                 if a.kind == "confirm" { announced = a.text; return true }
                 if a.kind == "change" { announced = nil } // a drawing is no file
-                let seen = agent == nil ? Front() : Front.now
-                let at = frontPlace(), step = nextStep(a, elements, area.origin)
+                if agent != nil, a.kind == "type" { // the field that was clicked or opened may need a moment
+                    let until = Date().addingTimeInterval(0.6)
+                    while !focus().writing, !cancel.isSet, Date() < until { usleep(20_000) }
+                }
+                let seen = agent == nil ? Front() : Front.now, field = agent == nil ? nil : keyboardField()
+                let at = frontPlace()
+                var step = nextStep(a, elements, area.origin)
                 var risk = stepRisk(a, step, at.app, at.window)
                 if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
                 var bound: Bound?
                 if let agent {
-                    let m = meets(a, elements, area.origin, copied: agent.copied), tied = actsOnWindow(a)
+                    let m = meets(a, elements, area.origin, agent), tied = actsOnWindow(a), keys = ["type", "key"].contains(a.kind)
+                    if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin) }
                     if risk == nil, m.browser, !named(at.app, browsers) { risk = stepRisk(a, step, "Safari", at.window) } // the owner's rules do not know this one
                     if risk == nil { risk = agentRisk(a, step, m) }
-                    let use = firstUse(a, m).flatMap { agent.used.contains($0.app) ? nil : $0 }
-                    for what in [use.map { inSight($0.question) }, agentQuestion(a, risk, step, announced)].compactMap({ $0 }) {
+                    let firsts = [firstUse(a, m), risk == nil ? firstTyping(a, step, m) : nil].compactMap { $0 }.filter { !agent.used.contains($0.key) }
+                    func sameField() -> Bool { !keys || keyboardField().map { now in field.map { CFEqual($0, now) } ?? false } ?? (field == nil) }
+                    for what in firsts.map({ $0.question + "\n\n" + inSight(m.place).prefix(200) }) + [agentQuestion(a, risk, step, announced, m.place)].compactMap({ $0 }) {
                         if !confirm(what) { cancelled = true; return false }
                         // the question took the keyboard; what it was about must come back as it was
-                        func same() -> Bool { Front.now == seen && unchanged(a, m, meets(a, elements, area.origin, copied: agent.copied)) && nextStep(a, elements, area.origin) == step }
+                        func same() -> Bool { Front.now == seen && sameField() && unchanged(a, m, meets(a, elements, area.origin, agent)) && nextStep(a, elements, area.origin) == step }
                         let until = Date().addingTimeInterval(1.5)
                         while tied, !same() {
                             if Date() < until { usleep(20_000); continue }
@@ -1945,9 +1951,9 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                             return false
                         }
                     }
-                    if let use { agent.used.insert(use.app) }
+                    agent.used.formUnion(firsts.map(\.key))
                     risk = nil // asked
-                    bound = Bound(path: a.kind == "open_app" ? m.path : nil) { point in Front.now == seen && (point.map(ownerAt) ?? m.pid) == m.pid }
+                    bound = Bound(path: a.kind == "open_app" ? m.path : nil) { point in !cancel.isSet && Front.now == seen && sameField() && (point.map(ownerAt) ?? m.pid) == m.pid }
                 } else if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
@@ -1962,8 +1968,10 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     return false
                 }
                 acted = true
+                if agent != nil, cancel.isSet { return false } // Stop while the question was open or just after it
                 let clipboard = agent == nil ? 0 : NSPasteboard.general.changeCount
                 let r = perform(a, elements, cancel, area.origin, bound: bound)
+                if let agent, a.kind == "type" { agent.written += " " + a.text }
                 if let agent, r.ok, copies(a) {
                     let until = Date().addingTimeInterval(0.5)
                     while NSPasteboard.general.changeCount == clipboard, Date() < until { usleep(20_000) }
@@ -3094,6 +3102,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             w.isOpaque = false
             w.hasShadow = false
             w.level = .screenSaver
+            w.alphaValue = asking ? 0 : 1
             w.ignoresMouseEvents = true
             w.isReleasedWhenClosed = false
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -3168,6 +3177,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     /// Called off the main thread; waits for the button or a spoken answer.
+    static let questionLevel = NSWindow.Level.screenSaver + 2 // the drawings are at screenSaver, their ✕ one above
+    private var asking = false
+    /// Also those that come while the question is open.
+    func hideDrawings(_ hidden: Bool) {
+        asking = hidden
+        for w in overlays + [closer] { w.alphaValue = hidden ? 0 : 1 }
+        arrow.window.contentView?.isHidden = hidden
+    }
     func ask(_ what: String, for task: Agents.Task? = nil) -> Bool {
         if !App.mustAsk(task) { log("bypass, not asked: \(what)"); return true }
         var ok = false, shown: NSWindow?
@@ -3175,10 +3192,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if task?.cancel.isSet == true { return }
             let front = NSWorkspace.shared.frontmostApplication
             let alert = NSAlert()
-            alert.messageText = (task.map { tr("Agent: \($0.caller)") + "\n" } ?? "") + tr("Vesper wants to:") + " " + (task == nil ? tr(String(what.prefix(400))) : what.components(separatedBy: "\n\n").map(tr).joined(separator: "\n\n"))
+            alert.messageText = (task.map { tr("Agent: \($0.shown)") + "\n" } ?? "") + tr("Vesper wants to:") + " " + (task == nil ? tr(String(what.prefix(400))) : what.components(separatedBy: "\n\n").map(tr).joined(separator: "\n\n"))
             alert.addButton(withTitle: tr("Cancel")) // default, so a stray Return cancels
             alert.addButton(withTitle: tr("Allow"))
             NSApp.activate(ignoringOtherApps: true)
+            if task != nil { // nothing the agent drew may lie over it or beside it
+                self.hideDrawings(true)
+                alert.window.level = App.questionLevel
+                RunLoop.main.perform(inModes: [.modalPanel]) { alert.window.level = App.questionLevel } // a modal window gets a level of its own
+            }
+            defer { if task != nil { self.hideDrawings(false) } }
             if task != nil { // it comes up while the user works: a click meant for something else must not allow it
                 let allow = alert.buttons[1]
                 allow.isEnabled = false
