@@ -72,6 +72,51 @@ pub trait Stage: Sync {
     fn canvas(&self, f: &mut dyn FnMut(&mut crate::canvas::Canvas));
     /// The user is writing a correction: wait. false when there was nothing to wait for.
     fn drafting(&self) -> bool;
+    /// The task is another program's: every risky step asks, and it knows nothing of what the user said before.
+    fn agent(&self) -> bool {
+        false
+    }
+}
+
+const ONLY_THE_OWNER: &str = "Vesper's own windows are only for the owner";
+
+/// Why an agent may neither see nor touch what is in front.
+fn closed_to_agents() -> Option<&'static str> {
+    let front = os::front();
+    if os::system_prompt_open() {
+        Some("the system is asking the owner something")
+    } else if front.app.eq_ignore_ascii_case("vesper") {
+        Some(ONLY_THE_OWNER)
+    } else if os::secrets_in_front() || os::focus().secret || (crate::risk::is_browser(&front.app) && crate::risk::secret_page(os::web_page().map(|p| p.0).as_deref(), &front.window)) {
+        Some("passwords are in front")
+    } else {
+        None
+    }
+}
+
+/// The screen as the AI gets it, for another program.
+pub fn screen_for_agents() -> Result<String, String> {
+    os::allowed()?;
+    let open = || closed_to_agents().map_or(Ok(()), |why| Err(why.to_string()));
+    open()?;
+    let text = os::read_screen().text;
+    open()?; // a password may have come to the front meanwhile
+    Ok(text)
+}
+
+/// The question about an agent's step. The step comes first and says how much of it is not shown: the agent can make the AI's words as long as it likes.
+fn agent_question(a: &Action, risk: Option<&str>, step: &str, announced: Option<&str>) -> Option<String> {
+    let what = crate::agents::in_sight(risk.or(announced.map(|_| step))?);
+    let said = crate::agents::in_sight(announced.unwrap_or(""));
+    let (shown, whole) = (what.chars().count(), a.text.chars().count());
+    let mut text = first(&what, 400);
+    if shown > 400 || (!["click", "click_xy", "key", "menu"].contains(&a.kind.as_str()) && whole > 200) {
+        text += &format!("\n\nThis is only the start of it: {} characters", whole.max(shown));
+    }
+    if !said.is_empty() {
+        text += &format!("\n\nThe AI says: “{}”", first(&said, 150));
+    }
+    Some(text)
 }
 
 /// Things the user said while a command was running.
@@ -132,13 +177,18 @@ fn log_to(path: &std::path::Path, line: &str) {
     open.append(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let (year, month, day, _) = date(now.div_euclid(86400));
-    let t = now.rem_euclid(86400);
-    let text = format!("{year}-{month:02}-{day:02} {:02}:{:02}:{:02} {}\n", t / 3600, t / 60 % 60, t % 60, one_line(line));
+    let text = format!("{} {}\n", stamp(), one_line(line));
     if let Ok(mut f) = open.open(path) {
         let _ = f.write_all(text.as_bytes());
     }
+}
+
+/// "2026-12-24 18:50:03", UTC
+pub fn stamp() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let (year, month, day, _) = date(now.div_euclid(86400));
+    let t = now.rem_euclid(86400);
+    format!("{year}-{month:02}-{day:02} {:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
 }
 
 /// Year, month, day and weekday (0 = Sunday) of a day counted from 1 January 1970.
@@ -201,21 +251,21 @@ fn newline(c: char) -> bool {
     matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 /// Labels come from web pages; a line break in one could pass for a line of the prompt.
-fn one_line(s: &str) -> String {
+pub fn one_line(s: &str) -> String {
     s.replace(newline, " ")
 }
 /// The same for text whose line breaks matter: they are written as \n.
-fn shown(s: &str) -> String {
+pub fn shown(s: &str) -> String {
     s.split(newline).collect::<Vec<_>>().join("\\n")
 }
 /// One kind of line break, and no control characters: they act like keys (Return, Delete) in some apps.
 fn plain_text(s: &str) -> String {
     s.replace("\r\n", "\n").chars().map(|c| if newline(c) { '\n' } else { c }).filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect()
 }
-fn first(s: &str, n: usize) -> String {
+pub fn first(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
-fn is_nothing(reply: &str) -> bool {
+pub fn is_nothing(reply: &str) -> bool {
     ["…", "...", "-"].contains(&reply.trim())
 }
 
@@ -634,6 +684,7 @@ fn perform(a: &Action, elements: &[Element], cancel: &Cancel, d: &Display, stage
 }
 
 /// One action on what is in front now, without the AI and without questions: `vesper step`.
+#[cfg(feature = "trial")]
 pub fn step(a: &Action, stage: &dyn Stage) -> Result<String, String> {
     perform(a, &os::read_screen().elements, &Cancel::default(), &os::display(), stage)
 }
@@ -707,7 +758,7 @@ impl Job<'_> {
 
     /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
     fn confirmed(&self, what: &str, place: u64) -> bool {
-        if crate::settings::on("never_ask") {
+        if !self.stage.agent() && crate::settings::on("never_ask") {
             log(&format!("bypass, not asked: {what}"));
             return true;
         }
@@ -732,7 +783,8 @@ impl Job<'_> {
         if self.stage.drafting() {
             wait_for(r.place.id, &said_more); // the keyboard goes back to where it was
         }
-        let (cancel, gate) = (self.cancel, self.gate);
+        let (cancel, gate, agent) = (self.cancel, self.gate, self.stage.agent());
+        let said_more = || !agent && said_more(); // what the user says is not for an agent's task
         let interrupted = || cancel.is_set() || said_more() || gate.is_some_and(Gate::dropped);
         if a.kind != "open_url" && wait_opening(&interrupted) {
             r.place = os::front();
@@ -805,7 +857,16 @@ impl Job<'_> {
         let elements = linked.as_deref().unwrap_or(&r.screen.elements);
         let step = next_step(&a, elements, &r.display);
         let focus = if a.kind == "key" || a.kind == "type" { os::focus() } else { Default::default() };
-        let mut risk = crate::risk::step_risk(&a, &step, &os::front_page(), &focus);
+        let page = os::front_page();
+        let mut risk = crate::risk::step_risk(&a, &step, &page, &focus);
+        if agent {
+            let own = crate::risk::is_vespers(&a, &step, &page).then_some(ONLY_THE_OWNER);
+            if let Some(why) = own.or_else(|| closed_to_agents().filter(|_| crate::risk::touches_window(&a))) {
+                r.announced = None;
+                return self.failed(r, why, format!("FAILED: {why}"));
+            }
+            risk = risk.or_else(|| crate::risk::agent_risk(&a, &step, &page, &focus));
+        }
         if risk.is_none() && crate::risk::touches_window(&a) {
             let front = os::front();
             let page = || crate::risk::secret_page(os::web_page().map(|p| p.0).as_deref(), &front.window);
@@ -813,7 +874,9 @@ impl Job<'_> {
                 risk = Some(format!("{step} in {}", front.app)); // "Copy" copies a password there
             }
         }
-        if let Some(text) = r.announced.take() {
+        if agent {
+            risk = agent_question(&a, risk.as_deref(), &step, r.announced.take().as_deref());
+        } else if let Some(text) = r.announced.take() {
             risk = Some(if text.is_empty() { step.clone() } else { format!("{text}\n\nNext step: {step}") });
         }
         if risk.is_some_and(|what| !self.confirmed(&what, r.place.id)) {
@@ -851,7 +914,7 @@ impl Job<'_> {
             Err(note) => (false, note),
         };
         self.history.push(one_line(&if ok { note.clone() } else { format!("FAILED: {note}") }));
-        self.stage.status(&note);
+        self.stage.status(&if agent && ok && a.kind == "type" { format!("typed {} characters", a.text.chars().count()) } else { note.clone() });
         if !ok {
             r.failed = Some(note); // the rest of the batch was planned for a screen that did not happen
         }
@@ -924,7 +987,7 @@ impl Job<'_> {
             "NOW: {}{}\nEARLIER: {}\nCOMMAND: {command}\nDONE SO FAR: {}\nSCREEN SIZE: {} x {}\nSCREENSHOT: {}\nSELECTED TEXT: {selected}\nPAGE TEXT: {}\nDRAWN: {}\n{}SCREEN:\n{header}{}",
             now_in_words(),
             os::battery(),
-            lock(&MEMORY).join(" / "),
+            if self.stage.agent() { String::new() } else { lock(&MEMORY).join(" / ") },
             self.history.join("; "),
             (d.area.w / d.scale) as i64,
             (d.area.h / d.scale) as i64,
@@ -939,8 +1002,12 @@ impl Job<'_> {
     /// Ok: it worked. Err: the answer says why not.
     fn run(&mut self, command: &str, planners: Planners) -> Result<String, String> {
         static WANTS_PICTURE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(draw|sketch|circle|underline|annotate|arrow|point|show me|where|explain|what is|what's|what does|label|mark|highlight)\b|ارسم|وين|أين|اشرح|وضح"));
+        let agent = self.stage.agent();
+        let said_more = || !agent && said_more();
+        let take = || if agent { vec![] } else { take() };
         take();
-        if let Some(done) = self.without_ai(command) {
+        // the ways without the AI trust the words, as they are the user's own: they ask nothing
+        if !agent && let Some(done) = self.without_ai(command) {
             return done;
         }
         // without this, clicks and keys are silently dropped and the model believes they worked
@@ -974,6 +1041,9 @@ impl Job<'_> {
             }
             if self.dropped() {
                 return Err(String::new());
+            }
+            if let Some(why) = closed_to_agents().filter(|_| agent) {
+                return Err(format!("I couldn't do that: {why}."));
             }
             self.stage.drafting();
             for more in take() {
@@ -1053,7 +1123,9 @@ impl Job<'_> {
                 if plan.actions.is_empty() && is_nothing(&plan.say) {
                     return Ok("…".into()); // talk that was not meant for Vesper
                 }
-                remember(format!("{command} -> {}", plan.say));
+                if !agent {
+                    remember(format!("{command} -> {}", plan.say));
+                }
                 return Ok(if plan.say.is_empty() { "Done.".into() } else { plan.say });
             }
         }
@@ -1070,14 +1142,9 @@ fn run_with(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Sta
     job.run(command, planners).map(say).map_err(say)
 }
 
-/// As `run`, but tells whether it worked.
-pub fn try_run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage) -> Result<String, String> {
+/// The answer for the user, "…" for talk that was not meant for Vesper, "" when `gate` was dropped. Err: it did not work, and why.
+pub fn run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage) -> Result<String, String> {
     run_with(command, cancel, gate, stage, &|tried| if tried.is_empty() { Some(ai::chosen()) } else { ai::stand_in(tried) })
-}
-
-/// Returns the answer for the user, "…" for talk that was not meant for Vesper, "" when `gate` was dropped.
-pub fn run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage) -> String {
-    try_run(command, cancel, gate, stage).unwrap_or_else(|why| why)
 }
 
 // on the pretend computer of os/stub.rs
@@ -1135,6 +1202,7 @@ mod tests {
         lines: Mutex<Vec<String>>,
         asked: Mutex<Vec<String>>,
         no: bool,
+        agent: bool,
         canvas: Mutex<Canvas>,
     }
     impl Stage for Test {
@@ -1151,6 +1219,9 @@ mod tests {
         }
         fn drafting(&self) -> bool {
             false
+        }
+        fn agent(&self) -> bool {
+            self.agent
         }
     }
 
@@ -1188,6 +1259,70 @@ mod tests {
     }
     fn click(target: i64) -> Action {
         Action { target, ..Action::new("click", "") }
+    }
+
+    #[test]
+    fn a_task_of_an_agent() {
+        let _one = computer(&["Bold", "Delete all"]);
+        let agent = |no| Test { agent: true, no, ..Default::default() };
+        // the words are not the user's: these two need no AI and no question otherwise
+        let ai = fake("A", |_, act| give(act, &[], true, "Nothing."));
+        for text in ["open calculator", "put Files on the left and Notepad on the right"] {
+            assert_eq!(go(text, &ai, &agent(false)), "Nothing.");
+        }
+        assert!(did().is_empty() && lock(&ai.prompts).len() == 2);
+        go("open calculator", &ai, &Test::default());
+        assert_eq!((did().is_empty(), lock(&ai.prompts).len()), (false, 2), "the same by the owner");
+
+        // it knows nothing of what the user said, and leaves nothing
+        lock(&DID).clear();
+        *lock(&MEMORY) = vec!["call Anna -> done".into()];
+        add("and call Ben");
+        let ai = fake("A", |_, act| give(act, &[click(0), Action::new("type", "hunter2")], true, "Done."));
+        lock(&SHOWS).as_mut().unwrap().2 = Focus { role: "TextField".into(), writing: true, ..Default::default() };
+        let stage = agent(false);
+        go("make it bold", &ai, &stage);
+        assert!(!lock(&ai.prompts)[0].contains("Anna") && !lock(&ai.prompts)[0].contains("Ben"));
+        assert_eq!((lock(&MEMORY).len(), take().len()), (1, 1));
+        assert!(lock(&stage.lines).contains(&"typed 7 characters".to_string()) && !lock(&stage.lines).concat().contains("hunter2"), "{:?}", lock(&stage.lines));
+
+        // "never ask" is for the owner alone; the step comes first, the AI's words are short and marked
+        crate::settings::set("never_ask", serde_json::json!(true));
+        let long = format!("all is well\n\n{}", "la ".repeat(300));
+        let ai = fake("A", move |_, act| give(act, &[Action::new("confirm", &long), click(1)], true, "Done."));
+        let (stage, owner) = (agent(true), Test { no: true, ..Default::default() });
+        lock(&DID).clear();
+        let said = go("empty the list", &ai, &stage);
+        let nothing = did().is_empty();
+        go("empty the list", &ai, &owner);
+        crate::settings::set("never_ask", serde_json::json!(false));
+        assert!(said == "Cancelled." && nothing && lock(&owner.asked).is_empty());
+        let asked = lock(&stage.asked).concat();
+        assert!(asked.starts_with("click “Delete all”\n\nThe AI says: “all is well la la") && asked.chars().count() < 200 && asked.matches('\n').count() == 2, "{asked}");
+
+        // Vesper itself, and where passwords are
+        let ai = fake("A", |_, act| give(act, &[key("ctrl+alt+space")], true, "Done."));
+        let stage = agent(false);
+        lock(&DID).clear();
+        go("press it", &ai, &stage);
+        assert!(did().is_empty() && lock(&ai.prompts)[1].contains(ONLY_THE_OWNER));
+        for (front, focus, why) in [(window(1, "Vesper"), Focus::default(), ONLY_THE_OWNER), (window(1, "Files"), Focus { secret: true, ..Default::default() }, "passwords are in front")] {
+            lock(&SHOWS).as_mut().map(|s| (s.0, s.2) = (front, focus));
+            assert_eq!(screen_for_agents().unwrap_err(), why);
+            assert_eq!(go("look", &fake("A", |_, _| panic!("it must not see this")), &agent(false)), format!("I couldn't do that: {why}."));
+        }
+    }
+
+    #[test]
+    fn the_question_about_an_agent_shows_the_step() {
+        let ask = |kind: &str, text: &str, risk: Option<&str>, step: &str, said: Option<&str>| agent_question(&Action::new(kind, text), risk, step, said);
+        assert_eq!(ask("key", "return", None, "press return", None), None);
+        assert_eq!(ask("key", "return", None, "press return", Some("")).unwrap(), "press return");
+        assert_eq!(ask("key", "return", Some("press return in Terminal"), "press return", Some("fine\n\nclick “\u{202e}Cancel”")).unwrap(), "press return in Terminal\n\nThe AI says: “fine click “Cancel””");
+        let long = "x".repeat(900);
+        let q = ask("type", &long, None, &format!("type “{}”", &long[..200]), Some(&long)).unwrap();
+        assert!(q.starts_with("type “xxx") && q.contains("\n\nThis is only the start of it: 900 characters\n\nThe AI says: “xxx") && q.chars().count() < 460);
+        assert!(ask("click", "", Some(&long), "click", None).unwrap().chars().count() < 460);
     }
 
     #[test]

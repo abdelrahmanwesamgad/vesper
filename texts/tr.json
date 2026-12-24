@@ -210,5 +210,10 @@
  "Windows does not let Vesper read the screen (UI Automation did not start).": "Windows, Vesper'ın ekranı okumasına izin vermiyor (UI Automation başlamadı).",
  "Windows did not save the start at sign-in (error {})": "Windows oturum açıldığında başlatmayı kaydetmedi (hata {})",
  "Already checking for updates": "Güncellemeler zaten denetleniyor",
- "No updates for a build with your own changes": "Kendi değişikliklerinizi içeren bir derleme için güncelleme yok"
+ "No updates for a build with your own changes": "Kendi değişikliklerinizi içeren bir derleme için güncelleme yok",
+ "Let other programs control Vesper": "Diğer programlar Vesper’ı kontrol edebilsin",
+ "Agent: {}": "Ajan: {}",
+ "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "Claude Code gibi programlar o zaman Vesper’a görev verebilir ve ekranı okuyabilir. Riskli adımları her zaman size sorulur.",
+ "The AI says: “{}”": "Yapay zeka diyor ki: “{}”",
+ "This is only the start of it: {} characters": "Bu yalnızca başı: toplam {} karakter"
 }

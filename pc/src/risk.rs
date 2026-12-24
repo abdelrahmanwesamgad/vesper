@@ -996,9 +996,99 @@ pub fn step_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option
     }
 }
 
+/// Vesper itself: its icon and menu, its shortcut, its windows. No target for an agent's task.
+pub fn is_vespers(a: &Action, step: &str, front: &Front) -> bool {
+    let itself = |s: &str| s.trim().eq_ignore_ascii_case("vesper");
+    let key = || parse_key(&a.text);
+    match a.kind.as_str() {
+        "open_app" => a.text.to_lowercase().contains("vesper"),
+        "click" | "click_xy" if itself(step.trim_start_matches("click “").trim_end_matches('”')) => true,
+        "key" if key().is_some() && crate::ui::SHORTCUTS.iter().any(|s| parse_key(s) == key()) => true,
+        _ => touches_window(a) && itself(&front.app),
+    }
+}
+
+/// What an agent's task must ask on top of `step_risk`: its words are not the user's, and the agent may be locked in where Vesper is not.
+pub fn agent_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option<String> {
+    static DOWNLOADS: OnceLock<Regex> = OnceLock::new();
+    static PROGRAM: OnceLock<Regex> = OnceLock::new();
+    static ADDRESS: OnceLock<Regex> = OnceLock::new();
+    static PASTE: OnceLock<Regex> = OnceLock::new();
+    let regex = |pattern| Regex::new(pattern).expect("a fixed pattern");
+    if !touches_window(a) {
+        return None;
+    }
+    let browser = is_browser(&front.app);
+    let runs = is_risky_place(front) || focus.label.to_lowercase().contains("terminal") || is_launcher(front) || is_desktop(front)
+        || named(&front.app, &["script editor", "shortcuts", "automator", "powershell ise"]);
+    let kind = a.kind.as_str();
+    let click = kind.starts_with("click");
+    let key = if kind == "key" { parse_key(if plain_text(&a.text).contains('\n') { "return" } else { &a.text }) } else { None };
+    // no window tells which folder of the disk it shows, and a mounted one can have any name: opening asks in all of them
+    let opens = click || kind == "menu" || matches!(key, Some(("return", _) | ("o", CTRL) | ("down", _)));
+    let downloads = || {
+        DOWNLOADS.get_or_init(|| regex(r"(?i)download|загруз|завантаж|descarga|télécharg|pobran|pobieran|indir|transferênc|scaricat|تنزيل|تحميل")).is_match(&front.window)
+    };
+    let program = || {
+        PROGRAM.get_or_init(|| regex(r"(?i)\.(exe|msi|msix|bat|cmd|com|ps1|vbs|js|jar|scr|lnk|reg|hta|iso|img|vhdx?|appimage|deb|rpm|run|sh|py|desktop|flatpakref|dmg|pkg)\b|open file")).is_match(step)
+    };
+    let address = || {
+        ADDRESS.get_or_init(|| regex(r"(?i)^\s*(~?/|\\\\|[a-z]:[\\/]|(file|javascript|data|vbscript|shell|about|chrome|edge|brave|opera|vivaldi|view-source|ms-[a-z-]+):|([a-z][a-z0-9+.-]*)://)")).captures(&a.text)
+            .is_some_and(|c| !c.get(3).is_some_and(|s| matches!(s.as_str().to_lowercase().as_str(), "http" | "https")))
+    };
+    // what is on the clipboard is not looked at: it may hold a line break, which is Return outside a text field
+    let pastes = (click || kind == "menu") && PASTE.get_or_init(|| regex(r"(?i)\b(paste|einfügen|coller|pegar|incolla|plakken|wklej|colar|yapıştır)\b|встав|لصق|الصق")).is_match(step)
+        || matches!(key, Some(("v", f)) if f & (CTRL | SUPER) != 0)
+        || (kind == "key" && a.text.to_lowercase().contains("insert"));
+    let asks = runs
+        || is_settings_app(&front.app)
+        || (opens && (is_file_manager(&front.app) || (browser && downloads())))
+        || (click && program())
+        || (browser && kind == "type" && address())
+        || (pastes && !focus.writing);
+    let place = if front.app.is_empty() { &front.window } else { &front.app };
+    asks.then(|| if place.is_empty() { step.to_owned() } else { format!("{step} in {place}") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_is_asked_more_than_the_owner() {
+        let text = focus("TextField", "", true);
+        let ask = |kind: &str, words: &str, app: &str, window: &str, f: &Focus| {
+            let step = match kind { "click" => format!("click “{words}”"), "key" => format!("press {words}"), "menu" => format!("choose {words}"), _ => format!("{kind} {words}") };
+            let (a, at) = (Action::new(kind, words), front(app, window));
+            (step_risk(&a, &step, &at, f).is_some(), agent_risk(&a, &step, &at, f).is_some())
+        };
+        // (the owner is not asked, the agent is)
+        for (kind, words, app, window) in [
+            ("type", "ls -la", "Terminal", "~"), ("key", "a", "Konsole", "~"), ("click", "Tab 2", "Windows Terminal", "~"),
+            ("type", "ls", crate::os::UNKNOWN, ""), ("type", "notepad", "Search", "Search"), ("type", "notepad", "Explorer", "Run"), ("type", "x", "KRunner", ""), ("key", "down", "", ""),
+            ("click", "Night light", "Settings", "Display"), ("key", "tab", "Settings", "Display"),
+            ("key", "return", "Files", "Downloads"), ("key", "ctrl+o", "File Explorer", "USB"), ("click", "holiday", "Files", "tmp"), ("click", "holiday", "Google Chrome", "Загрузки - Google Chrome"),
+            ("click", "setup.exe", "Google Chrome", "A page"), ("type", "file:///tmp/a.html", "Firefox", "New tab"), ("type", "ftp://a.co/x", "Firefox", "New tab"), ("type", "/tmp/a.html", "Firefox", "New tab"),
+        ] {
+            assert_eq!(ask(kind, words, app, window, &text), (false, true), "{kind} {words} in {app}");
+        }
+        let elsewhere = focus("List", "", false);
+        for (kind, words) in [("key", "ctrl+v"), ("key", "ctrl+shift+v"), ("key", "shift+insert"), ("menu", "Edit > Paste"), ("click", "Einfügen")] {
+            assert_eq!(ask(kind, words, "Tool", "x", &elsewhere), (false, true), "{words}");
+            assert_eq!(ask(kind, words, "Tool", "x", &text), (false, false), "{words} into a text field");
+        }
+        // everyday steps ask neither
+        for (kind, words, app) in [("type", "hello\nyou", "Notepad"), ("key", "ctrl+a", "Notepad"), ("click", "Bold", "Writer"), ("type", "https://example.org", "Firefox"), ("type", "note: buy milk", "Firefox"), ("open_app", "Terminal", "Files"), ("key", "ctrl+a", "Files")] {
+            assert_eq!(ask(kind, words, app, "x", &text), (false, false), "{kind} {words} in {app}");
+        }
+    }
+
+    #[test]
+    fn vesper_is_no_target() {
+        let own = |kind: &str, words: &str, app: &str, window: &str| is_vespers(&Action::new(kind, words), &format!("click “{words}”"), &front(app, window));
+        assert!(own("open_app", "Vesper", "Files", "") && own("click", "Vesper", "Panel", "") && own("key", "Control + Alt + Space", "Files", "") && own("key", "return", "Vesper", ""));
+        assert!(!own("click", "Vesper chapel", "Firefox", "Vesper") && !own("key", "space", "Files", "") && !own("type", "Vesper", "Notepad", "") && !own("key", "?", "Files", ""));
+    }
 
     fn front(app: &str, window: &str) -> Front {
         Front { app: app.into(), window: window.into(), ..Default::default() }

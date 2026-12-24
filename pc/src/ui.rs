@@ -1,4 +1,5 @@
 //! The app itself: class App of the Mac version. `Brain` decides about words, times and states; `App` shows and does it.
+use crate::agents::{self, Desk, Order};
 use crate::canvas::Canvas;
 use crate::ear::{Ear, Heard};
 use crate::hearing::{self, Outcome};
@@ -21,7 +22,7 @@ const AFTER_KEY: Duration = Duration::from_millis(1500);
 /// Seconds the ear needs at most to bring out the last word.
 const LAST_WORD: f64 = 0.9;
 const NO_AI: &str = "Install Claude Code, Codex or Antigravity, or set a web address (right-click me)";
-const SHORTCUTS: [&str; 3] = ["ctrl+alt+space", "ctrl+shift+space", "super+alt+space"];
+pub const SHORTCUTS: [&str; 3] = ["ctrl+alt+space", "ctrl+shift+space", "super+alt+space"];
 const LOOKS: [(&str, &str); 3] = [("bat", "Bat"), ("cat", "Cat"), ("ghost", "Ghost")];
 const COLORS: [(&str, &str); 6] = [("", "Violet"), ("#3b82f6", "Blue"), ("#34b36b", "Green"), ("#e8649f", "Pink"), ("#f08c3a", "Orange"), ("#2b2b33", "Black")];
 
@@ -97,6 +98,10 @@ struct Brain {
     /// words up to the name: not part of the command
     skip: usize,
     job: Option<(u64, Cancel)>,
+    /// the job is a task of another program: its number there, and who gave it
+    agent: Option<(u64, String)>,
+    /// by the user talking
+    agent_ended: Option<Instant>,
     ahead: Option<(Arc<Gate>, u64, Cancel)>,
     jobs: u64,
     pressed: Option<Instant>,
@@ -183,6 +188,41 @@ impl Brain {
     fn busy(&self) -> bool {
         self.job.is_some()
     }
+    /// The user is at it: no moment for an agent.
+    fn in_use(&self) -> bool {
+        self.agent.is_none() && (self.busy() || self.session || self.bar || self.question.is_some() || self.ahead.is_some() || matches!(self.voice, Voice::Held | Voice::Waiting | Voice::Teaching))
+    }
+    fn hire(&mut self, task: u64, by: &str, text: String, cancel: Cancel, now: Instant) {
+        self.jobs += 1;
+        self.agent = Some((task, by.into()));
+        self.push(Do::ComeHere);
+        self.push(Do::ClearDrawing); // the last answer to the user is not for the agent
+        self.take_over(self.jobs, cancel.clone());
+        self.say_agent("Working");
+        self.push(Do::Launch { id: self.jobs, command: text, cancel, gate: None });
+        self.doze(now);
+    }
+    /// The name comes last: of a text that is too long the end is shown.
+    fn say_agent(&mut self, what: &str) {
+        if let Some((_, by)) = &self.agent {
+            self.pill = Some(format!("{} · {}", tr(&capitalized(what)), tr(&format!("Agent: {by}"))));
+        }
+    }
+    /// The user wants something: an agent's task ends, and nobody waits for its last step.
+    fn drop_agent(&mut self, now: Instant) {
+        if self.agent.is_none() {
+            return;
+        }
+        if let Some((_, cancel)) = self.job.take() {
+            cancel.set();
+        }
+        if self.question.is_some() {
+            self.answer(false, now);
+        }
+        (self.agent, self.agent_ended) = (None, Some(now));
+        self.push(Do::ClearDrawing);
+        (self.mood, self.pill, self.pointer_until) = (Mood::Idle, None, Some(now + secs(0.5)));
+    }
     /// Vesper's own words.
     fn show(&mut self, text: impl Into<String>) {
         self.pill = Some(tr(&text.into()));
@@ -258,7 +298,8 @@ impl Brain {
     }
 
     /// The name was heard. What follows it is the command; the same listening goes on, so no word is lost.
-    fn called(&mut self, words: usize) {
+    fn called(&mut self, words: usize, now: Instant) {
+        self.drop_agent(now);
         (self.voice, self.skip, self.redoze_at, self.released) = (Voice::Waiting, words, None, None);
         self.heard.clear();
         if !self.session {
@@ -280,6 +321,9 @@ impl Brain {
             return; // the keyboard repeats a held key
         }
         self.key_down = down;
+        if down {
+            self.drop_agent(now);
+        }
         let busy = self.busy();
         if down {
             if self.voice == Voice::Teaching {
@@ -357,7 +401,7 @@ impl Brain {
             }
             Voice::Quiet => return, // late words must not hide progress
             Voice::Dozing => match hearing::name_end(whole, &self.learned) {
-                Some(end) => self.called(hearing::words_before(whole, end)),
+                Some(end) => self.called(hearing::words_before(whole, end), now),
                 None => {
                     self.redoze_at = Some(now + secs(3.0));
                     return;
@@ -434,7 +478,8 @@ impl Brain {
         let one = !self.session;
         self.stop_listening();
         self.released = None;
-        match hearing::decide(&self.heard, self.session, self.busy()) {
+        let stops_agent = self.session && hearing::is_stop(&self.heard) && self.agent_ended.is_some_and(|t| now < t + secs(15.0));
+        match hearing::decide(&self.heard, self.session, self.busy() || stops_agent) {
             Outcome::EndSession(why) => self.end_session(&why, now),
             Outcome::Stop => self.stop_now(now),
             Outcome::Steer => {
@@ -503,6 +548,7 @@ impl Brain {
             return;
         }
         self.bar = false;
+        self.drop_agent(now);
         if self.busy() {
             self.push(Do::Add(text.into()));
             self.show(format!("got it: {text}"));
@@ -518,6 +564,7 @@ impl Brain {
 
     /// Stop everything of the current command: steps, typing, drawings, the mic.
     fn stop_now(&mut self, now: Instant) {
+        self.drop_agent(now);
         if let Some((_, cancel)) = &self.job {
             cancel.set();
         }
@@ -561,6 +608,7 @@ impl Brain {
         if self.job.as_ref().is_some_and(|j| j.0 == id && !j.1.is_set()) {
             self.mood = if what.starts_with("thinking") { Mood::Thinking } else { Mood::Working };
             self.pill = Some(tr(&capitalized(what)));
+            self.say_agent(what);
         }
     }
 
@@ -599,6 +647,13 @@ impl Brain {
             self.answer(false, now);
         }
         self.job = None;
+        if self.agent.is_some() {
+            self.say_agent(&run::first(reply, 200));
+            self.hide_after(4.0, now);
+            (self.agent, self.mood, self.pointer_until) = (None, Mood::Idle, Some(now + secs(2.0)));
+            self.push(Do::ClearDrawing);
+            return self.doze(now);
+        }
         // said while the last action ran: too late for that command, so it is the next one
         if let Some(next) = hearing::queued_command(rest).filter(|_| !cancel.is_set()) {
             self.start(next, now);
@@ -784,6 +839,9 @@ enum Msg {
     Point { id: u64, x: f64, y: f64, click: bool, done: Option<Sender<()>> },
     Drawn,
     Done { id: u64, reply: String },
+    /// Nobody answered an agent's question.
+    Late { id: u64 },
+    Agent(Order),
     /// A newer version is in place.
     Updated,
     Note(String),
@@ -797,6 +855,13 @@ struct Stage {
     canvas: Arc<Mutex<Canvas>>,
     drafting: Arc<AtomicBool>,
     cancel: Cancel,
+    agent: Option<Agent>,
+}
+
+struct Agent {
+    desk: Arc<Desk>,
+    task: u64,
+    by: String,
 }
 
 impl Stage {
@@ -808,13 +873,28 @@ impl Stage {
 
 impl run::Stage for Stage {
     fn status(&self, what: &str) {
-        log(&format!("  {what}"));
+        match &self.agent {
+            Some(a) => a.desk.step(a.task, what), // what agents do is not in the clear in any log
+            None => log(&format!("  {what}")),
+        }
         self.send(Msg::Status { id: self.id, what: what.into() });
     }
     fn confirm(&self, what: &str) -> bool {
         let (answer, asked) = mpsc::channel();
-        self.send(Msg::Ask { id: self.id, what: what.into(), answer });
-        let ok = asked.recv().unwrap_or(false);
+        let ok = if let Some(a) = &self.agent {
+            a.desk.ask(a.task, what);
+            let parts: Vec<String> = [&*format!("Agent: {}", a.by)].into_iter().chain(what.split("\n\n")).map(tr).collect();
+            self.send(Msg::Ask { id: self.id, what: parts.join("\n\n"), answer });
+            let ok = asked.recv_timeout(agents::PATIENCE).unwrap_or_else(|_| {
+                self.send(Msg::Late { id: self.id });
+                false
+            });
+            a.desk.answered(a.task, ok);
+            ok
+        } else {
+            self.send(Msg::Ask { id: self.id, what: what.into(), answer });
+            asked.recv().unwrap_or(false)
+        };
         std::thread::sleep(Duration::from_millis(400)); // the keyboard goes back to the app
         ok
     }
@@ -826,6 +906,9 @@ impl run::Stage for Stage {
         }
     }
     fn canvas(&self, f: &mut dyn FnMut(&mut Canvas)) {
+        if self.agent.is_some() && self.cancel.is_set() {
+            return; // the user has gone on without it
+        }
         f(&mut lock(&self.canvas));
         self.send(Msg::Drawn);
     }
@@ -838,6 +921,9 @@ impl run::Stage for Stage {
             std::thread::sleep(Duration::from_millis(30));
         }
         true
+    }
+    fn agent(&self) -> bool {
+        self.agent.is_some()
     }
 }
 
@@ -942,6 +1028,7 @@ const HIDE: u32 = 12;
 const PARENT: u32 = 13;
 const UPDATE: u32 = 14;
 const AUTO_UPDATE: u32 = 15;
+const AGENTS: u32 = 16;
 const AI: u32 = 100;
 const LOOK: u32 = 200;
 const COLOR: u32 = 220;
@@ -983,6 +1070,7 @@ fn menu(session: bool, all: &[(&str, &str, bool)]) -> Vec<MenuItem> {
         under("I speak", speeches),
         line(),
         item(NEVER_ASK, "Never ask before risky steps", settings::on("never_ask")),
+        item(AGENTS, "Let other programs control Vesper", settings::on("agents")),
         item(STAND_IN, "Use another AI if this one fails", settings::on("stand_in")),
         item(RECORDINGS, "Show drawings in recordings", settings::on("in_recordings")),
         item(AT_LOGIN, "Start with the computer", settings::on("at_login")),
@@ -1040,7 +1128,10 @@ const RING: f64 = 0.45;
 struct App {
     brain: Brain,
     /// run::run; tests put something else here
-    work: fn(&str, &Cancel, Option<&Gate>, &dyn run::Stage) -> String,
+    work: fn(&str, &Cancel, Option<&Gate>, &dyn run::Stage) -> Result<String, String>,
+    desk: Arc<Desk>,
+    /// where other programs come in, while the switch is on
+    door: Option<agents::Door>,
     ear: Ear,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -1098,10 +1189,19 @@ impl App {
         let (tell, heard_rx) = mpsc::channel();
         let d = os::display();
         let (place, scale) = home(&d);
+        let post = Mutex::new((tx.clone(), w.waker()));
+        let post = move |order| {
+            let post = lock(&post);
+            let _ = post.0.send(Msg::Agent(order));
+            post.1.wake();
+        };
+        let desk = Arc::new(Desk::new(post, run::screen_for_agents, os::data_dir().join("agents.log")));
         let brain = Brain { by_name: settings::on("by_name"), learned: settings::list("learned"), ..Default::default() };
         App {
             brain,
             work: run::run,
+            desk,
+            door: None,
             ear: Ear::new(tell),
             tx,
             rx,
@@ -1198,6 +1298,9 @@ impl App {
             self.brain.show(words);
             self.brain.hide_after(20.0, now);
         }
+        if settings::on("agents") {
+            self.let_in(now);
+        }
         if listen {
             self.brain.start_session(now);
         }
@@ -1213,6 +1316,18 @@ impl App {
             }
         });
         w.waker().wake(); // the first frame: the avatar, and listening for the name
+    }
+
+    /// Opens the way in for other programs.
+    fn let_in(&mut self, now: Instant) {
+        match agents::address().and_then(|at| agents::Door::open(self.desk.clone(), at)) {
+            Ok(door) => self.door = Some(door),
+            Err(why) => {
+                log(&why);
+                self.brain.show(why);
+                self.brain.hide_after(8.0, now);
+            }
+        }
     }
 
     fn hints(&self, dozing: bool) -> Vec<String> {
@@ -1303,7 +1418,8 @@ impl App {
     }
 
     fn launch(&mut self, id: u64, command: String, cancel: Cancel, gate: Option<Arc<Gate>>, w: &mut Windows) {
-        let stage = Stage { id, tx: self.tx.clone(), waker: w.waker(), canvas: self.canvas.clone(), drafting: self.drafting.clone(), cancel: cancel.clone() };
+        let agent = self.brain.agent.clone().filter(|_| self.brain.job.as_ref().is_some_and(|j| j.0 == id)).map(|(task, by)| Agent { desk: self.desk.clone(), task, by });
+        let stage = Stage { id, agent, tx: self.tx.clone(), waker: w.waker(), canvas: self.canvas.clone(), drafting: self.drafting.clone(), cancel: cancel.clone() };
         let work = self.work;
         std::thread::spawn(move || {
             let reply = guarded("a command", || work(&command, &cancel, gate.as_deref(), &stage));
@@ -1311,7 +1427,13 @@ impl App {
             if gate.is_some_and(|g| !g.finish()) {
                 return;
             }
-            let reply = reply.unwrap_or_else(|| "Something went wrong.".into());
+            let end = reply.unwrap_or_else(|| Err("Something went wrong.".into()));
+            let reply = end.clone().unwrap_or_else(|why| why);
+            if let Some(a) = &stage.agent {
+                // the window's thread is free of it before the agent hears of it and sends the next one
+                stage.send(Msg::Done { id, reply });
+                return a.desk.finish(a.task, end);
+            }
             log(&if hearing::is_nothing(&reply) { "talk that was not for Vesper".into() } else { format!("{command} -> {reply}") });
             stage.send(Msg::Done { id, reply });
         });
@@ -1363,6 +1485,18 @@ impl App {
                     }
                 }
                 Msg::Drawn => {}
+                Msg::Late { id } => {
+                    if self.brain.job.as_ref().is_some_and(|j| j.0 == id) {
+                        self.brain.answer(false, now);
+                    }
+                }
+                Msg::Agent(Order::Do { task, .. }) if self.door.is_none() || self.brain.in_use() || self.brain.busy() => self.desk.turn_away(task),
+                Msg::Agent(Order::Do { task, text, by, cancel }) => self.brain.hire(task, &by, text, cancel, now),
+                Msg::Agent(Order::Stop(task)) => {
+                    if self.brain.agent.as_ref().is_some_and(|a| a.0 == task) {
+                        self.brain.stop_now(now);
+                    }
+                }
                 Msg::Updated => self.updated = true,
                 Msg::Note(text) => {
                     if !self.brain.busy() {
@@ -1374,7 +1508,7 @@ impl App {
                     let current = self.brain.job.as_ref().is_some_and(|j| j.0 == id);
                     if current {
                         let drawing = lock(&self.canvas).items().iter().any(|i| !i.reply);
-                        let rest = run::take();
+                        let rest = if self.brain.agent.is_some() { vec![] } else { run::take() };
                         self.brain.done(id, &reply, &rest, drawing, now);
                     }
                 }
@@ -1401,6 +1535,9 @@ impl App {
     }
 
     fn open_bar(&mut self) {
+        if self.brain.agent.is_some() {
+            return self.brain.stop_now(Instant::now());
+        }
         if self.brain.question.is_some() {
             return;
         }
@@ -1442,6 +1579,7 @@ impl App {
                     }
                 }
                 Mouse::RightDown => {
+                    self.brain.drop_agent(now);
                     self.ais = crate::ai::all();
                     w.open_menu(&menu(self.brain.session, &self.ais), x as i32, y as i32);
                 }
@@ -1480,6 +1618,7 @@ impl App {
             settings::set(key, json!(on));
             on
         };
+        self.brain.drop_agent(now);
         match id {
             LISTEN if self.brain.session => self.brain.end_session("Voice session ended.", now),
             LISTEN => self.brain.start_session(now),
@@ -1491,6 +1630,16 @@ impl App {
             }
             TEACH => self.brain.teach(now),
             NEVER_ASK => log(&format!("bypass permissions {}", if flip("never_ask") { "ON" } else { "off" })),
+            AGENTS => {
+                self.door = None;
+                let on = flip("agents");
+                log(&format!("other programs {}", if on { "may control Vesper" } else { "are off" }));
+                if on {
+                    self.brain.show("Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.");
+                    self.brain.hide_after(8.0, now);
+                    self.let_in(now);
+                }
+            }
             STAND_IN => drop(flip("stand_in")),
             RECORDINGS => w.in_recordings(flip("in_recordings")),
             AT_LOGIN => {
@@ -1579,6 +1728,7 @@ impl App {
     }
 
     fn quit(&mut self, now: Instant, w: &mut Windows) {
+        self.door = None;
         self.brain.quit(now);
         self.obey(now, w);
         self.drafting.store(false, Ordering::SeqCst);
@@ -1770,7 +1920,7 @@ impl App {
             (Some(what), None) => {
                 let d = os::display();
                 let s = d.scale;
-                let (picture, buttons) = paint::question(&tr(what), s as f32);
+                let (picture, buttons) = paint::question(&if self.brain.agent.is_some() { what.clone() } else { tr(what) }, s as f32);
                 let (wide, high) = (picture.width() as f64, picture.height() as f64);
                 let area = Rect::new(d.area.x + (d.area.w - wide) / 2.0, d.area.y + (d.area.h - high) / 2.0, wide, high);
                 let buttons = buttons.map(|b| Rect::new(area.x + b.0 as f64 * s, area.y + b.1 as f64 * s, b.2 as f64 * s, b.3 as f64 * s));
@@ -1899,6 +2049,7 @@ impl win::App for App {
         self.receive(now, w);
         self.brain.tick(now);
         self.obey(now, w);
+        self.desk.owner(self.brain.in_use());
         let b = &self.brain;
         if self.updated && !b.busy() && !b.session && !b.bar && b.question.is_none() && lock(&self.canvas).items().is_empty() {
             self.updated = false;
@@ -2311,14 +2462,14 @@ mod tests {
     }
 
     /// Stands for run::run: says, draws, points, asks.
-    fn pretend(command: &str, _: &Cancel, _: Option<&Gate>, stage: &dyn run::Stage) -> String {
+    fn pretend(command: &str, _: &Cancel, _: Option<&Gate>, stage: &dyn run::Stage) -> Result<String, String> {
         stage.status("drawing");
         stage.canvas(&mut |c| {
             c.draw("200,420 400,420 400,560 200,560 200,420", "yellow", 1);
             c.label("A box", (420.0, 470.0), 1);
         });
         stage.point(700.0, 600.0, true);
-        if stage.confirm("delete the file “notes.txt”") { format!("Allowed: {command}") } else { "Cancelled.".into() }
+        if stage.confirm("delete the file “notes.txt”") { Ok(format!("Allowed: {command}")) } else { Err("Cancelled.".into()) }
     }
 
     /// Runs the app until `ready`, with a clock that goes faster than the real one.
@@ -2400,6 +2551,103 @@ mod tests {
         let (mut app, _) = asked(&mut w);
         app.event(Event::Menu(QUIT), &mut w);
         assert!(app.answer.is_none() && w.did.last().unwrap() == "quit");
+    }
+
+    /// An agent's task on the desk, with its question on the screen.
+    fn hired(w: &mut Windows) -> (App, Instant, Cancel) {
+        let mut app = App::new(w);
+        app.work = pretend;
+        let folder = std::env::temp_dir().join(format!("va-ui{}", std::process::id()));
+        #[cfg(unix)]
+        std::fs::create_dir_all(&folder).unwrap();
+        app.door = Some(agents::Door::open(app.desk.clone(), folder.join(format!("{:p}/agents.sock", Arc::as_ptr(&app.desk)))).unwrap());
+        let (cancel, mut now) = (Cancel::default(), Instant::now());
+        app.tx.send(Msg::Agent(Order::Do { task: 7, text: "draw a box".into(), by: "Claude Code".into(), cancel: cancel.clone() })).unwrap();
+        run_until(&mut app, w, &mut now, |a| a.ask_box.is_some());
+        (app, now, cancel)
+    }
+
+    #[test]
+    fn a_task_of_an_agent() {
+        // its name is in the question and on the pill; Allow by mouse; the answer is for the agent and not on the canvas
+        let mut w = Windows::default();
+        let (mut app, mut now, cancel) = hired(&mut w);
+        assert_eq!(app.brain.question.as_deref(), Some("Agent: Claude Code\n\ndelete the file “notes.txt”"));
+        assert_eq!(app.brain.pill.as_deref(), Some("Drawing · Agent: Claude Code"));
+        assert!(!app.brain.in_use() && app.escape);
+        let (layer, [_, allow], _) = app.ask_box.unwrap();
+        click(&mut app, &mut w, layer, allow.mid().0, allow.mid().1);
+        run_until(&mut app, &mut w, &mut now, |a| !a.brain.busy());
+        assert_eq!(app.brain.pill.as_deref(), Some("Allowed: draw a box · Agent: Claude Code"));
+        assert!(!cancel.is_set() && app.brain.agent.is_none() && lock(&app.canvas).items().is_empty());
+
+        // whatever the owner does ends it
+        for way in 0..7 {
+            let mut w = Windows::default();
+            let (mut app, now, cancel) = hired(&mut w);
+            let (x, y) = app.place.mid();
+            let layer = app.avatar;
+            match way {
+                0 => click(&mut app, &mut w, layer, x, y),
+                1 => app.event(Event::Called, &mut w),
+                2 => app.event(Event::Shortcut { down: true, at: now }, &mut w),
+                3 => app.event(Event::Menu(NEVER_ASK + 100_000), &mut w),
+                4 => {
+                    let (pill, _, area) = app.pill.clone().unwrap();
+                    click(&mut app, &mut w, pill, area.x + area.w - 10.0, area.mid().1);
+                }
+                5 => {
+                    // Esc says no to the question, twice more ends the task
+                    app.event(Event::Escape, &mut w);
+                    assert!(app.brain.question.is_none() && !cancel.is_set());
+                    app.event(Event::Escape, &mut w);
+                    app.event(Event::Escape, &mut w);
+                }
+                _ => {
+                    app.tx.send(Msg::Agent(Order::Stop(6))).unwrap();
+                    app.frame(now, &mut w);
+                    assert!(!cancel.is_set(), "another task");
+                    app.tx.send(Msg::Agent(Order::Stop(7))).unwrap();
+                    app.frame(now, &mut w);
+                }
+            }
+            app.frame(now, &mut w);
+            assert!(cancel.is_set() && app.ask_box.is_none() && app.brain.agent.is_none() && !app.brain.busy() && !app.brain.bar, "way {way}");
+            assert!(lock(&app.canvas).items().is_empty());
+        }
+
+        // not while the owner uses Vesper, and not with the switch off
+        let mut w = Windows::default();
+        let (mut app, now) = asked(&mut w);
+        let mut order = |app: &mut App| {
+            app.tx.send(Msg::Agent(Order::Do { task: 1, text: "x".into(), by: "y".into(), cancel: Cancel::default() })).unwrap();
+            app.frame(now, &mut w);
+        };
+        order(&mut app);
+        assert!(app.brain.agent.is_none() && app.brain.in_use() && app.brain.question.is_some());
+        app.brain = Brain::default();
+        order(&mut app);
+        assert!(app.brain.agent.is_none());
+    }
+
+    #[test]
+    fn nobody_says_yes_to_an_agent() {
+        let mut now = Instant::now();
+        for by_name in [false, true] {
+            let mut b = Brain { by_name, ..Default::default() };
+            let cancel = Cancel::default();
+            b.hire(1, "Claude", "tidy up".into(), cancel.clone(), now);
+            let id = b.job.as_ref().unwrap().0;
+            assert!(b.ask(id, "delete all") && !has(&did(&mut b), "listen"));
+            for words in ["yes", "yes yes", "allow", "Hey Vesper yes", "Hey Vesper, yes"] {
+                b.words(words, now);
+                b.silent(0.1, now);
+                until(&mut b, &mut now, 3000);
+                assert!(!did(&mut b).iter().any(|d| d == "answer true"), "{words}");
+            }
+            // called by its name it is the owner's again
+            assert_eq!((cancel.is_set(), b.question.is_none(), b.session), (by_name, by_name, by_name));
+        }
     }
 
     /// cargo test ui::tests::picture -- --ignored, then look at target/pictures/screen.png

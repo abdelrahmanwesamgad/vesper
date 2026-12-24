@@ -210,5 +210,10 @@
  "Windows does not let Vesper read the screen (UI Automation did not start).": "O Windows não deixa o Vesper ler a tela (o UI Automation não foi iniciado).",
  "Windows did not save the start at sign-in (error {})": "O Windows não salvou a inicialização ao entrar (erro {})",
  "Already checking for updates": "Busca de atualizações já em andamento",
- "No updates for a build with your own changes": "Não há atualizações para uma compilação com suas próprias alterações"
+ "No updates for a build with your own changes": "Não há atualizações para uma compilação com suas próprias alterações",
+ "Let other programs control Vesper": "Permitir que outros programas controlem o Vesper",
+ "Agent: {}": "Agente: {}",
+ "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "Programas como o Claude Code podem então dar tarefas ao Vesper e ler a tela. Os passos arriscados deles sempre perguntam a você.",
+ "The AI says: “{}”": "A IA diz: “{}”",
+ "This is only the start of it: {} characters": "Este é só o começo: {} caracteres no total"
 }
