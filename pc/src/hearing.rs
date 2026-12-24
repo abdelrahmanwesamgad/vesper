@@ -370,7 +370,13 @@ pub fn is_empty_command(text: &str) -> bool {
 
 /// True when the user says only a stop word while Vesper is working.
 pub fn is_stop(text: &str) -> bool {
-    matches!(normalize_words(text).as_str(), "stop" | "cancel" | "وقف" | "توقف")
+    stop_in(&[crate::texts::language(), crate::texts::speech()], text)
+}
+
+/// English and Arabic count in every language.
+fn stop_in(languages: &[&str], text: &str) -> bool {
+    let said = crate::texts::plain(&normalize_words(text));
+    languages.iter().chain(&["en", "ar"]).any(|l| crate::texts::said(l, "#stop").contains(&said))
 }
 
 /// True when the user calls Vesper by name just to stop it ("Vesper, stop").
@@ -690,6 +696,10 @@ mod tests {
         for s in ["stop", "Stop!", "CANCEL", "وقف", "توقف"] {
             assert!(is_stop(s), "{s}");
         }
+        for (l, s) in [("de", "Stopp!"), ("de", "Hör auf."), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("de", "stop"), ("de", "إلغاء")] {
+            assert!(stop_in(&[l], s), "{l} {s}");
+        }
+        assert!(["para la música", "nein", "mach weiter", ""].iter().all(|s| !stop_in(&["de", "es"], s)));
         assert!(!is_stop("stop the music"));
         assert!(!is_stop("stop listening"));
 

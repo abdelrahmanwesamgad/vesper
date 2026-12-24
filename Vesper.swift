@@ -2603,7 +2603,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
                 sessionItem?.state = .on
                 log("voice session on")
                 waiting = true
-                if !heard.isEmpty { settle(after: pauseAfter(heard)) }
+                if !heard.isEmpty { settle(after: pause(heard)) }
                 return
             }
             bat.mood = busy ? .working : .idle
@@ -2627,6 +2627,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         if let gate = ahead, sameWords(gate.command, heard), gate.accept() { takeOver() }
         else { start(heard) }
     }
+    func pause(_ text: String) -> Double { busy && isStop(text) ? 0.4 : pauseAfter(text) }
     func settle(after s: Double) {
         settleWork?.cancel()
         let work = DispatchWorkItem {
@@ -2635,7 +2636,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if self.session {
                 self.stopListening()
                 if isGoodbye(self.heard) { self.endSession(isArabic(self.heard) ? "مع السلامة" : "See you later") } else if self.heard.isEmpty { return }
-                else if self.busy, ["stop", "cancel", "وقف", "توقف"].contains(spokenWords(self.heard).joined(separator: " ")) { self.stopNow() }
+                else if self.busy, isStop(self.heard) { self.stopNow() }
                 else if self.busy { inbox.add(self.heard); self.showPill("got it: " + self.heard) } // a command was typed meanwhile
                 else { self.begin() }
             }
@@ -2731,7 +2732,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             self.heard = text
             self.showHeard(text)
             if self.waiting && self.session { self.planAhead() } // think during the pause that ends a sentence
-            if self.waiting { self.settle(after: self.session ? pauseAfter(text) : final ? 0 : 0.3) }
+            if self.waiting { self.settle(after: self.session ? self.pause(text) : final ? 0 : 0.3) }
             else if !self.busy { self.planAhead() }
         }
         mine = ear

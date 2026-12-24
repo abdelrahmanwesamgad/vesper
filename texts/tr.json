@@ -165,6 +165,7 @@
  "own build": "kendi derlemeniz",
  "#yes": "evet|izin ver|onaylıyorum|onayla|devam et",
  "#no": "hayır|iptal|iptal et|dur|vazgeç|yeter",
+ "#stop": "dur|durdur|yeter|iptal|iptal et|vazgeç|bırak",
  "#polite": "tamam|peki|harika|süper|teşekkürler|teşekkür ederim|sağ ol|ve",
  "#bye": "hoşça kal|görüşürüz|güle güle|bay bay|sonra görüşürüz|yarın görüşürüz|kendine iyi bak|dinlemeyi bırak",
  "Next step: {}": "Sonraki adım: {}",

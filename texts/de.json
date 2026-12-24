@@ -165,6 +165,7 @@
  "own build": "eigener Build",
  "#yes": "ja|jawohl|erlauben|mach das|einverstanden",
  "#no": "nein|nee|abbrechen|stopp|halt|lass das",
+ "#stop": "stopp|halt|abbrechen|brich ab|hör auf|aufhören|lass das|anhalten",
  "#polite": "ok|okay|alles klar|gut|super|cool|danke|vielen dank|und",
  "#bye": "tschüss|auf wiedersehen|bis später|bis bald|bis dann|bis morgen|hör nicht mehr zu",
  "Next step: {}": "Nächster Schritt: {}",

@@ -165,6 +165,7 @@
  "own build": "own build",
  "#yes": "yes|allow|go ahead",
  "#no": "no|cancel|stop",
+ "#stop": "stop|cancel",
  "#polite": "ok|okay|alright|great|cool|thanks|thank you|and",
  "#bye": "bye|bye bye|goodbye|see you|see you later|see you soon|see you tomorrow|talk to you later|stop listening",
  "Next step: {}": "Next step: {}",

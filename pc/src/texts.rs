@@ -99,7 +99,7 @@ pub fn tr(text: &str) -> String {
     translate(language(), text)
 }
 
-/// Words people say, "#yes", "#no", "#polite" or "#bye", in one language.
+/// Words people say, "#yes", "#no", "#stop", "#polite" or "#bye", in one language.
 pub fn said(language: &str, what: &str) -> Vec<String> {
     table(language).iter().find(|(k, _)| k == what).map(|(_, v)| v.split('|').map(plain).collect()).unwrap_or_default()
 }

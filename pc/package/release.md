@@ -6,6 +6,7 @@
 
 **New in 0.4.5**
 - Short commands work at once, without the AI, in Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish too: "Kopieren", "nouvel onglet", "deshacer", "Öffne Chrome".
+- "Stop" while Vesper works is understood in these languages too: "Stopp", "arrête", "basta".
 
 **New in 0.4.4**, for people with more than one keyboard layout
 - Linux without Wayland: shortcuts are the right ones while the second layout is on. Before, "select all" could become "quit" on a French one, and "undo" could become "redo" on a German one.

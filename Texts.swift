@@ -58,8 +58,8 @@ enum Texts {
         }
         return text
     }
-    /// Words people say: "#polite" or "#bye".
-    static func said(_ what: String) -> [String] { (tables[language]?[what] ?? "").components(separatedBy: "|").filter { !$0.isEmpty }.map(plain) }
+    /// Words people say: "#stop", "#polite" or "#bye".
+    static func said(_ what: String, _ language: String = Texts.language) -> [String] { (tables[language]?[what] ?? "").components(separatedBy: "|").filter { !$0.isEmpty }.map(plain) }
     /// Without what a recognizer writes one way or another: hamza, and the dot that a small Turkish İ keeps.
     static func plain(_ s: String) -> String { plainArabic(s).replacingOccurrences(of: "\u{307}", with: "", options: .literal) }
 }
@@ -81,8 +81,15 @@ func goodbyeHere(_ words: String) -> Bool {
     }
     return true
 }
+/// Only a word like "stop", said while Vesper works. English and Arabic count in every language.
+func isStop(_ text: String, _ language: String = Texts.language) -> Bool {
+    let said = Texts.plain(spokenWords(text).joined(separator: " "))
+    return [language, "en", "ar"].contains { Texts.said("#stop", $0).contains(said) }
+}
 
 func textsSelftest() {
+    for (language, said) in [("de", "Stopp!"), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("de", "stop"), ("en", "Cancel"), ("de", "إلغاء")] { precondition(isStop(said, language), said) }
+    precondition(["para la música", "no", "stop the music", ""].allSatisfy { !isStop($0, "es") })
     precondition(["اشتراك", "الاشتراك الآن", "الرد", "Para aktar", "Удалить", "УДАЛИТЬ", "Sil", "اشتر الآن"].allSatisfy { isRisky($0) })
     precondition(["الاشتراكية", "الردهة", "İçe aktar", "Dışa aktar"].allSatisfy { !isRisky($0) })
     let keys = ["Stopped.", "Allow", "Cancel", "Vesper wants to:", "delete the selection in {}"]

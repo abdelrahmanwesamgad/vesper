@@ -316,7 +316,7 @@ impl Brain {
     }
 
     fn pause(&self, text: &str) -> f64 {
-        hearing::pause_after_in(text, &self.front, &self.apps)
+        if self.busy() && hearing::is_stop(text) { 0.4 } else { hearing::pause_after_in(text, &self.front, &self.apps) }
     }
     fn settle(&mut self, s: f64, now: Instant) {
         let at = now + secs(s);
@@ -2077,7 +2077,9 @@ mod tests {
 
         // "stop" while it works, in a session
         let mut b = Brain { by_name: true, session: true, ..Default::default() };
+        assert_eq!(b.pause("stop"), 1.5, "the music may follow");
         b.submit("write a long poem", now);
+        assert_eq!((b.pause("Stop."), b.pause("stop the music")), (0.4, 0.9));
         let id = b.job.as_ref().unwrap().0;
         assert!(has(&did(&mut b), "doze"), "it listens for its name while it works");
         b.words("Vesper, stop", now);
