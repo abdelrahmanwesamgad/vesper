@@ -101,6 +101,8 @@ func textsSelftest() {
     precondition(["para la música", "no", "stop the music", ""].allSatisfy { !isStop($0, "es") })
     precondition(["اشتراك", "الاشتراك الآن", "الرد", "Para aktar", "Удалить", "УДАЛИТЬ", "Sil", "اشتر الآن", "Verwijderen", "Wyślij", "Usuń konto", "Видалити", "Надіслати"].allSatisfy { isRisky($0) })
     precondition(["الاشتراكية", "الردهة", "İçe aktar", "Dışa aktar", "Annuleren", "Zapisz", "Anuluj", "Зберегти", "Скасувати"].allSatisfy { !isRisky($0) })
+    precondition(["Call", "Video call", "Accept", "I agree", "Anrufen", "Zustimmen", "Appeler", "J’accepte", "Llamar", "Videochamada", "Accetta", "Позвонить", "Принять", "Kabul et", "Bellen", "Zadzwoń", "Прийняти", "اتصل", "قبول"].allSatisfy { isRisky($0) })
+    precondition(["Call log", "Missed calls", "Accept all", "Aceptar", "Ara", "Ligar", "Anrufliste", "Recall", "موافق", "اتصال", "Agreement"].allSatisfy { !isRisky($0) })
     let keys = ["Stopped.", "Allow", "Cancel", "Vesper wants to:", "delete the selection in {}"]
     for (language, _) in Texts.languages where language != "en" {
         precondition(keys.allSatisfy { Texts.translate(language, $0) != $0 }, language)

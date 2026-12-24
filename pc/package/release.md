@@ -5,6 +5,8 @@
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
 **New in 0.4.10**
+- Vesper asks before it presses "Call" or "Accept", in all twelve languages. Before, it asked for sending, deleting and paying, but not for these.
+- Dutch: better texts, more ways to say louder and quieter, and "doorsturen" (forward) asks first.
 - Dutch, Polish and Ukrainian: a few short commands are understood that speech recognition writes with a wrong letter.
 
 **New in 0.4.9**: Dutch, Polish and Ukrainian
