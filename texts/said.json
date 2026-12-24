@@ -93,7 +93,7 @@
 },
 "fr": {
   "google": ["cherche {} sur google", "recherche {} sur google", "cherche sur google {}", "recherche sur google {}"],
-  "open my downloads folder": ["dossier téléchargements", "dossier de téléchargements"],
+  "open my downloads folder": ["dossier téléchargements", "dossier téléchargement", "dossier de téléchargements"],
   "open my documents folder": ["documents", "dossier documents"],
   "open my desktop folder": ["bureau"],
   "open wifi settings": ["réglages wifi", "réglages wi-fi", "paramètres wifi", "paramètres wi-fi"],
@@ -226,7 +226,7 @@
   "open my documents folder": ["документы", "папку документы"],
   "open my desktop folder": ["рабочий стол"],
   "open wifi settings": ["настройки wifi", "настройки wi-fi", "настройки вайфай"],
-  "open bluetooth settings": ["настройки bluetooth", "настройки блютуз"],
+  "open bluetooth settings": ["настройки bluetooth", "настройки блютуз", "настройки блютус"],
   "open sound settings": ["настройки звука"],
   "open display settings": ["настройки экрана"],
   "open downloads": ["загрузки"],

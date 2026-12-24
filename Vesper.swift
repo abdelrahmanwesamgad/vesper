@@ -1603,7 +1603,8 @@ private func names(_ said: String) -> [String] {
     let others = [bare] + endings.map { bare.replacingOccurrences(of: $0.0, with: $0.1, options: .regularExpression) }
     let all = [said] + others.filter { $0 != said }
     // "open documents" and the like: what a folder or a page of the settings is called, after any word for "open"
-    let place = saidFor.first { of, words in of.hasPrefix("open ") && words.contains { word in all.contains { Texts.plain($0) == Texts.plain(word) } } }?.key
+    func sound(_ s: String) -> String { Texts.plain(s.filter { !" -".contains($0) }) } // "Wi Fi", "wi-fi"
+    let place = saidFor.first { of, words in of.hasPrefix("open ") && words.contains { word in all.contains { sound($0) == sound(word) } } }?.key
     return (place.map { [$0] } ?? []) + all.map { "open " + $0 }
 }
 private func inWords(_ command: String, _ front: String) -> (Action, String)? {

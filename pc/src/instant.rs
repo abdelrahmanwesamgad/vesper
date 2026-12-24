@@ -236,7 +236,8 @@ fn resolve_app<'a>(said: &str, apps: &'a [String], ending: bool) -> Option<&'a s
     if canonical == "settings" {
         return None;
     }
-    if let Some(found) = pick_app(canonical, apps, ending) {
+    // on an Arabic computer the calendar is called "التقويم", on an English one "Calendar"
+    if let Some(found) = pick_app(canonical, apps, ending).or_else(|| pick_app(&low, apps, ending)) {
         return Some(found);
     }
     for &cand in alias_candidates(canonical, ending) {
@@ -307,7 +308,8 @@ fn names(said: &str) -> Vec<String> {
     let others = endings.iter().filter(|(end, _)| end.is_match(bare)).map(|(end, name)| end.replace(bare, *name).into_owned());
     let all: Vec<String> = [said, bare].map(str::to_owned).into_iter().chain(others).collect();
     // "open documents" and the like: what a folder or a page of the settings is called, after any word for "open"
-    let place = said_for().iter().find(|(of, words)| of.starts_with("open ") && words.iter().any(|word| all.iter().any(|one| crate::texts::plain(one) == crate::texts::plain(word))));
+    let sound = |s: &str| crate::texts::plain(&s.replace([' ', '-'], "")); // "Wi Fi", "wi-fi"
+    let place = said_for().iter().find(|(of, words)| of.starts_with("open ") && words.iter().any(|word| all.iter().any(|one| sound(one) == sound(word))));
     place.map(|(of, _)| of.clone()).into_iter().chain(all.iter().map(|name| format!("open {name}"))).collect()
 }
 
@@ -587,7 +589,7 @@ mod tests {
             assert_eq!(instant(&one, "", &list).unwrap().0.text, "https://www.google.com/search?q=xyz", "{one}");
         }
         assert!(["busca en google", "suche bei google nach", "cerca su google"].iter().all(|s| instant(s, "", &list).is_none()));
-        for (one, place) in [("Abre la carpeta de descargas", "my downloads folder"), ("İndirilenler klasörünü aç", "my downloads folder"), ("ouvre les réglages du son", "sound settings"), ("افتح التنزيلات", "downloads")] {
+        for (one, place) in [("Abre la carpeta de descargas", "my downloads folder"), ("Abra as configurações de Wi Fi.", "wifi settings"), ("Открой настройки вай-фай.", "wifi settings"), ("İndirilenler klasörünü aç", "my downloads folder"), ("ouvre les réglages du son", "sound settings"), ("افتح التنزيلات", "downloads")] {
             assert_eq!(instant(one, "Notepad", &list).unwrap().0.text, place, "{one}");
         }
         assert!(instant("ouvre les téléchargements", "Google Chrome", &list).is_none()); // may mean those of the browser
@@ -704,6 +706,8 @@ mod tests {
         for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка"), ("Takvimi aç", "Takvim"), ("müziği aç", "Müzik"), ("Hesap makinesini'ni aç", "Hesap Makinesi"), ("Safari'yi aç", "Safari"), ("Safariyi açar mısın", "Safari")] {
             assert_eq!(instant(go, "", &apps(&["Notizen", "Calendrier", "Safari", "Calculadora", "Музыка", "Takvim", "Müzik", "Hesap Makinesi"])).unwrap().0.text, app, "{go}");
         }
+        assert_eq!(instant("افتح التقويم", "", &apps(&["التقويم"])).unwrap().0.text, "التقويم");
+        assert_eq!(instant("افتح التقويم", "", &apps(&["Calendar"])).unwrap().0.text, "Calendar");
         assert!(["go back to youtube", "go back to home", "go back to the list"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
         assert!(instant("open my", "", &win).is_none() && instant("open my car", "", &win).is_none());
         assert_eq!(instant("Open display settings", "", &win).unwrap().0.kind, "open_place");
