@@ -369,14 +369,18 @@ def other_window():
     """A plain app that Vesper asks about once. Its History menu holds what no agent may be told."""
     entry = "Vault-5521 statement"
     if WINDOWS:
-        import tkinter
+        import ctypes, tkinter
         w = tkinter.Tk()
         w.title("Other app")
-        bar, history = tkinter.Menu(w), tkinter.Menu(w, tearoff=0)
-        history.add_command(label=entry)
-        bar.add_cascade(label="History", menu=history)
-        w.config(menu=bar)
         w.geometry("400x200")
+        w.update()
+        # Tk draws the items of its own menus itself, so nobody can read their names
+        u, handle, text = ctypes.windll.user32, ctypes.c_void_p, ctypes.c_wchar_p
+        u.CreateMenu.restype = u.CreatePopupMenu.restype = handle
+        u.AppendMenuW.argtypes, u.SetMenu.argtypes = [handle, ctypes.c_uint, handle, text], [handle, handle]
+        bar, history = u.CreateMenu(), u.CreatePopupMenu()
+        assert u.AppendMenuW(history, 0, 5521, entry) and u.AppendMenuW(bar, 0x10, history, "History")  # 0x10: MF_POPUP
+        assert u.SetMenu(int(w.wm_frame(), 16), bar)
         w.mainloop()
     else:
         import gi
