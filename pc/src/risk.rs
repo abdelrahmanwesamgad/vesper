@@ -654,7 +654,8 @@ pub fn guards_privacy(app: &str, window: &str) -> bool {
     if raw.is_empty() {
         return true;
     }
-    let low = raw.to_lowercase().replace('\u{ad}', ""); // GNOME hides hyphens in long French names
+    // GNOME hides hyphens in long French names, Windows marks for the direction in Arabic ones
+    let low = raw.to_lowercase().replace(['\u{ad}', '\u{200e}', '\u{200f}'], "");
     let mut page = low.as_str();
     for sep in [" — ", " – ", " - "] {
         if let Some((a, b)) = page.split_once(sep) {
@@ -1089,6 +1090,7 @@ mod tests {
         for (app, page) in [("Control Panel", "User Accounts"), ("Control Panel", "Anmeldeinformationsverwaltung"), ("Netplwiz", "User Accounts"), ("Systempropertiesremote", "System Properties"), ("Systempropertiesperformance", "Performance Options")] {
             assert!(guards_privacy(app, page), "{app}");
         }
+        assert!(!guards_privacy("Settings", "النظام > \u{200f}\u{200f}الخلفية"));
         assert!(!guards_privacy("Control Panel", "Sound") && !guards_privacy("File Explorer", "User Accounts"));
         assert!(guards_privacy("Settings", "صفحة جديدة"));
         assert!(guards_privacy("Settings", ""));

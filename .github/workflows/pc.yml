@@ -173,6 +173,9 @@ jobs:
           name: ${{ matrix.os }}
           path: |
             pictures
+      - name: On the pretend computer # last, so that nothing of it gets into the packages
+        if: success() || failure()
+        run: cargo test --release --locked --features pretend
   wayland: # what people download, on desktops that let no program press keys on its own
     needs: linux
     strategy:

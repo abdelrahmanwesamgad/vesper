@@ -255,6 +255,10 @@ fn windows_security_is_known_in_every_language() {
 #[ignore]
 fn the_run_box_is_known_without_its_title() {
     start().unwrap();
+    if front().app == "Search" {
+        press("esc").unwrap(); // a new Windows 11 starts with it open, and then takes no win+r
+        wait(3000, || front().app != "Search");
+    }
     press("win+r").unwrap();
     assert!(wait(8000, || run_box(foreground())), "{:?}, class {}", front(), class_of(foreground()));
     let front = front();
