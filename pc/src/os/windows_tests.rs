@@ -249,6 +249,7 @@ fn windows_security_is_known_in_every_language() {
     assert_eq!(crate::risk::plain_name("Windows-Sicherheit".into(), &[&app_name(&exe, None)]), "Windows Security");
     assert!(crate::risk::guards_privacy(&front.app, &front.window));
     press("alt+f4").unwrap();
+    wait(5000, || foreground() != front.id as isize); // the next test waits for the start menu, not for this to close
 }
 
 #[test]
