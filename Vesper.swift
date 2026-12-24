@@ -524,7 +524,7 @@ func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint, agent: Bool
 
 /// The step for the program that asked: a menu item as findMenu tells it, and one that is clicked without its name, which only the screen has.
 func toldStep(_ a: Action, _ step: String, _ m: Meets) -> String {
-    if a.kind.hasPrefix("click"), m.role == "AXMenuItem" { return "click an item in the open menu" }
+    if a.kind.hasPrefix("click"), m.role == "AXMenuItem" { return "click a menu item" }
     guard a.kind == "menu", case let (item, _, told) = findMenu(a.text, agent: true), item != nil else { return step }
     return "choose " + told
 }
@@ -3370,7 +3370,7 @@ func selftest() {
     var inOpen = Meets()
     inOpen.role = "AXMenuItem"
     let words = toldStep(item, shows, inOpen), both = agentQuestions(item, shows + " in Preview", shows, words, "Open PRIVATE.txt", "Preview")!
-    precondition(toldStep(item, shows, Meets()) == shows && both.0.contains("PRIVATE") && both.1 == "click an item in the open menu in Preview\n\nPreview" && stepNote(item, (true, "clicked PRIVATE.txt"), agent: true, told: words) == "clicked an item in the open menu")
+    precondition(toldStep(item, shows, Meets()) == shows && both.0.contains("PRIVATE") && both.1 == "click a menu item in Preview\n\nPreview" && stepNote(item, (true, "clicked PRIVATE.txt"), agent: true, told: words) == "clicked a menu item")
     precondition(choose("File > Exp", agent: true).told == "File > Exp" && choose("File > None", agent: true).note.contains("there is: Open Recent") && !isHarmless(["Tools", ""]) && !isHarmless(["File", "Open Recent"]) && !isHarmless(["Window"]) && isHarmless(["Format", "Font"]))
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(["chrome://password-manager/passwords", "edge://wallet/passwords", "about:logins", "about:preferences#privacy", "https://my.1password.com/vaults", "https://passwords.google.com/"].allSatisfy(passwordPage) && !["https://example.com/login", "https://not1password.com", "chrome://settings/appearance", "about:blank", ""].contains(where: passwordPage))

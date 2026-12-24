@@ -405,7 +405,7 @@ func outward(_ why: String) -> String {
 /// What a done step says to the one who asked for it.
 func stepNote(_ a: Action, _ r: (ok: Bool, note: String), agent: Bool, told: String) -> String {
     if !agent { return r.note }
-    if r.ok, a.kind == "menu" || told == "click an item in the open menu" { return told.replacingOccurrences(of: "^choose", with: "chose", options: .regularExpression).replacingOccurrences(of: "^click ", with: "clicked ", options: .regularExpression) }
+    if r.ok, a.kind == "menu" || told == "click a menu item" { return told.replacingOccurrences(of: "^choose", with: "chose", options: .regularExpression).replacingOccurrences(of: "^click ", with: "clicked ", options: .regularExpression) }
     return !r.ok ? outward(r.note) : a.kind == "type" ? "typed \(a.text.count) characters" : r.note
 }
 /// The last answer. missed: for an agent, the step that failed on the way: the AI may have found another one, or says "Done." all the same.
@@ -423,7 +423,7 @@ func agentQuestion(_ a: Action, _ risk: String?, _ step: String, _ announced: St
 }
 /// The question for the owner, and the same for the program that asked, with the step as it is told.
 func agentQuestions(_ a: Action, _ risk: String?, _ step: String, _ told: String, _ announced: String?, _ place: String) -> (String, String)? {
-    agentQuestion(a, risk, step, announced, place).map { ($0, agentQuestion(a, risk?.replacingOccurrences(of: step, with: told), told, told == "click an item in the open menu" ? nil : announced, place) ?? told) }
+    agentQuestion(a, risk, step, announced, place).map { ($0, agentQuestion(a, risk?.replacingOccurrences(of: step, with: told), told, told == "click a menu item" ? nil : announced, place) ?? told) }
 }
 func screenForAgents() -> (text: String?, why: String) {
     if !AXIsProcessTrusted() { return (nil, noAccess) }
