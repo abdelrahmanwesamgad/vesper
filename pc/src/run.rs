@@ -1075,7 +1075,8 @@ impl Job<'_> {
             let why = closed_to_agents().or((!r.is_place(&os::front())).then_some(ANOTHER_WINDOW));
             match why.map_or_else(|| os::menu(&a.text, os::Menu::Find), |w| Err(w.into())) {
                 Ok(found) => {
-                    told = Some(os::told_menu(&found, &a.text));
+                    // the program hears only what was sent, the rest of a name can be the owner's
+                    told = Some(a.text.split('>').map(str::trim).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" > "));
                     a.text = found;
                 }
                 Err(why) => {
@@ -1131,9 +1132,13 @@ impl Job<'_> {
         let mut asked = None; // what the program hears of the question, if it is not all of it
         if agent {
             let announced = r.announced.take();
+            let element = usize::try_from(a.target).ok().filter(|_| a.kind == "click").and_then(|i| elements.get(i));
+            if spot.is_some() && (judged.target.role == "MenuItem" || element.is_some_and(|e| e.role == "MenuItem")) {
+                told = Some(String::new()); // its name is the app's, nobody has sent it
+            }
             let question = |risk: Option<String>, step: &str| agent_question(&a, risk.as_deref(), step, announced.as_deref(), &judged.place);
             asked = told.as_ref().and_then(|t| {
-                let its = format!("choose {t}");
+                let its = if t.is_empty() { "click a menu item".into() } else { format!("choose {t}") };
                 question(risk.as_ref().map(|r| r.replace(&step, &its)), &its)
             });
             risk = question(risk, &step);
@@ -1259,6 +1264,7 @@ impl Job<'_> {
         self.history.push(one_line(&if ok { note.clone() } else { format!("FAILED: {note}") }));
         self.stage.status(&match (agent, ok) {
             (true, true) if a.kind == "type" => format!("typed {} characters", a.text.chars().count()),
+            (true, true) if told.as_ref().is_some_and(String::is_empty) => "clicked a menu item".into(),
             (true, true) if told.is_some() => format!("chose {}", told.unwrap_or_default()),
             (true, false) => outward(&note),
             _ => note.clone(),
@@ -2296,8 +2302,50 @@ mod tests {
         assert_eq!(run(true, false, "History > private").0, run(true, false, "History > none").0);
         // a harmless menu is as before
         *lock(&os::MENU) = Some(["File > Export as PDF…", "File > Print…", "Edit > Undo"]);
-        assert!(run(true, false, "File > Exp").0.starts_with("choose File > Export as PDF… in Notepad"));
+        let (heard, asked, _) = run(true, false, "File > Exp");
+        assert!(heard.starts_with("choose File > Exp in Notepad") && heard.contains("|chose File > Exp|") && !heard.contains("PDF"), "{heard}");
+        assert_eq!(asked[0], "choose File > Export as PDF… in Notepad");
         assert!(run(true, false, "File > None").2.contains("there is: Export as PDF…, Print…"));
+        // the last files stand right in the File menu
+        for file in ["PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "C:\\PRIVATE", "12: PRIVATE", "PRIVATE Bank.docx (2)"] {
+            let paths = [format!("File > {file}"), "File > Print…".into(), "Edit > Undo".into()].map(|p| &*p.leak());
+            *lock(&os::MENU) = Some(paths);
+            for part in ["None", &file[..file.len() - 2]] {
+                let (heard, asked, prompts) = run(true, false, &format!("File > {part}"));
+                assert!(asked.is_empty() && did().is_empty() && heard.contains("there is no such menu item"), "{file}: {heard}");
+                assert!(prompts.contains("there is: Print…") && (part != "None" || !prompts.contains("PRIVATE")), "{file}: {prompts}");
+            }
+            let (heard, asked, _) = run(true, false, &format!("File > {}", file.to_lowercase()));
+            assert!(asked[0].contains(file) && !heard.contains("PRIVATE") && did() == [format!("menu File > {file}")], "{file}: {heard}");
+            assert!(run(true, false, "File").2.contains("Print…") && !run(true, false, "File").2.contains("PRIVATE"), "{file}");
+            run(false, false, &format!("File > {}", &file[..file.len() - 2]));
+            assert_eq!(did()[0], format!("menu File > {file}"), "the owner's");
+            assert!(run(false, false, "File > None").2.contains(file), "the owner's");
+        }
+    }
+
+    /// The name of a clicked menu item can be one of the owner's files or pages: only he reads it.
+    #[test]
+    fn a_clicked_menu_item_is_not_told() {
+        let _one = computer(&["PRIVATE.txt"]);
+        *lock(&os::AT) = "PRIVATE.txt".into();
+        lock(&SHOWS).as_mut().unwrap().0 = window(1, "Notepad");
+        for (role, hidden) in [("MenuItem", true), ("Button", false)] {
+            lock(&SHOWS).as_mut().unwrap().1.elements[0].role = role.into();
+            for (step, fails) in [(click(0), false), (Action { x: 5, y: 5, ..Action::new("click_xy", "") }, false), (click(0), true)] {
+                let ai = fake("A", move |_, act| give(act, std::slice::from_ref(&step), true, "Done."));
+                let stage = Test { agent: true, no: fails, ..Default::default() };
+                let said = go("x", &ai, &stage);
+                let heard = [lock(&stage.told).join("|"), lock(&stage.lines).join("|"), said].join("|");
+                if hidden {
+                    assert!(lock(&stage.asked)[0].starts_with("click “PRIVATE.txt”"), "{:?}", lock(&stage.asked));
+                    assert!(heard.starts_with("click a menu item") && !heard.contains("PRIVATE"), "{heard}");
+                    assert!(fails || heard.contains("|clicked a menu item|"), "{heard}");
+                } else {
+                    assert!(!heard.contains("menu item"), "{heard}");
+                }
+            }
+        }
     }
 
     /// The first look after a click comes before the menu does.

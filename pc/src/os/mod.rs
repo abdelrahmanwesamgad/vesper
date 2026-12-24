@@ -223,6 +223,11 @@ fn private(path: &[String]) -> bool {
     let lists = ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
     path.iter().any(|name| lists.iter().any(|l| name.starts_with(l)))
 }
+/// A name as menus list the last files by: with an ending, a folder or a number in front.
+fn like_a_file(name: &str) -> bool {
+    static FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[/\\]|\.\w|^[&_]?\d+\W").expect("a fixed pattern"));
+    FILE.is_match(name)
+}
 fn names_of(titles: &[String]) -> String {
     titles.iter().filter(|t| !t.is_empty()).take(40).cloned().collect::<Vec<_>>().join(", ")
 }
@@ -242,21 +247,24 @@ impl MenuPath {
         let harmless = || ["File", "Edit", "View", "Format", "Insert", "Tools", "Help"].contains(&self.taken[0].as_str());
         private(&self.taken) || (self.how != Menu::Choose && !self.taken.is_empty() && !(self.english && harmless()))
     }
+    /// The titles that an error may list and a beginning may find; "" for the others, also for the last files right in the File menu.
+    fn open_names(&self, titles: &[String]) -> Vec<String> {
+        let files = self.how != Menu::Choose && self.taken.first().is_some_and(|t| t == "File");
+        titles.iter().map(|t| if self.hides() || (files && like_a_file(t)) { String::new() } else { t.clone() }).collect()
+    }
     /// The item in the menu with these titles.
     fn take(&mut self, name: &str, titles: &[String]) -> Result<usize, String> {
         if self.taken.is_empty() {
             self.english = titles.iter().any(|t| t == "Edit"); // "File" is a menu in Italian as well
         }
-        let hides = self.hides();
-        let found = if hides && self.how != Menu::Choose {
+        let names = self.open_names(titles);
+        let found = if self.how == Menu::Choose { best_menu(name, titles) } else { best_menu(name, &names) }.or_else(|| {
             let mut same = (0..titles.len()).filter(|i| same_name(&titles[*i], name));
             same.next().filter(|_| same.next().is_none())
-        } else {
-            best_menu(name, titles)
-        };
+        });
         let i = found.ok_or_else(|| {
             let place = if self.taken.is_empty() { "the menu bar".into() } else { self.shown() };
-            let there = if hides { String::new() } else { format!("; there is: {}", names_of(titles)) };
+            let there = if self.hides() { String::new() } else { format!("; there is: {}", names_of(&names)) };
             format!("no “{name}” in {place}{there}")
         })?;
         self.taken.push(titles[i].clone());
@@ -266,20 +274,10 @@ impl MenuPath {
         self.taken.join(" > ")
     }
     fn is_menu(&self, titles: &[String]) -> String {
-        let with = if self.hides() { String::new() } else { format!(" with: {}", names_of(titles)) };
+        let with = if self.hides() { String::new() } else { format!(" with: {}", names_of(&self.open_names(titles))) };
         format!("“{}” is a menu{with}", self.shown())
     }
 }
-/// The path of a menu item for the program that asked for it: the words that it sent, and the app's only where they were a beginning.
-pub fn told_menu(shown: &str, sent: &str) -> String {
-    let parts = |s: &str| s.split('>').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect::<Vec<_>>();
-    let (shown, sent) = (parts(shown), parts(sent));
-    if shown.len() != sent.len() {
-        return sent.join(" > ");
-    }
-    shown.into_iter().zip(sent).map(|(real, own)| if same_name(&real, &own) { own } else { real }).collect::<Vec<_>>().join(" > ")
-}
-
 /// What has the keyboard inside the front window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Focus {
