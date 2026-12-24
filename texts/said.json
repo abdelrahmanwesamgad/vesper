@@ -5,6 +5,13 @@
   "go forward": ["forwards", "forward"]
 },
 "de": {
+  "open my downloads folder": ["downloads ordner", "downloads-ordner", "download-ordner", "download ordner"],
+  "open my documents folder": ["dokumente", "dokumente ordner", "dokumente-ordner"],
+  "open my desktop folder": ["schreibtisch", "desktop"],
+  "open wifi settings": ["wlan einstellungen", "wlan-einstellungen"],
+  "open bluetooth settings": ["bluetooth einstellungen", "bluetooth-einstellungen"],
+  "open sound settings": ["ton einstellungen", "toneinstellungen", "ton-einstellungen"],
+  "open display settings": ["display einstellungen", "display-einstellungen", "bildschirmeinstellungen", "anzeigeeinstellungen"],
   "please": ["bitte", "mal bitte"],
   "open": ["öffnen sie den", "öffnen sie die", "öffnen sie das", "öffnen sie meine", "öffnen sie meinen", "öffnen sie mein", "öffne den", "öffne die", "öffne das", "öffne meine", "öffne meinen", "öffne mein", "starte den", "starte die", "starte das", "starte meine", "starte meinen", "starte mein", "öffnen sie", "öffne", "starte"],
   "copy": ["kopieren", "kopier das", "kopiere das"],
@@ -40,6 +47,14 @@
   "exit full screen": ["vollbild beenden", "vollbild verlassen"]
 },
 "es": {
+  "open my downloads folder": ["carpeta descargas", "carpeta de descargas"],
+  "open my documents folder": ["documentos", "carpeta documentos", "carpeta de documentos"],
+  "open my desktop folder": ["escritorio"],
+  "open wifi settings": ["ajustes de wifi", "ajustes de wi-fi", "configuración de wifi", "configuración de wi-fi"],
+  "open bluetooth settings": ["ajustes de bluetooth", "configuración de bluetooth"],
+  "open sound settings": ["ajustes de sonido", "configuración de sonido"],
+  "open display settings": ["ajustes de pantalla", "configuración de pantalla"],
+  "open downloads": ["descargas"],
   "please": ["por favor"],
   "open": ["abre el", "abre la", "abre los", "abre las", "abre mi", "abre mis", "abrir el", "abrir la", "abrir los", "abrir las", "abrir mi", "abrir mis", "abre", "abrir"],
   "copy": ["copiar", "copia", "copia esto"],
@@ -74,6 +89,14 @@
   "exit full screen": ["salir de pantalla completa", "sal de pantalla completa"]
 },
 "fr": {
+  "open my downloads folder": ["dossier téléchargements", "dossier de téléchargements"],
+  "open my documents folder": ["documents", "dossier documents"],
+  "open my desktop folder": ["bureau"],
+  "open wifi settings": ["réglages wifi", "réglages wi-fi", "paramètres wifi", "paramètres wi-fi"],
+  "open bluetooth settings": ["réglages bluetooth", "paramètres bluetooth"],
+  "open sound settings": ["réglages son", "réglages du son", "paramètres de son", "paramètres du son"],
+  "open display settings": ["réglages d'écran", "réglages de l'écran", "paramètres d'affichage"],
+  "open downloads": ["téléchargements"],
   "please": ["s'il te plaît", "s'il vous plaît"],
   "open": ["ouvrez le", "ouvrez la", "ouvrez les", "ouvrez mon", "ouvrez ma", "ouvrez mes", "lancez le", "lancez la", "lancez les", "lancez mon", "lancez ma", "lancez mes", "ouvre le", "ouvre la", "ouvre les", "ouvre mon", "ouvre ma", "ouvre mes", "ouvrir le", "ouvrir la", "ouvrir les", "ouvrir mon", "ouvrir ma", "ouvrir mes", "lance le", "lance la", "lance les", "lance mon", "lance ma", "lance mes", "ouvrez", "lancez", "ouvre", "ouvrir", "lance"],
   "copy": ["copiez", "copié", "copiez ça", "copie", "copier", "copie ça"],
@@ -109,6 +132,14 @@
   "exit full screen": ["quittez le plein écran", "quitte le plein écran", "quitter le plein écran"]
 },
 "it": {
+  "open my downloads folder": ["cartella download", "cartella dei download"],
+  "open my documents folder": ["documenti", "cartella documenti"],
+  "open my desktop folder": ["scrivania"],
+  "open wifi settings": ["impostazioni wifi", "impostazioni wi-fi"],
+  "open bluetooth settings": ["impostazioni bluetooth"],
+  "open sound settings": ["impostazioni audio", "impostazioni suono"],
+  "open display settings": ["impostazioni schermo", "impostazioni dello schermo"],
+  "open downloads": ["download"],
   "please": ["per favore", "per piacere"],
   "open": ["apri il", "apri lo", "apri la", "apri i", "apri gli", "apri le", "avvia il", "avvia lo", "avvia la", "avvia i", "avvia gli", "avvia le", "apri", "avvia"],
   "copy": ["copia questo"],
@@ -143,6 +174,13 @@
   "exit full screen": ["esci da schermo intero"]
 },
 "pt": {
+  "open my downloads folder": ["pasta downloads", "pasta de downloads"],
+  "open my documents folder": ["documentos", "pasta documentos", "pasta de documentos"],
+  "open my desktop folder": ["área de trabalho"],
+  "open wifi settings": ["configurações de wifi", "configurações de wi-fi", "ajustes de wifi", "ajustes de wi-fi"],
+  "open bluetooth settings": ["configurações de bluetooth", "ajustes de bluetooth"],
+  "open sound settings": ["configurações de som", "ajustes de som"],
+  "open display settings": ["configurações de tela", "ajustes de tela"],
   "open": ["abra o", "abra a", "abra os", "abra as", "abre o", "abre a", "abre os", "abre as", "abrir o", "abrir a", "abrir os", "abrir as", "abra", "abre", "abrir"],
   "copy": ["copiar isso", "copia isso"],
   "paste": ["colar", "cola", "cola isso"],
@@ -177,6 +215,14 @@
   "exit full screen": ["sair da tela cheia", "sai da tela cheia"]
 },
 "ru": {
+  "open my downloads folder": ["папку загрузки", "папку загрузок"],
+  "open my documents folder": ["документы", "папку документы"],
+  "open my desktop folder": ["рабочий стол"],
+  "open wifi settings": ["настройки wifi", "настройки wi-fi", "настройки вайфай"],
+  "open bluetooth settings": ["настройки bluetooth", "настройки блютуз"],
+  "open sound settings": ["настройки звука"],
+  "open display settings": ["настройки экрана"],
+  "open downloads": ["загрузки"],
   "please": ["пожалуйста"],
   "open": ["открой", "открыть", "запусти"],
   "copy": ["копировать", "скопируй", "скопировать"],
@@ -212,6 +258,14 @@
   "exit full screen": ["выйди из полноэкранного режима"]
 },
 "tr": {
+  "open my downloads folder": ["indirilenler klasörü"],
+  "open my documents folder": ["belgeler", "belgeler klasörü"],
+  "open my desktop folder": ["masaüstü"],
+  "open wifi settings": ["wifi ayarları", "wi-fi ayarları"],
+  "open bluetooth settings": ["bluetooth ayarları"],
+  "open sound settings": ["ses ayarları"],
+  "open display settings": ["ekran ayarları"],
+  "open downloads": ["indirilenler"],
   "please": ["lütfen"],
   "copy": ["kopyala", "bunu kopyala"],
   "paste": ["yapıştır"],
@@ -245,8 +299,16 @@
   "exit full screen": ["tam ekrandan çık"]
 },
 "ar": {
+  "open my downloads folder": ["مجلد التنزيلات"],
+  "open my documents folder": ["المستندات", "مجلد المستندات"],
+  "open my desktop folder": ["سطح المكتب"],
+  "open wifi settings": ["إعدادات الواي فاي", "إعدادات wifi"],
+  "open bluetooth settings": ["إعدادات البلوتوث"],
+  "open sound settings": ["إعدادات الصوت"],
+  "open display settings": ["إعدادات الشاشة"],
+  "open downloads": ["التنزيلات"],
   "please": ["من فضلك", "لو سمحت"],
-  "open": ["شغل"],
+  "open": ["شغل", "افتح"],
   "copy": ["نسخ هذا", "انسخ", "نسخ", "انسخ هذا"],
   "paste": ["الصق", "لصق", "الصق هنا"],
   "undo": ["تراجع عن ذلك"],

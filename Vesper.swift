@@ -1586,7 +1586,7 @@ func inEnglish(_ command: String) -> [String] {
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
     func sound(_ s: String) -> String { Texts.plain(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
     let heard = sound(low)
-    if let whole = saidFor.first(where: { !["please", "open"].contains($0.key) && $0.value.contains { sound($0) == heard } }) { return [whole.key] }
+    if let whole = saidFor.first(where: { $0.key != "please" && !$0.key.hasPrefix("open") && $0.value.contains { sound($0) == heard } }) { return [whole.key] }
     return saidFor["open"]?.filter { low.hasPrefix($0 + " ") }.max { $0.count < $1.count }.map { names(String(low.dropFirst($0.count + 1))) }
         ?? low.range(of: " (aç|açın|açar mısın|başlat)$", options: .regularExpression).map { names(String(low[..<$0.lowerBound])) } ?? []
 }
@@ -1595,7 +1595,10 @@ private func names(_ said: String) -> [String] {
     let endings = [("у$", "а"), ("ю$", "я"), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", "")]
     let bare = said.replacingOccurrences(of: "'[a-zığüşöç]+$", with: "", options: .regularExpression) // speech also writes "makinesini'ni"
     let others = [bare] + endings.map { bare.replacingOccurrences(of: $0.0, with: $0.1, options: .regularExpression) }
-    return ([said] + others.filter { $0 != said }).map { "open " + $0 }
+    let all = [said] + others.filter { $0 != said }
+    // "open documents" and the like: what a folder or a page of the settings is called, after any word for "open"
+    let place = saidFor.first { of, words in of.hasPrefix("open ") && words.contains { word in all.contains { Texts.plain($0) == Texts.plain(word) } } }?.key
+    return (place.map { [$0] } ?? []) + all.map { "open " + $0 }
 }
 private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
@@ -3008,10 +3011,14 @@ func selftest() {
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
-    for (english, all) in saidFor where !["please", "open"].contains(english) {
+    for (english, all) in saidFor where english != "please" && !english.hasPrefix("open") {
         let front = english.contains("full screen") ? "TextEdit" : "Safari", wanted = instant(english, front: front)!.0
         for one in all { let does = instant(one, front: front)?.0; precondition(does?.kind == wanted.kind && does?.text == wanted.text, one) }
     }
+    for (english, all) in saidFor where english.hasPrefix("open ") {
+        for one in all { let does = instant("öffne " + one, front: "TextEdit")?.0; precondition(does?.kind == "open_place" && does?.text == String(english.dropFirst(5)), one) }
+    }
+    precondition(instant("İndirilenler klasörünü aç", front: "TextEdit")!.0.text == "my downloads folder" && instant("ouvre les téléchargements", front: "Safari") == nil && instant("افتح التنزيلات", front: "TextEdit")!.0.text == "downloads")
     precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("İleri git", front: "Safari")?.0.text == instant("go forward", front: "Safari")!.0.text && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")
     precondition(saidFor.count > 30 && instant("Kopier das, bitte", front: "TextEdit")!.0.text == "cmd+c" && instant("Öffne Safari", front: "")!.0.text == "Safari")
     precondition(instant("Copie ça s’il te plaît", front: "TextEdit")!.0.text == "cmd+c" && ["annuler", "annulla", "Zurück", "Öffne das Fenster"].allSatisfy { instant($0, front: "TextEdit") == nil })
