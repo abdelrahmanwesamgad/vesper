@@ -1549,7 +1549,9 @@ func instant(_ command: String, front: String = NSWorkspace.shared.frontmostAppl
     guard let english = inEnglish(command), let (action, say) = inWords(english, front) else { return nil }
     return (action, isArabic(command) ? "تم." : say)
 }
-let saidFor: [String: [String]] = Bundle.main.url(forResource: "said", withExtension: "json", subdirectory: "texts").flatMap { try? JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: $0)) } ?? [:]
+/// texts/said.json: for each language what people say for a command; and all languages together.
+let saidIn: [String: [String: [String]]] = Bundle.main.url(forResource: "said", withExtension: "json", subdirectory: "texts").flatMap { try? JSONDecoder().decode([String: [String: [String]]].self, from: Data(contentsOf: $0)) } ?? [:]
+let saidFor = saidIn.values.reduce(into: [String: [String]]()) { all, one in all.merge(one) { $0 + $1 } }
 /// "Alles auswählen, bitte" is "select all": texts/said.json has what people say for the commands below. Only the whole
 /// sentence counts, and words that may also mean "cancel" are not in there.
 func inEnglish(_ command: String) -> String? {
@@ -1559,8 +1561,8 @@ func inEnglish(_ command: String) -> String? {
         if low.hasPrefix(please + " ") || low.hasPrefix(please + ",") { low = low.dropFirst(please.count).trimmingCharacters(in: gap) }
         else if low.hasSuffix(" " + please) || low.hasSuffix("," + please) { low = low.dropLast(please.count).trimmingCharacters(in: gap) }
     }
-    // speech writes "Voll Bild", "Nächster TAP" and an Arabic alef in four ways
-    func sound(_ s: String) -> String { plainArabic(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab") }
+    // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
+    func sound(_ s: String) -> String { plainArabic(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
     let heard = sound(low)
     if let whole = saidFor.first(where: { !["please", "open"].contains($0.key) && $0.value.contains { sound($0) == heard } }) { return whole.key }
     return saidFor["open"]?.first { low.hasPrefix($0 + " ") }.map { "open" + low.dropFirst($0.count) }
@@ -2978,7 +2980,7 @@ func selftest() {
         let front = english.contains("full screen") ? "TextEdit" : "Safari", wanted = instant(english, front: front)!.0
         for one in all { let does = instant(one, front: front)?.0; precondition(does?.kind == wanted.kind && does?.text == wanted.text, one) }
     }
-    precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")
+    precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")
     precondition(saidFor.count > 30 && instant("Kopier das, bitte", front: "TextEdit")!.0.text == "cmd+c" && instant("Öffne Safari", front: "")!.0.text == "Safari")
     precondition(instant("Copie ça s’il te plaît", front: "TextEdit")!.0.text == "cmd+c" && ["annuler", "annulla", "Zurück", "Öffne das Fenster"].allSatisfy { instant($0, front: "TextEdit") == nil })
     let sources = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]

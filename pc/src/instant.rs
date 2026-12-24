@@ -255,11 +255,21 @@ pub fn instant(command: &str, front: &str, apps: &[String]) -> Option<(Action, S
     })
 }
 
+/// ../texts/said.json: for each language what people say for a command, here all languages together.
+fn said_for() -> HashMap<String, Vec<String>> {
+    let by_language: HashMap<String, HashMap<String, Vec<String>>> = serde_json::from_str(include_str!("../../texts/said.json")).unwrap_or_default();
+    let mut all = HashMap::<String, Vec<String>>::new();
+    for (of, words) in by_language.into_values().flatten() {
+        all.entry(of).or_default().extend(words);
+    }
+    all
+}
+
 /// "Alles auswählen, bitte" is "select all": ../texts/said.json has what people say for the commands below. Only the whole
 /// sentence counts, and words that may also mean "cancel" are not in there.
 fn in_english(command: &str) -> Option<String> {
     static SAID: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
-    let said = SAID.get_or_init(|| serde_json::from_str(include_str!("../../texts/said.json")).unwrap_or_default());
+    let said = SAID.get_or_init(said_for);
     let words = |of: &str| said.get(of).into_iter().flatten().map(String::as_str);
     let mut low = without_manners(&strip_bidi(command)).to_lowercase().replace('’', "'");
     for please in words("please") {
@@ -268,8 +278,8 @@ fn in_english(command: &str) -> Option<String> {
             low = rest.trim_matches([' ', ',']).to_owned();
         }
     }
-    // speech writes "Voll Bild", "Nächster TAP" and an Arabic alef in four ways
-    let sound = |s: &str| plain_arabic(&s.replace(' ', "")).replace("tap", "tab");
+    // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
+    let sound = |s: &str| plain_arabic(&s.replace(' ', "")).replace("tap", "tab").replace("dap", "tab");
     let heard = sound(&low);
     let whole = said.iter().find(|(of, all)| !["please", "open"].contains(&of.as_str()) && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
     whole.or_else(|| words("open").find_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).map(|what| format!("open {what}")))
@@ -528,7 +538,8 @@ mod tests {
         assert!(["Öffne das Fenster", "annuler", "annulla", "kopieren und einfügen", "bitte", "öffne", ""].iter().all(|s| does(s, "").is_none()));
         assert_eq!(instant("انسخ", "Notepad", &list).unwrap().1, "تم.");
         // every sentence there means a command that both programs know
-        let said: HashMap<String, Vec<String>> = serde_json::from_str(include_str!("../../texts/said.json")).unwrap();
+        let said = said_for();
+        assert!(said.len() > 30);
         for (of, all) in said.iter().filter(|(of, _)| !["please", "open"].contains(&of.as_str())) {
             let front = if of.contains("full screen") { "Notepad" } else { "Google Chrome" };
             let wanted = in_words(of, front, &list).unwrap_or_else(|| panic!("{of}")).0;

@@ -7,8 +7,6 @@
 **New in 0.4.6**
 - Very short commands in Arabic, German, Spanish, French, Italian, Portuguese and Russian are understood more often: Vesper listens to the end of your sentence before once more, so it knows which language it hears. That second of sound stays in memory only.
 - It acts sooner after you stop talking.
-
-**New in 0.4.5**
 - Short commands work at once, without the AI, in Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish too: "Kopieren", "nouvel onglet", "deshacer", "Öffne Chrome".
 - "Stop" while Vesper works is understood in these languages too: "Stopp", "arrête", "basta".
 
