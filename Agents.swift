@@ -15,7 +15,7 @@ final class Agents {
         var own: [(field: AXUIElement, pieces: [String])] = [], opened: [AXUIElement] = [], justTyped: String?, made: [AXUIElement]?, selecting = false
         let hosts = Hosts()
         private let lock = NSLock()
-        private var steps: [String] = [], asked: String?, since: Date?, finished = false, ending: String?, reply = "", state: String?, no = false
+        private var steps: [String] = [], asked: String?, since: Date?, finished = false, ending: String?, reply = "", state: String?, no = false, back = false
         init(id: Int, caller: String, text: String, shown: String = "") { (self.id, self.caller, self.text, self.shown) = (id, caller, text, shown) }
         private func sync<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
 
@@ -25,8 +25,8 @@ final class Agents {
         var isFinished: Bool { sync { finished } }
         /// Stops the task. The first reason counts; a cancel without one was the owner's Stop, and stays that.
         func end(_ why: String) { sync { if ending == nil, !cancel.isSet { ending = why } }; cancel.cancel() }
-        /// The caller hung up, or somebody said stop. With a question open that counts as a No: else it could ask until a yes slips through.
-        func withdraw() { sync { if ending == nil, !cancel.isSet { (ending, no) = since == nil ? ("stopped", no) : ("refused", true) } }; cancel.cancel() }
+        /// The caller hung up, or somebody (by) said stop. With a question open that counts as a No: else it could ask until a yes slips through.
+        func withdraw(by: String? = nil) { sync { if ending == nil, !cancel.isSet { (ending, no, back) = since == nil ? ("stopped", no, back) : ("refused", true, by == nil || by == caller) } }; cancel.cancel() }
         /// What the next question is for the program, where it differs from the owner's.
         var asks: String?
         func question(_ what: String, _ ask: () -> Bool) -> Bool {
@@ -41,6 +41,10 @@ final class Agents {
         var isOver: Bool { sync { state != nil } }
         /// How the owner ended it: a No, or Stop, which is the only cancel without a reason.
         var saidNo: Bool { sync { no } }
+        /// The owner's Stop after the program took it back: then it is his.
+        func halt() { sync { if back { (ending, back) = (nil, false) } } }
+        /// That No came from the program that sent it.
+        var tookBack: Bool { sync { back } }
         var ownerStopped: Bool { cancel.isSet && sync { ending == nil } }
         func close(_ reply: String) {
             sync {
@@ -95,7 +99,7 @@ final class Agents {
     var clock = { Date() }
 
     private let lock = NSLock()
-    private var source: DispatchSourceRead?, callers = 0, count = 0, current: Task?, last: Task?, closedUntil = Date.distantPast, lastNo = Date.distantPast
+    private var source: DispatchSourceRead?, callers = 0, count = 0, current: Task?, last: Task?, closedUntil = Date.distantPast, tookBack = false, lastNo = Date.distantPast
     private func sync<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
 
     init(folder: URL, record: URL) { (self.folder, self.record) = (folder, record) }
@@ -165,7 +169,7 @@ final class Agents {
         setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &patient, socklen_t(MemoryLayout<timeval>.size))
         guard getpeereid(c, &uid, &gid) == 0, uid == geteuid() else { close(c); return }
-        guard sync({ if callers >= 8 { return false }; callers += 1; return true }) else { send(c, Answer(state: "busy", by: sync { current?.caller })); close(c); return } // unread, and it does not wait: the door is held up by nobody
+        guard sync({ if callers >= 8 { return false }; callers += 1; return true }) else { send(c, Answer(state: "busy", error: "Vesper is busy: other programs", by: "other programs")); close(c); return } // unread, and it does not wait: the door is held up by nobody
         Thread.detachNewThread { self.serve(c) }
     }
     private func hangUp(_ c: Int32) { close(c); sync { callers -= 1 } }
@@ -212,7 +216,7 @@ final class Agents {
         let program = Agents.program(c), caller = Agents.caller(r?.caller ?? "", program)
         guard let r, r.v == 1 else { answer(Answer(state: "failed", error: line.count > 65_536 ? "the request is longer than 64 KB" : r == nil ? "this is no request Vesper understands" : "Vesper speaks version 1 only"), caller); return }
         // also from the No on, and not only once its task has ended
-        if ["do", "screen"].contains(r.op), sync({ closedUntil > clock() || current?.saidNo == true || current?.ownerStopped == true }) { answer(Answer(state: "refused", error: "The owner stopped agents. Try again later."), caller, r.op, r.text ?? ""); return }
+        if ["do", "screen"].contains(r.op), let why = sync({ closed() }) { answer(Answer(state: "refused", error: why), caller, r.op, r.text ?? ""); return }
         switch r.op {
         case "do":
             let text = (r.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), limit = r.limit ?? 120
@@ -236,11 +240,27 @@ final class Agents {
             answer(idle, caller, r.op)
         case "stop":
             let task = sync { current }
-            task?.withdraw()
+            task?.withdraw(by: caller)
             answer(Answer(id: task.map { String($0.id) }, result: task == nil ? "no agent is using Vesper" : "stopped", by: task?.caller), caller, r.op)
         default: answer(Answer(state: "failed", error: "unknown op"), caller)
         }
     }
+    /// Why there is a pause for agents now, nil if there is none. Under the lock.
+    private func closed() -> String? {
+        let now = clock(), ending = current?.saidNo == true || current?.ownerStopped == true
+        guard ending || closedUntil > now else { return nil }
+        guard ending ? current!.tookBack : tookBack else { return "The owner stopped agents. Try again later." }
+        return "This task was cancelled by the program that sent it. Wait \(Int((ending ? pause(now) : closedUntil.timeIntervalSince(now)).rounded(.up))) seconds."
+    }
+    /// The owner's Stop while a task that its program took back still ends, or in the pause after it: from then on it is his pause.
+    func halt() {
+        sync {
+            current?.halt()
+            if tookBack, closedUntil > clock() { (closedUntil, tookBack) = (max(closedUntil, clock() + 300), false) }
+        }
+    }
+    /// How long a No closes the door.
+    private func pause(_ now: Date) -> Double { now.timeIntervalSince(lastNo) < 600 ? 600 : 60 }
     /// The task, already at work, or who is using Vesper.
     private func begin(_ caller: String, _ text: String, shown: String) -> (Task?, by: String?) {
         let (new, by) = sync { () -> (Task?, String?) in
@@ -257,8 +277,8 @@ final class Agents {
             self.sync {
                 let now = self.clock()
                 if task.ownerStopped { self.closedUntil = now + 300 }
-                if task.saidNo { (self.closedUntil, self.lastNo) = (now + (now.timeIntervalSince(self.lastNo) < 600 ? 600 : 60), now) }
-                (self.current, self.last) = (nil, task)
+                if task.saidNo { (self.closedUntil, self.lastNo) = (max(self.closedUntil, now + self.pause(now)), now) }
+                (self.current, self.last, self.tookBack) = (nil, task, task.tookBack)
                 task.close(reply)
             }
         }
@@ -495,6 +515,8 @@ func agentsSelftest() {
     agents.silence = 3
     let many = (1...8).map { _ in Agents.call(path)! }
     usleep(200_000)
+    let ninth = hear(say(#"{"v":1,"op":"status"}"#))!
+    precondition(ninth["by"] as? String == "other programs" && ninth["error"] as? String == "Vesper is busy: other programs")
     let full = AgentHome(socket: path, on: { true }, start: {})
     for _ in 0..<200 { precondition(state(#"{"v":1,"op":"status"}"#) == "busy" && AgentCall().ask("do", text: "open TextEdit", caller: nil, home: full).state == "busy") }
     many.forEach { close($0) }
@@ -521,7 +543,8 @@ func agentsSelftest() {
     precondition(state(#"{"v":1,"op":"do","text":"slow"}"#) == "stopped")
     agents.take = take
     // then agents have to wait 5 minutes, but may ask how it stands
-    func isClosed(_ after: Double) -> Bool { later(after); let a = hear(say(#"{"v":1,"op":"do","text":"open TextEdit"}"#))!; return a["state"] as? String == "refused" && a["error"] as? String == "The owner stopped agents. Try again later." }
+    let byOwner = "The owner stopped agents. Try again later.", takenBack = { (n: Int) in "This task was cancelled by the program that sent it. Wait \(n) seconds." }
+    func isClosed(_ after: Double, _ why: String? = nil) -> Bool { later(after); let a = hear(say(#"{"v":1,"op":"do","text":"open TextEdit"}"#))!; return a["state"] as? String == "refused" && a["error"] as? String == why ?? byOwner }
     precondition(isClosed(0) && state(#"{"v":1,"op":"screen"}"#) == "refused" && state(#"{"v":1,"op":"status"}"#) == "done" && isClosed(290) && !isClosed(20))
     precondition(state(#"{"v":1,"op":"do","text":"slow","limit":1}"#) == "timeout")
     // a task that does not end, as with a hung app in front: its caller has the answer in time, and nobody else gets the screen before it ends
@@ -562,12 +585,20 @@ func agentsSelftest() {
     // stop from anybody while a question is open: a No as well
     let halted = say(#"{"v":1,"op":"do","text":"pay"}"#)
     soon("it asks") { locked { asked.count } == 6 }
-    precondition(hear(say(#"{"v":1,"op":"stop"}"#))?["result"] as? String == "stopped" && hear(halted)?["state"] as? String == "refused" && isClosed(50) && !isClosed(700))
+    precondition(hear(say(#"{"v":1,"op":"stop"}"#))?["result"] as? String == "stopped" && hear(halted)?["state"] as? String == "refused" && isClosed(0, takenBack(600)) && isClosed(50, takenBack(550)))
+    agents.halt() // the owner stops agents in that pause, and it stays as long
+    precondition(isClosed(0) && isClosed(540) && !isClosed(160))
     // the owner's Stop stays his, whatever comes after it
     for late in [{ (t: Agents.Task) in t.withdraw() }, { $0.end("timeout") }] {
         let t = Agents.Task(id: 1, caller: "", text: "")
         _ = t.question("click “Pay now”") { t.cancel.cancel(); late(t); return false }
         precondition(t.ownerStopped && !t.saidNo)
+    }
+    // whose No it was: the sender's, another program's, the owner's
+    for (no, own) in [({ $0.withdraw(by: "A") }, true), ({ $0.withdraw() }, true), ({ $0.withdraw(by: "B") }, false), ({ _ in }, false)] as [((Agents.Task) -> Void, Bool)] {
+        let t = Agents.Task(id: 1, caller: "A", text: "")
+        _ = t.question("click “Pay now”") { no(t); return false }
+        precondition(t.saidNo && t.tookBack == own)
     }
     // a caller that hangs up while its question is open: a No
     let gone = say(#"{"v":1,"op":"do","text":"pay"}"#)
@@ -575,10 +606,12 @@ func agentsSelftest() {
     locked { lingers = true }
     close(gone)
     soon("it ends") { hear(say(#"{"v":1,"op":"status"}"#))?["result"] as? String != "waiting" }
-    precondition(state(#"{"v":1,"op":"do","text":"open TextEdit"}"#) == "refused" && state(#"{"v":1,"op":"screen"}"#) == "refused") // not "busy" while it still winds up
+    precondition(isClosed(0, takenBack(60)) && state(#"{"v":1,"op":"screen"}"#) == "refused") // not "busy" while it still winds up
+    agents.halt() // and here while it still ends
+    precondition(isClosed(0))
     locked { lingers = false }
     soon("it has ended") { hear(say(#"{"v":1,"op":"status"}"#))?["result"] as? String == "idle" }
-    soon("closed") { state(#"{"v":1,"op":"do","text":"open TextEdit"}"#) == "refused" }
+    precondition(isClosed(290)) // his 5 minutes, not the minute of the program's
     later(700)
     // "never ask" is on: that is for the owner's own commands. Only in this process, nothing is saved
     let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
