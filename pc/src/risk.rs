@@ -530,6 +530,7 @@ fn is_run_box(front: &Front) -> bool {
 pub fn plain_name(shown: String, others: &[&str]) -> String {
     let known = |n: &str| {
         is_terminal(n) || is_browser(n) || is_file_manager(n) || is_settings_app(n) || named(n, RISKY_ADMIN_APPS) || named(n, LAUNCHERS)
+            || key_sends("return", n, "") || n.eq_ignore_ascii_case("mail")
     };
     if known(&shown) { shown } else { others.iter().find(|n| known(n)).map_or(shown, |n| n.to_string()) }
 }
@@ -666,6 +667,10 @@ pub fn plain_text(s: &str) -> String {
     out.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect()
 }
 
+/// More chat programs, as whole words of the program's name: "Online" is not Line.
+#[rustfmt::skip]
+const CHAT_APPS: &[&str] = &["fractal", "dino", "polari", "chats", "chatty", "neochat", "konversation", "kaidan", "beeper", "threema", "wire", "line", "kakaotalk", "weixin", "微信", "webex", "rocket.chat", "hexchat", "pidgin", "gajim", "ferdium", "rambox", "franz", "nheko", "quassel", "phoneexperiencehost", "phone link"];
+
 /// In a chat or mail app Return (or Ctrl+Enter) sends, with no "Send" button being clicked.
 pub fn key_sends(key: &str, app: &str, window: &str) -> bool {
     let Some((code, flags)) = parse_key(key) else { return false };
@@ -696,7 +701,7 @@ pub fn key_sends(key: &str, app: &str, window: &str) -> bool {
     ];
     // everyday words in a page title ("Signal processing"): check app name only
     const APP_ONLY: &[&str] = &["messages", "signal", "teams", "skype", "zoom"];
-    CHATS.iter().any(|w| place.contains(w)) || APP_ONLY.iter().any(|w| name.contains(w))
+    CHATS.iter().any(|w| place.contains(w)) || APP_ONLY.iter().any(|w| name.contains(w)) || named(app, CHAT_APPS)
 }
 
 /// What a key would do that the user must allow first; None if nothing.
@@ -1009,6 +1014,10 @@ mod tests {
         assert!(!key_sends("return", "Google Chrome", "YouTube"));
         assert!(!key_sends("tab", "Slack", ""));
         assert!(!key_sends("return", "Google Chrome", "Signal processing"));
+        for (shown, other) in [("Unterhaltungen", "Chats"), ("Smartphone-Link", "PhoneExperienceHost"), ("Сообщения", "Messages"), ("微信", "Weixin")] {
+            assert!(key_sends("return", &plain_name(shown.into(), &[other]), ""), "{shown}");
+        }
+        assert!(!key_sends("return", "Online Banking", "") && !key_sends("return", "Google Chrome", "Chats in Rome") && !key_sends("return", "Wireshark", ""));
 
         let text = focus("TextArea", "", true);
         let edit = focus("edit", "", true);

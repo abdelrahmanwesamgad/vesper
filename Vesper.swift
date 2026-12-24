@@ -406,8 +406,9 @@ func keySends(_ key: String, app: String, window: String) -> Bool {
     if flags.contains(.maskCommand) { return true }
     if flags.contains(.maskShift) || flags.contains(.maskAlternate) { return false } // new line
     let name = app.lowercased(), place = name + " " + window.lowercased()
-    return ["whatsapp", "telegram", "slack", "discord", "messenger", "instagram", "viber", "wechat", "mattermost", "google chat"].contains { place.contains($0) }
+    return ["whatsapp", "telegram", "slack", "discord", "messenger", "instagram", "viber", "wechat", "mattermost", "google chat", "element", "zulip"].contains { place.contains($0) }
         || ["messages", "signal", "teams", "skype", "zoom"].contains { name.contains($0) } // everyday words in a page title
+        || named(app, ["fractal", "dino", "polari", "chats", "chatty", "neochat", "konversation", "kaidan", "beeper", "threema", "wire", "line", "kakaotalk", "weixin", "微信", "webex", "rocket.chat", "hexchat", "pidgin", "gajim", "ferdium", "rambox", "franz", "nheko", "quassel"])
 }
 
 let terminals = ["terminal", "iterm", "iterm2", "warp", "ghostty", "kitty", "alacritty", "wezterm", "hyper", "tabby"]
@@ -3132,6 +3133,7 @@ func selftest() {
     precondition(dropped.dropped && !dropped.wait())
     precondition(keySends("return", app: "WhatsApp", window: "") && keySends("Return", app: "Google Chrome", window: "WhatsApp Web"))
     precondition(keySends("cmd+return", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
+    precondition(["LINE", "微信", "Beeper", "Element"].allSatisfy { keySends("return", app: $0, window: "") } && !keySends("return", app: "Online Banking", window: ""))
     precondition(!keySends("return", app: "Google Chrome", window: "YouTube") && !keySends("tab", app: "Slack", window: ""))
     precondition(pathLength([.zero, CGPoint(x: 3, y: 4), CGPoint(x: 3, y: 10)]) == 11 && pathLength([.zero]) == 0)
     // keys that delete, run or press something risky ask first

@@ -370,7 +370,7 @@ pub fn front_page() -> Front {
         let class = VARIANT::from("Microsoft.UI.Xaml.Controls.BreadcrumbBarItem");
         let condition = unsafe { uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &class) }.ok()?;
         let root = unsafe { uia.ElementFromHandle(hwnd(h)) }.ok()?;
-        Some(all_of(&root, TreeScope_Descendants, &condition).iter().filter_map(|e| unsafe { e.CurrentName() }.ok()).map(|n| n.to_string()).collect::<Vec<_>>())
+        Some(all_of(&root, TreeScope_Descendants, &condition).iter().filter_map(|e| unsafe { e.CurrentName() }.ok()).map(|n| n.display().to_string()).collect::<Vec<_>>())
     });
     front.window = names.flatten().unwrap_or_default().join(" > ");
     front
