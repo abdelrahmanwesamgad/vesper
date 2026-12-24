@@ -6,6 +6,7 @@ python agents.py where | listening                 the socket or pipe; exit 0 if
 python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
 python agents.py say <words>                       the owner types a command of his own
 python agents.py type <words>                      the owner types where the keyboard is
+python agents.py escape                            Windows: Esc, once
 python agents.py menu                              Windows: Alt+F in the window in front
 python agents.py yellow [question|vesper]          thousandths that are yellow: the screen, the question, Vesper's small windows
 python agents.py password-window <secret> [file]   Linux: a password field with Edit > Paste; the file is written when it changes
@@ -302,6 +303,10 @@ if __name__ == "__main__":
         say(rest[0])
     elif what == "type":
         type_words(rest[0])
+    elif what == "escape":
+        import ctypes
+        for up in (0, 2):
+            ctypes.windll.user32.keybd_event(27, 0, up, 0)
     elif what == "menu":
         import ctypes
         for key, up in ((0x12, 0), (0x46, 0), (0x46, 2), (0x12, 2)):

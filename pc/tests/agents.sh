@@ -67,7 +67,7 @@ case "$(uname -s)" in
       printf '\r\n%s %s\r\n' "$PUB_IP" "$PUB_HOST" >> "$(cygpath -u "$SYSTEMROOT")/System32/drivers/etc/hosts"
       pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyServer 'http=127.0.0.1:$PORT'; Set-ItemProperty '$INTERNET' ProxyOverride '127.0.0.1;localhost;<local>'; Set-ItemProperty '$INTERNET' ProxyEnable 1" && resolves
     }
-    owner_back() { :; } # Notepad asks to save first, so the owner's text stays in front
+    owner_back() { helper escape; sleep 1; } # Notepad asks to save first; Esc leaves the owner's text in front
     fresh_editor() { taskkill /F /IM notepad.exe > /dev/null 2>&1; sleep 1; }
     public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
     open_menu() { helper menu; }
