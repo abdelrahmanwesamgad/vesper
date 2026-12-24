@@ -8,6 +8,7 @@
 - Four more spellings that speech recognition gives for Dutch, Polish and Ukrainian commands, and a pause in the middle of a command ("search - on Google …") no longer hides it.
 - More ways to say no to a question, in all twelve languages: "no thanks", "nope", "rather not", "don't do it".
 - The question before risky buttons, checked with 140,000 labels of real apps in twelve languages: Turkish buttons in capitals ("SATIN AL", buy) and "Unsubscribe" in several languages ask now, and harmless ones like the German "Widerrufen" (undo) no longer do.
+- The same check with 74,000 labels of Chrome: the polite Turkish forms ("silin", delete; "onaylayın", confirm), more Russian, Dutch and Arabic words for delete, confirm, send and reset, and "block" in Polish, Russian and Ukrainian ask now too.
 
 **New in 0.4.10**
 - Vesper asks before many more buttons, in all twelve languages: "Call", "Accept", "Sign", "Start free trial", "Upgrade", "Invite", "Block", "Leave group", "Close account", "Book now", and order buttons in French, Spanish, Italian, Turkish and Arabic that it did not know.
