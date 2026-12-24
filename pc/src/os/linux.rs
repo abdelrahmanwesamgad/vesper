@@ -1337,7 +1337,7 @@ pub fn target(of: Spot) -> Target {
             }
             let up = p.parent().await.ok()?;
             if is_window(role, info(conn, &up).await.role) {
-                (to.part, to.frame) = part_of_pages(&pages);
+                (to.part, to.frames) = part_of_pages(&pages);
                 return Some(to);
             }
             node = up;

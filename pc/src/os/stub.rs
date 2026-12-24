@@ -16,7 +16,8 @@ pub static PAGES: Mutex<Vec<Part>> = Mutex::new(vec![]);
 pub static COPIES: Mutex<u64> = Mutex::new(0);
 /// Where what is met leads; which field has the keyboard; what is selected.
 pub static LINK: Mutex<Option<String>> = Mutex::new(None);
-pub static FRAME: Mutex<Option<String>> = Mutex::new(None);
+/// The frames around it, the inner ones first.
+pub static FRAMES: Mutex<Vec<String>> = Mutex::new(vec![]);
 pub static HOLDER: Mutex<u64> = Mutex::new(1);
 pub static SELECTED: Mutex<Option<String>> = Mutex::new(Some(String::new()));
 /// The whole paths in the menu bar; None: every one that is asked for.
@@ -111,12 +112,12 @@ pub fn target(of: Spot) -> Target {
     };
     // each look takes the next one, the last one stays
     let page = next(&mut pages);
-    let (part, frame) = match page {
-        _ if label.starts_with("Address") => (Part::Around, None),
-        Part::Page(address) => part_of_pages(&FRAME.lock().unwrap().iter().cloned().chain([address]).collect::<Vec<_>>()),
-        part => (part, None),
+    let (part, frames) = match page {
+        _ if label.starts_with("Address") => (Part::Around, vec![]),
+        Part::Page(address) => part_of_pages(&FRAMES.lock().unwrap().iter().cloned().chain([address]).collect::<Vec<_>>()),
+        part => (part, vec![]),
     };
-    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frame }
+    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frames }
 }
 /// The very field that has the keyboard, to be compared later. None: nothing tells.
 pub type Holder = u64;

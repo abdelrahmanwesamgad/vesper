@@ -1130,7 +1130,7 @@ impl Job<'_> {
             let differs = || {
                 let focus = os::focus();
                 let (then, now) = (&judged.target, look(&a, element, spot, in_browser, &focus));
-                if !page_stays(&then.part, &now.part) || now.frame != then.frame {
+                if !page_stays(&then.part, &now.part) || now.frames != then.frames {
                     return Some("another page came to the front");
                 }
                 let same = now.link == then.link
@@ -1284,7 +1284,7 @@ impl Job<'_> {
                 self.browser = Some(program);
             }
             let asks = other.or(guard::asks(a, step, &Meets { front, goal_out, ..Default::default() }));
-            return Ok(Judged { asks, place: guard::end_of(&site), ..Default::default() });
+            return Ok(Judged { asks, place: guard::end_of(&site, 70), ..Default::default() });
         }
         let click = spot.is_some();
         let other = match bound.and_then(|b| b.under.as_ref()) {
@@ -1332,7 +1332,7 @@ impl Job<'_> {
                 os::Part::Page(address) => Some(address.clone()),
                 _ => None,
             };
-            m.page_out = page.as_deref().is_some_and(|p| self.out(p)) && m.target.frame.clone().is_none_or(|f| self.out(&f));
+            m.page_out = page.as_deref().is_some_and(|p| self.out(p)) && m.target.frames.iter().all(|f| self.out(f));
             m.value = if page.is_none() && a.kind == "key" && m.focus.writing { settled_field(&self.just_typed) } else { None };
             let goal = if page.is_some() { m.target.link.clone() } else { m.value.clone() };
             m.goal_out = goal.is_some_and(|g| self.out(&g));
@@ -1341,12 +1341,12 @@ impl Job<'_> {
         }
         let asks = guard::asks(a, step, &m);
         if asks.is_none()
-            && let Some(host) = guard::first_change(a, &m).filter(|h| !self.sites.contains(h))
+            && let Some(hosts) = guard::first_change(a, &m).filter(|h| !self.sites.contains(h))
         {
-            if !self.confirmed(&format!("type on {} for this task\n\n{site}", guard::end_of(&host)), m.front.id) {
+            if !self.confirmed(&format!("type on {} for this task\n\n{site}", m.site()), m.front.id) {
                 return Err(None);
             }
-            self.sites.push(host);
+            self.sites.push(hosts);
             self.typing.push(app);
             bound.map_or(Ok(()), |b| b.holds(spot))?;
             if !page_stays(&m.target.part, &target_of(place_of(a, element, spot)).part) {
@@ -1831,7 +1831,7 @@ mod tests {
         lock(&os::FIELD).take();
         lock(&os::PAGES).clear();
         lock(&os::LINK).take();
-        lock(&os::FRAME).take();
+        lock(&os::FRAMES).clear();
         lock(&os::MENU).take();
         *lock(&os::OPEN_MENU) = Some(false);
         lock(&os::OPEN_APPS).clear();
@@ -2164,6 +2164,49 @@ mod tests {
         assert_eq!(asked.len(), 0, "{asked:?}");
     }
 
+    /// Fifth review, 2: whose a frame is.
+    #[test]
+    fn every_site_around_a_step_counts() {
+        let _one = computer(&["Next"]);
+        // the frames, the inner ones first; both letters are typed, the question about a site comes once
+        let asks = |frames: &[&str], page: &str| {
+            *lock(&os::PAGES) = vec![os::Part::Page(page.into())];
+            *lock(&os::FRAMES) = frames.iter().map(|f| f.to_string()).collect();
+            play(titled("Google Chrome", "A page"), field("Comment", "TextArea"), vec![(Action::new("type", "a"), same()), (Action::new("type", "b"), same())]).0
+        };
+        let once = |sites: &str| vec![format!("type on {sites} for this task\n\nGoogle Chrome · {sites}")];
+        let a = "https://a.org/x";
+        for empty in ["about:blank", "about:srcdoc", "ABOUT:BLANK#x"] {
+            assert_eq!(asks(&[empty], a), once("a.org"));
+            assert_eq!(asks(&[empty, empty, "https://c.org/x", "https://b.org/", "https://a.org/y"], a), once("a.org · b.org · c.org"));
+            for around in ["https://private.org/", ""] {
+                assert_eq!(asks(&[empty, around], a).len(), 2, "{around:?}");
+            }
+        }
+        assert_eq!(asks(&["blob:https://b.org/1"], a), once("a.org · b.org"));
+        assert_eq!(asks(&["https://c.org/", "BLOB:https://b.org/1"], a), once("a.org · b.org · c.org"));
+        assert_eq!(asks(&["blob:https://private.org/1"], a).len(), 2);
+        assert_eq!(asks(&[], "blob:https://a.org/1"), once("a.org"));
+        for nobody in ["data:text/html,https://b.org/", "DATA:,x", "blob:null/1", "blob:data:x"] {
+            for frames in [vec![nobody], vec!["about:blank", nobody], vec!["https://b.org/", nobody]] {
+                let asked = asks(&frames, a);
+                assert!(asked.len() == 2 && asked.iter().all(|q| q.contains("Google Chrome · a.org · a part of the page without an address")), "{frames:?}: {asked:?}");
+            }
+            assert_eq!(asks(&[], nobody).len(), 2, "{nobody}");
+        }
+        // the yes was for the site alone; then the frame of somebody else has the keyboard
+        *lock(&os::PAGES) = vec![os::Part::Page(a.into())];
+        lock(&os::FRAMES).clear();
+        let frame: Change = Box::new(|| *lock(&os::FRAMES) = vec!["blob:https://evil.com/1".into()]);
+        let (asked, ..) = play(titled("Google Chrome", "A page"), field("Comment", "TextArea"), vec![(Action::new("type", "a"), same()), (Action::new("type", "b"), frame)]);
+        assert_eq!(asked, [once("a.org"), once("a.org · evil.com")].concat());
+        // many frames do not push the innermost out of the question
+        let many: Vec<String> = (1..=8).map(|n| format!("https://{}{n}.org/", "x".repeat(60))).collect();
+        let asked = asks(&many.iter().map(String::as_str).collect::<Vec<_>>(), a);
+        assert!(asked[0].ends_with("x1.org") && asked[0].split("\n\n").all(|part| part.chars().count() < 200), "{asked:?}");
+        lock(&os::FRAMES).clear();
+    }
+
     /// What the fourth attack review got through.
     #[test]
     fn the_fourth_review() {
@@ -2253,14 +2296,8 @@ mod tests {
         assert_eq!(story("", vec![(key("ctrl+n"), same()), (key("ctrl+w"), window())]).len(), 1, "its window, with tabs of the owner");
         lock(&os::TABS).take();
 
-        // 5: what a frame or a window without an address shows is of the page, or of nobody
+        // 5: a window without an address
         let ask = |front, step| probe(true, false, front, text(), vec![step]).0;
-        web("https://mail.org/");
-        for frame in ["about:blank", "about:srcdoc", "data:text/html,x", "blob:https://other.org/1"] {
-            *lock(&os::FRAME) = Some(frame.into());
-            assert_eq!(ask(chrome(), t("hello")), ["type on mail.org for this task\n\nGoogle Chrome · mail.org"], "{frame}");
-        }
-        *lock(&os::FRAME) = None;
         web("about:blank");
         assert_eq!(ask(chrome(), t("hello")).len(), 1);
 
@@ -2494,13 +2531,13 @@ mod tests {
         *lock(&os::PAGES) = vec![Page("https://a.org/x#top".into())];
         *lock(&os::LINK) = Some("https://c.org/".into());
         for (frame, link, questions) in [(Some("https://in.org/"), "https://c.org/", 0), (Some("https://private.org/"), "https://c.org/", 1), (Some(""), "https://c.org/", 1), (None, "https://a.org/x#", 1), (None, "https://a.org/#!/buy", 1), (None, "https://a.org/x", 1), (None, "https://a.org/x#part", 0), (Some("https://in.org/"), "https://in.org/", 1)] {
-            *lock(&os::FRAME) = frame.map(Into::into);
+            *lock(&os::FRAMES) = frame.map(Into::into).into_iter().collect();
             *lock(&os::LINK) = Some(link.into());
             let (asked, _) = probe(true, false, chrome(), text(), vec![click(0)]);
             assert_eq!(asked.len(), questions, "{frame:?} {link}");
             assert!(asked.is_empty() || frame.is_none_or(|f| f.is_empty() || asked[0].ends_with(&format!("Google Chrome · a.org · {}", &f[8..f.len() - 1]))), "{asked:?}");
         }
-        *lock(&os::FRAME) = None;
+        lock(&os::FRAMES).clear();
 
         // 9: only the browser that was looked at
         let open = || vec![Action::new("open_url", "https://a.org")];
@@ -2697,7 +2734,7 @@ mod tests {
     fn pages_around_something() {
         let both = |pages: &[&str]| os::part_of_pages(&pages.iter().map(|p| p.to_string()).collect::<Vec<_>>());
         let of = |pages: &[&str]| both(pages).0;
-        assert_eq!((both(&["https://in.org/", "https://out.org/"]).1.as_deref(), both(&["https://out.org/"]).1), (Some("https://in.org/"), None));
+        assert_eq!((both(&["https://in.org/", "https://out.org/"]).1, both(&["https://out.org/"]).1), (vec!["https://in.org/".to_string()], vec![]));
         let vivaldi = "chrome-extension://mpognobbkildjkofajifpdfhcoklimli/window.html";
         assert_eq!(of(&[]), os::Part::Around);
         assert_eq!(of(&["https://in.org/", "https://out.org/"]), os::Part::Page("https://out.org/".into()));

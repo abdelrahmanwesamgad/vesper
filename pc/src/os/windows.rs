@@ -986,7 +986,7 @@ pub fn target(of: Spot) -> Target {
         let mut pages = vec![];
         for _ in 0..200 {
             if unsafe { e.CurrentNativeWindowHandle() }.is_ok_and(|w| w.0 as isize == h) {
-                (to.part, to.frame) = part_of_pages(&pages);
+                (to.part, to.frames) = part_of_pages(&pages);
                 return Some(to);
             }
             let kind = unsafe { e.CurrentControlType() }.ok()?;

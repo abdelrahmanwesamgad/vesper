@@ -97,19 +97,28 @@ pub struct Target {
     pub link: Option<String>,
     /// a field that says it is for a search
     pub search: bool,
-    /// the page of the innermost frame, if it lies in one
-    pub frame: Option<String>,
+    /// the pages of the frames it lies in, the outer ones first, "" for one that cannot be read
+    pub frames: Vec<String>,
 }
-/// What a frame without an address of its own shows is of the page around it.
-fn has_no_host(address: &str) -> bool {
-    ["about:", "data:", "blob:"].iter().any(|s| address.starts_with(s))
+/// What a page writes into an address itself is of no site.
+pub const NOBODY: &str = "data:";
+/// Whose an address is: what a page keeps in the browser is of the site named behind "blob:".
+fn site_address(address: &str) -> String {
+    let low = address.to_lowercase();
+    match low.strip_prefix("blob:") {
+        Some(rest) if rest.starts_with("http") => address[5..].into(),
+        Some(_) => NOBODY.into(),
+        None => address.into(),
+    }
 }
-/// From the addresses of the pages around something, the inner one first: the outermost counts, a page can hold others.
+/// From the addresses of the pages around something, the inner one first: the outermost counts, a page can hold others. Then
+/// those of the frames in it, the outer ones first; an empty frame is written by what is around it.
 /// Vivaldi draws its own window as a page, which is none.
-pub fn part_of_pages(pages: &[String]) -> (Part, Option<String>) {
-    let pages: Vec<&String> = pages.iter().filter(|p| !p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/")).collect();
-    let frame = pages.iter().rev().skip(1).rev().find(|p| !has_no_host(p)).map(|p| (*p).clone());
-    (pages.last().map_or(Part::Around, |p| Part::Page((*p).clone())), frame)
+pub fn part_of_pages(pages: &[String]) -> (Part, Vec<String>) {
+    let mut pages = pages.iter().filter(|p| !p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/")).map(|p| site_address(p)).rev();
+    let part = pages.next().map_or(Part::Around, Part::Page);
+    let empty = |p: &String| ["about:blank", "about:srcdoc"].iter().any(|e| p.to_lowercase().starts_with(e));
+    (part, pages.filter(|p| !empty(p)).collect())
 }
 
 /// The addresses of a name, none after a second. Tests look nothing up: "private.…" is at home, "silent.…" never answers.
