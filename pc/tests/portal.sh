@@ -142,6 +142,13 @@ for on in us ara; do
   step '{"kind":"type","text":"in a terminal: ls -la | wc"}' "$RETURN" "$WAIT" '{"kind":"key","text":"ctrl+d"}'; sleep 1
   check "of two keyboards $on is on: types into a terminal" 'grep -qxF "in a terminal: ls -la | wc" "$OUT/terminal-$on.txt"'
 done
+# GNOME itself would type "z" for "<" with the French one, and nothing for "^" with the German one
+for on in fr de; do
+  gsettings set org.gnome.desktop.input-sources sources "[('xkb','$on')]"; sleep 2
+  foot sh -c "cat > '$OUT/signs-$on.txt'" 2>> "$OUT/foot.txt" & sleep 3
+  step '{"kind":"type","text":"a < b > c, $5 ^ `ls` ~ [1] {2}"}' "$RETURN" "$WAIT" '{"kind":"key","text":"ctrl+d"}'; sleep 1
+  check "types every sign on a keyboard of $on" 'grep -qxF "a < b > c, \$5 ^ \`ls\` ~ [1] {2}" "$OUT/signs-$on.txt"'
+done
 gsettings reset org.gnome.desktop.input-sources sources; gsettings reset org.gnome.desktop.input-sources mru-sources; sleep 1
 step '{"kind":"open_app","text":"Calculator"}'
 "$V" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1

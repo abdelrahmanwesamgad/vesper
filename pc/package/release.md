@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.3**
+- Linux with GNOME: every sign comes out right on every keyboard. Before, "<" and ">" became "z" and "x" on a British, French, Spanish, Italian, Portuguese or Brazilian one, "$" became "'" on a French one, and "^" and "`" were missing on a German, Spanish, Portuguese or Brazilian one.
+
 **New in 0.4.2**
 - Linux with GNOME: capitals and ":" also come out right again if the permission ended in the middle of a capital letter more than once.
 

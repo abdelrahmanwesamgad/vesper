@@ -12,7 +12,7 @@ use futures_util::future::{join, join_all, join3};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
@@ -1553,37 +1553,45 @@ fn gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"))
 }
 
-fn layout_now(door: &portal::Door) -> Layout {
+/// The layout that is on, and on GNOME all that the user has.
+fn layout_now(door: &portal::Door) -> (Layout, Vec<String>) {
     if kde() {
-        return plasma_layout();
+        return (plasma_layout(), vec![]);
     }
     if !gnome() {
-        return Layout::Latin;
+        return (Layout::Latin, vec![]);
     }
     // GNOME starts ibus wherever it is installed
     let ibus = || std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|p| std::fs::read(p.path().join("comm")).is_ok_and(|name| name == b"ibus-daemon\n"));
     let out = command("gsettings").args(["list-recursively", "org.gnome.desktop.input-sources"]).stdout(Stdio::piped()).output();
-    out.map_or(Layout::Latin, |o| layout_in(&String::from_utf8_lossy(&o.stdout), ibus(), door.pastes()))
+    let settings = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let all = pairs(&settings, "sources").into_iter().filter(|s| s.0 == "xkb").map(|s| s.1).collect();
+    (layout_in(&settings, ibus(), door.pastes()), all)
+}
+
+fn setting<'a>(settings: &'a str, key: &str) -> &'a str {
+    settings.lines().find_map(|l| l.split_once(' ')?.1.strip_prefix(key)?.strip_prefix(' ')).unwrap_or_default()
+}
+
+/// "[('xkb', 'us'), ('xkb', 'rs+latin')]"
+fn pairs(settings: &str, key: &str) -> Vec<(String, String)> {
+    let words: Vec<&str> = setting(settings, key).split('\'').skip(1).step_by(2).collect();
+    words.chunks_exact(2).map(|w| (w[0].to_owned(), w[1].to_owned())).collect()
 }
 
 /// "org.gnome.desktop.input-sources sources [('xkb', 'us'), ('xkb', 'rs+latin')]", and the like for the other settings.
 /// GNOME writes down which one the user has switched to, but only while ibus runs, and not when each window has its own.
 /// Otherwise any may be on: what works with all of them needs the clipboard; without that the likely one has to do.
 fn layout_in(settings: &str, ibus: bool, pastes: bool) -> Layout {
-    let read = |key: &str| settings.lines().find_map(|l| l.split_once(' ')?.1.strip_prefix(key)?.strip_prefix(' ')).unwrap_or_default();
-    let list = |key| {
-        let words: Vec<&str> = read(key).split('\'').skip(1).step_by(2).collect();
-        words.chunks_exact(2).map(|w| (w[0].to_owned(), w[1].to_owned())).collect::<Vec<_>>()
-    };
-    let all = list("sources");
+    let all = pairs(settings, "sources");
     let english = |s: &&(String, String)| s.0 == "xkb" && !letter_places(&s.1).is_empty();
-    let last: Vec<_> = list("mru-sources").into_iter().filter(|s| all.contains(s)).collect();
+    let last: Vec<_> = pairs(settings, "mru-sources").into_iter().filter(|s| all.contains(s)).collect();
     let mut places = all.iter().filter(english).map(|s| letter_places(&s.1));
     let first = places.next();
     let alike = places.all(|p| Some(p) == first); // a wrong guess between QWERTY and AZERTY makes ctrl+q of ctrl+a
     let other = || Layout::Other(last.iter().chain(&all).find(english).map_or("us".into(), |s| s.1.clone()));
     match last.first().or(all.first()) {
-        _ if pastes && alike && (!ibus || read("per-window") == "true") && all.len() > 1 && !all.iter().all(|s| english(&s)) => other(),
+        _ if pastes && alike && (!ibus || setting(settings, "per-window") == "true") && all.len() > 1 && !all.iter().all(|s| english(&s)) => other(),
         Some((kind, _)) if kind == "ibus" => Layout::Method,
         Some(s) if !english(&s) => other(),
         _ => Layout::Latin,
@@ -1591,9 +1599,23 @@ fn layout_in(settings: &str, ibus: bool, pastes: bool) -> Layout {
 }
 
 /// Where the letters a to z are in this layout, as the kernel counts the keys; nothing if it has another alphabet.
-/// xkbcomp knows all of them, and Xwayland does not run without it.
 fn letter_places(id: &str) -> Vec<(char, u32)> {
-    static KNOWN: Mutex<Vec<(String, Vec<(char, u32)>)>> = Mutex::new(Vec::new());
+    keys_of(id).iter().filter(|k| k.2 == 0 && k.0.is_ascii_lowercase()).map(|k| (k.0, k.1)).collect()
+}
+
+/// GNOME takes the first key that has the character on any level. On the fourth (AltGr and shift) it forgets the two and types
+/// another one: "<" is "z" on a French keyboard. And what no key has, like "^" on a German one, it leaves out.
+fn gets_lost(text: &str, layouts: &[String]) -> bool {
+    let typed = |id: &String, c| keys_of(id).iter().find(|k| k.0 == c).is_some_and(|k| k.2 < 3);
+    let latin = layouts.iter().filter(|id| !letter_places(id).is_empty());
+    latin.into_iter().any(|id| text.chars().any(|c| c.is_ascii_graphic() && !typed(id, c)))
+}
+
+/// Every ASCII character of a layout with its place and level, in GNOME's order.
+/// xkbcomp knows all of them, and Xwayland does not run without it.
+fn keys_of(id: &str) -> Arc<Vec<(char, u32, usize)>> {
+    type Keys = Arc<Vec<(char, u32, usize)>>;
+    static KNOWN: Mutex<Vec<(String, Keys)>> = Mutex::new(Vec::new());
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = known.iter().find(|k| k.0 == id) {
         return k.1.clone();
@@ -1608,26 +1630,37 @@ fn letter_places(id: &str) -> Vec<(char, u32)> {
         let out = child.wait_with_output().ok().filter(|o| o.status.success())?;
         Some(places_in(&String::from_utf8_lossy(&out.stdout)))
     };
-    let found = ask().unwrap_or_else(|| ('a'..='z').filter_map(|c| Some((c, place_of(c)?.0))).collect());
+    let english = || ('!'..='~').filter_map(|c| place_of(c).map(|(at, shift)| (c, at, shift as usize))).collect();
+    let found = Arc::new(ask().unwrap_or_else(english));
     known.push((id.into(), found.clone()));
     found
 }
 
 /// "<AC01> = 38;" and further down "key <AC01> { [ a, A ] };"
-fn places_in(map: &str) -> Vec<(char, u32)> {
+fn places_in(map: &str) -> Vec<(char, u32, usize)> {
+    // the names of what is no letter and no digit, in the order of ASCII
+    const NAMES: &str = "exclam quotedbl numbersign dollar percent ampersand apostrophe parenleft parenright asterisk plus comma minus period slash \
+        colon semicolon less equal greater question at bracketleft backslash bracketright asciicircum underscore grave braceleft bar braceright asciitilde";
+    let signs = || ('!'..='~').filter(char::is_ascii_punctuation).zip(NAMES.split_whitespace());
+    let ascii = |name: &str| name.parse().ok().filter(char::is_ascii_alphanumeric).or_else(|| signs().find(|s| s.1 == name).map(|s| s.0));
     let words: Vec<&str> = map.split_whitespace().collect();
     let code = |name: &str| words.windows(3).find(|w| w[0] == name && w[1] == "=")?[2].strip_suffix(';')?.parse::<u32>().ok()?.checked_sub(8);
-    let (mut found, mut at) = (vec![], "");
+    let (mut found, mut at, mut level) = (vec![], None, None);
     for two in words.windows(2) {
         match two {
-            ["key", name] => at = name,
-            ["[", first] => {
-                let c = first.strip_suffix(',').and_then(|f| f.parse::<char>().ok()).filter(char::is_ascii_lowercase);
-                found.extend(c.zip(code(at)));
+            ["key", name] => at = code(name),
+            [_, "["] => level = Some(0),
+            [_, "]" | "],"] => level = None,
+            [_, name] => {
+                if let Some(n) = &mut level {
+                    found.extend(ascii(name.trim_end_matches(',')).zip(at).map(|(c, at)| (c, at, *n)));
+                    *n += 1;
+                }
             }
             _ => {}
         }
     }
+    found.sort_by_key(|k| (k.1, k.2));
     found
 }
 
@@ -1654,7 +1687,7 @@ fn key_on(layout: &Layout, sym: u32) -> (Key, bool) {
 }
 
 fn press_through(door: &portal::Door, mods: &[u32], sym: u32) -> Result<(), String> {
-    let (key, shift) = key_on(&layout_now(door), sym);
+    let (key, shift) = key_on(&layout_now(door).0, sym);
     if shift && !mods.contains(&SHIFT) { door.stroke(&[mods, &[SHIFT]].concat(), key) } else { door.stroke(mods, key) }
 }
 
@@ -1663,8 +1696,8 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
     let now = front();
     let terminal = crate::risk::is_terminal(&now.app);
     // in a terminal every line would run on its own, and some terminals take shift+return for something else
-    let layout = layout_now(door);
-    let whole = !text.is_ascii() || layout != Layout::Latin;
+    let (layout, all) = layout_now(door);
+    let whole = !text.is_ascii() || layout != Layout::Latin || gets_lost(text, &all);
     if whole || (terminal && text.contains('\n')) {
         let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }, key_on(&layout, 'v' as u32).0);
         if pasted.is_ok() || whole || pasted == Err(portal::KEPT.into()) {
@@ -2886,8 +2919,11 @@ mod tests {
         let three = |second: &str| layout_in(&settings(&format!("[('xkb', 'us'), ('xkb', '{second}'), ('xkb', 'ara')]"), none, true), true, true);
         assert_eq!((three("gb"), three("fr")), (other("us"), Layout::Latin)); // letters in the same places, and in others
 
-        assert_eq!(places_in("<AC01> = 38; <AD01> = 24; key <AC01> { [ q, Q ] }; key <AD01> { type= \"X\", symbols[Group1]= [ a, A ] };"), [('q', 30), ('a', 16)]);
-        assert!(places_in("<AC01> = 38; key <AC01> { [ Arabic_sheen, backslash, a ] };").is_empty());
+        assert_eq!(places_in("<AC01> = 38; <AD01> = 24; key <AC01> { [ q, Q ] }; key <AD01> { type= \"X\", symbols[Group1]= [ a, A ] };"), [('a', 16, 0), ('A', 16, 1), ('q', 30, 0), ('Q', 30, 1)]);
+        assert_eq!(places_in("<AC01> = 38; key <AC01> { [ Arabic_sheen, backslash, 7 ] };"), [('\\', 30, 1), ('7', 30, 2)]);
+        let lost = |id: &str| ('!'..='~').filter(|c| gets_lost(&c.to_string(), &[id.to_string()])).collect::<String>();
+        // as measured on GNOME 46 and 50, where "<" came out as "z"
+        assert_eq!(["us", "gb", "de", "fr", "es", "it", "pt", "br", "tr", "ara"].map(lost), ["", "<>", "^`", "$<>", "<>^`", "<>", "<>^`~", "<>^`", "", ""]);
         assert_eq!(["1", "=", "q", "a", "`", "\\", "v", "/"].map(|c| place_of(c.chars().next().unwrap()).unwrap().0), [2, 13, 16, 30, 41, 43, 47, 53]);
         assert_eq!((place_of('?'), place_of('|'), place_of(' '), place_of('é')), (Some((53, true)), Some((43, true)), None, None));
         let key = |layout: &Layout, c: char| key_on(layout, c as u32).0;
