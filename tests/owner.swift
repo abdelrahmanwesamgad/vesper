@@ -88,6 +88,9 @@ case "yellow":
             .filter { $0.width < screen * 0.8 && $0.height > 30 }
         print(own.count < 2 ? 1000 : own.map { yellow($0.insetBy(dx: $0.width / 4, dy: $0.height / 4)) }.max()!)
     } else if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
+case "front": // the title of the window in front
+    let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)
+    print(at(app, "AXFocusedWindow").flatMap { at($0 as! AXUIElement, "AXTitle") as? String } ?? "")
 case "menu": // the File menu of the app in front
     let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)
     guard let bar = at(app, "AXMenuBar"), let file = (at(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first(where: { at($0, "AXTitle") as? String == "File" }) else { print("no menu"); exit(1) }

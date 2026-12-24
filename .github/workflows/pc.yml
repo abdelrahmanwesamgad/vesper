@@ -311,7 +311,11 @@ jobs:
   agents: # other programs controlling the installed Vesper (`vesper do`, `vesper mcp`), beside the desktops above
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [core, harm, web, pages, text] # the cases in parts, so that no job takes long
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -319,17 +323,21 @@ jobs:
           name: packages-linux
           path: packages
       - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb xfwm4 mousepad l3afpad xbindkeys lxterminal gnome-control-center at-spi2-core dbus dbus-x11 x11-utils xdotool xclip libglib2.0-bin python3-gi gir1.2-gtk-3.0 fonts-noto-core
-      - run: bash tests/desktop.sh bash tests/agents.sh /usr/bin/vesper "$VESPER_PICTURES"
+      - run: bash tests/desktop.sh bash tests/agents.sh /usr/bin/vesper "$VESPER_PICTURES" ${{ matrix.group }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agents-linux
+          name: agents-linux-${{ matrix.group }}
           path: |
             pictures
   agents-windows:
     needs: windows
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [core, harm, web, pages, text] # the cases in parts, so that no job takes long
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -337,11 +345,11 @@ jobs:
           name: packages-windows
           path: packages
       - run: MSYS2_ARG_CONV_EXCL='*' ../packages/Vesper-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-      - run: bash tests/agents.sh "$LOCALAPPDATA/Programs/Vesper/Vesper.exe" "$VESPER_PICTURES"
+      - run: bash tests/agents.sh "$LOCALAPPDATA/Programs/Vesper/Vesper.exe" "$VESPER_PICTURES" ${{ matrix.group }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agents-windows
+          name: agents-windows-${{ matrix.group }}
           path: |
             pictures
   release:

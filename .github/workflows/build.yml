@@ -46,17 +46,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, macos-26]
+        group: [core, harm, web, pages, text] # the cases in parts, so that no job takes long
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - run: ./build.sh
-      - run: tests/agents.sh "$RUNNER_TEMP/agents"
+      - run: tests/agents.sh "$RUNNER_TEMP/agents" ${{ matrix.group }}
       - name: What was on the screen
         if: failure()
         run: screencapture -x "$RUNNER_TEMP/agents/screen.png"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agents-${{ matrix.os }}
+          name: agents-${{ matrix.os }}-${{ matrix.group }}
           path: ${{ runner.temp }}/agents
