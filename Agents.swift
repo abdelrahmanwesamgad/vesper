@@ -17,7 +17,7 @@ final class Agents {
         var menuUntil = Date.distantPast
         let hosts = Hosts()
         private let lock = NSLock()
-        private var steps: [String] = [], asked: String?, since: Date?, finished = false, ending: String?, reply = "", state: String?, no = false, back = false
+        private var steps: [String] = [], asked: String?, since: Date?, finished = false, ending: String?, reply = "", state: String?, no = false, back: String?
         init(id: Int, caller: String, text: String, shown: String = "") { (self.id, self.caller, self.text, self.shown) = (id, caller, text, shown) }
         private func sync<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
 
@@ -28,7 +28,7 @@ final class Agents {
         /// Stops the task. The first reason counts; a cancel without one was the owner's Stop, and stays that.
         func end(_ why: String) { sync { if ending == nil, !cancel.isSet { ending = why } }; cancel.cancel() }
         /// The caller hung up, or somebody (by) said stop. With a question open that counts as a No: else it could ask until a yes slips through.
-        func withdraw(by: String? = nil) { sync { if ending == nil, !cancel.isSet { (ending, no, back) = since == nil ? ("stopped", no, back) : ("refused", true, by == nil || by == caller) } }; cancel.cancel() }
+        func withdraw(by: String? = nil) { sync { if ending == nil, !cancel.isSet { (ending, no, back) = since == nil ? ("stopped", no, back) : ("refused", true, by == nil || by == caller ? "the program that sent it" : "another program") } }; cancel.cancel() }
         /// What the next question is for the program, where it differs from the owner's.
         var asks: String?
         func question(_ what: String, _ ask: () -> Bool) -> Bool {
@@ -44,9 +44,9 @@ final class Agents {
         /// How the owner ended it: a No, or Stop, which is the only cancel without a reason.
         var saidNo: Bool { sync { no } }
         /// The owner's Stop after the program took it back: then it is his.
-        func halt() { sync { if back { (ending, back) = (nil, false) } } }
-        /// That No came from the program that sent it.
-        var tookBack: Bool { sync { back } }
+        func halt() { sync { if back != nil { (ending, back) = (nil, nil) } } }
+        /// The program that No came from, as the pause names it; nil: it was the owner's.
+        var tookBack: String? { sync { back } }
         var ownerStopped: Bool { cancel.isSet && sync { ending == nil } }
         func close(_ reply: String) {
             sync {
@@ -102,14 +102,14 @@ final class Agents {
 
     private let lock = NSLock()
     /// told: the last answer to "status". One that asks all the time would push everything else out of the log.
-    private var source: DispatchSourceRead?, callers = 0, count = 0, current: Task?, last: Task?, told: Answer?, closedUntil = Date.distantPast, tookBack = false, lastNo = Date.distantPast
+    private var source: DispatchSourceRead?, callers = 0, count = 0, current: Task?, last: Task?, told: Answer?, closedUntil = Date.distantPast, tookBack: String?, lastNo = Date.distantPast
     private func sync<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
 
     init(folder: URL, record: URL) { (self.folder, self.record) = (folder, record) }
 
     // MARK: the socket
 
-    private static func address(_ path: String) -> sockaddr_un? {
+    fileprivate static func address(_ path: String) -> sockaddr_un? {
         var a = sockaddr_un()
         let bytes = Array(path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: a.sun_path) else { return nil }
@@ -127,17 +127,22 @@ final class Agents {
         if !ok { close(s); return nil }
         return s
     }
+    /// Takes away a socket that a Vesper left behind when it was killed; says why if something else is there.
+    func sweep() -> String? {
+        var s = stat()
+        guard lstat(path, &s) == 0 else { return nil }
+        guard s.st_mode & S_IFMT == S_IFSOCK, s.st_uid == geteuid() else { return "something else is in the place of the socket" }
+        if let other = Agents.call(path) { close(other); return "another Vesper already listens" }
+        unlink(path)
+        return nil
+    }
     /// Opens the socket; says why if it cannot.
     func start() -> String? {
         guard var a = Agents.address(path) else { return "the path of the socket is too long" }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var s = stat()
         guard lstat(folder.path, &s) == 0, s.st_mode & S_IFMT == S_IFDIR, s.st_uid == geteuid(), chmod(folder.path, 0o700) == 0 else { return "the folder of the socket is not the owner's own" }
-        if lstat(path, &s) == 0 {
-            guard s.st_mode & S_IFMT == S_IFSOCK, s.st_uid == geteuid() else { return "something else is in the place of the socket" }
-            if let other = Agents.call(path) { close(other); return "another Vesper already listens" }
-            unlink(path) // left behind by a Vesper that was killed
-        }
+        if let why = sweep() { return why }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         _ = fcntl(fd, F_SETFL, O_NONBLOCK)
@@ -252,14 +257,14 @@ final class Agents {
     private func closed() -> String? {
         let now = clock(), ending = current?.saidNo == true || current?.ownerStopped == true
         guard ending || closedUntil > now else { return nil }
-        guard ending ? current!.tookBack : tookBack else { return "The owner stopped agents. Try again later." }
-        return "This task was cancelled by the program that sent it. Wait \(Int((ending ? pause(now) : closedUntil.timeIntervalSince(now)).rounded(.up))) seconds."
+        guard let who = ending ? current!.tookBack : tookBack else { return "The owner stopped agents. Try again later." }
+        return "This task was cancelled by \(who). Wait \(Int((ending ? pause(now) : closedUntil.timeIntervalSince(now)).rounded(.up))) seconds."
     }
     /// The owner's Stop while a task that its program took back still ends, or in the pause after it: from then on it is his pause.
     func halt() {
         sync {
             current?.halt()
-            if tookBack, closedUntil > clock() { (closedUntil, tookBack) = (max(closedUntil, clock() + 300), false) }
+            if tookBack != nil, closedUntil > clock() { (closedUntil, tookBack) = (max(closedUntil, clock() + 300), nil) }
         }
     }
     /// How long a No closes the door.
@@ -421,9 +426,9 @@ func agentQuestion(_ a: Action, _ risk: String?, _ step: String, _ announced: St
         + (place.isEmpty ? "" : "\n\n" + inSight(place).prefix(200))
         + (said.isEmpty ? "" : "\n\nThe AI says: “\(said.prefix(150))”")
 }
-/// The question for the owner, and the same for the program that asked, with the step as it is told.
+/// The question for the owner, and the same for the program that asked, with the step as it is told. Where that leaves something out, so are the AI's words.
 func agentQuestions(_ a: Action, _ risk: String?, _ step: String, _ told: String, _ announced: String?, _ place: String) -> (String, String)? {
-    agentQuestion(a, risk, step, announced, place).map { ($0, agentQuestion(a, risk?.replacingOccurrences(of: step, with: told), told, told == "click a menu item" ? nil : announced, place) ?? told) }
+    agentQuestion(a, risk, step, announced, place).map { ($0, agentQuestion(a, risk?.replacingOccurrences(of: step, with: told), told, told == step ? announced : nil, place) ?? told) }
 }
 func screenForAgents() -> (text: String?, why: String) {
     if !AXIsProcessTrusted() { return (nil, noAccess) }
@@ -495,7 +500,13 @@ func agentsSelftest() {
     let others = [box.appendingPathComponent("link"), box.appendingPathComponent(String(repeating: "x", count: 100)), folder].map { Agents(folder: $0, record: record) }
     precondition(others[0].start() != nil && others[1].start() != nil)
 
-    precondition(agents.start() == nil)
+    // left behind by a killed one: gone also when the switch is off; one that is in use stays
+    var name = Agents.address(path)!
+    let dead = socket(AF_UNIX, SOCK_STREAM, 0)
+    precondition(withUnsafePointer(to: &name) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(dead, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } } == 0)
+    close(dead)
+    precondition(FileManager.default.fileExists(atPath: path) && agents.sweep() == nil && !FileManager.default.fileExists(atPath: path) && agents.sweep() == nil)
+    precondition(agents.start() == nil && agents.sweep() != nil && FileManager.default.fileExists(atPath: path))
     var s = stat()
     precondition(lstat(path, &s) == 0 && s.st_mode & 0o777 == 0o600 && lstat(folder.path, &s) == 0 && s.st_mode & 0o777 == 0o700)
     precondition(others[2].start() == "another Vesper already listens")
@@ -598,7 +609,7 @@ func agentsSelftest() {
         precondition(t.ownerStopped && !t.saidNo)
     }
     // whose No it was: the sender's, another program's, the owner's
-    for (no, own) in [({ $0.withdraw(by: "A") }, true), ({ $0.withdraw() }, true), ({ $0.withdraw(by: "B") }, false), ({ _ in }, false)] as [((Agents.Task) -> Void, Bool)] {
+    for (no, own) in [({ $0.withdraw(by: "A") }, "the program that sent it"), ({ $0.withdraw() }, "the program that sent it"), ({ $0.withdraw(by: "B") }, "another program"), ({ _ in }, nil)] as [((Agents.Task) -> Void, String?)] {
         let t = Agents.Task(id: 1, caller: "A", text: "")
         _ = t.question("click “Pay now”") { no(t); return false }
         precondition(t.saidNo && t.tookBack == own)
