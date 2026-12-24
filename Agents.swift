@@ -358,6 +358,30 @@ func closedToAgents(_ a: Action, _ corner: CGPoint = .zero) -> String? {
 }
 /// One line without the characters nobody sees.
 func inSight(_ s: String) -> String { String(String.UnicodeScalarView(oneLine(s).unicodeScalars.filter { ![.control, .format].contains($0.properties.generalCategory) })) }
+/// Why a step failed, for the program that asked: Vesper's own words only. The reasons for the AI hold names from the menu, the
+/// page and the field, and a failed step was never asked about. The same sentences as in run.rs.
+func outward(_ why: String) -> String {
+    let reasons = [
+        ("nothing typed: the keyboard is on ", "nothing typed: the keyboard is not in a text field"),
+        ("but the app has not answered yet", "the app has not answered yet, it may have opened a dialog"),
+        ("could not choose ", "that menu item could not be chosen"),
+        ("is greyed out now", "that menu item is greyed out now"),
+        ("is a menu", "that is a menu, not an item of one"),
+        ("no link named ", "there is no such link on this page"),
+        ("could not click ", "it could not be clicked"),
+        ("could not select ", "it could not be selected"),
+        (" covers ", "something else covers it"),
+        ("no “", "there is no such menu item"),
+    ]
+    return reasons.first { why.contains($0.0) }?.1 ?? (why.contains("“") ? "it was not possible" : why)
+}
+/// What a done step says to the one who asked for it.
+func stepNote(_ a: Action, _ r: (ok: Bool, note: String), agent: Bool) -> String {
+    if !agent { return r.note }
+    return !r.ok ? outward(r.note) : a.kind == "type" ? "typed \(a.text.count) characters" : r.note
+}
+/// The answer after the second failure.
+func givenUp(_ failed: String, agent: Bool) -> String { "I couldn't do that: \(agent ? outward(failed) : failed.components(separatedBy: "; there is:")[0])." }
 /// The question about an agent's step, nil if there is none. The step itself comes first and says how much of it is not shown: the agent can make the AI's words as long as it likes.
 /// place: the app and the site, as Vesper read them.
 func agentQuestion(_ a: Action, _ risk: String?, _ step: String, _ announced: String?, _ place: String) -> String? {
@@ -555,6 +579,15 @@ func agentsSelftest() {
     var shown: [String] = []
     task.cancel.cancel()
     precondition(instant("open calculator") != nil && sideBySide("put Safari on the left and TextEdit on the right") != nil)
+    // why a step failed holds nothing of the screen, in the steps and in the answer; the owner gets the names
+    for name in ["PRIVATE", "PRIVATE” PRIVATE", "“PRIVATE", "a covers PRIVATE; there is: PRIVATE"] {
+        for why in ["nothing typed: the keyboard is on the Button “\(name)”, not in a text field", "no “x” in \(name); there is: \(name), \(name)", "“\(name)” is a menu with: \(name)", "“\(name)” is greyed out now", "could not choose \(name)", "chose \(name), but the app has not answered yet: it may have opened a dialog, look at SCREEN before going on", "could not click \(name)", "could not select \(name)", "“\(name)” covers \(name)", "something new with “\(name)”"] {
+            let press = Action(kind: "click", target: 0, text: "", x: 0, y: 0)
+            for said in [stepNote(press, (false, why), agent: true), givenUp(why, agent: true)] { precondition(!said.isEmpty && !said.contains("PRIVATE"), "\(why): \(said)") }
+            precondition(stepNote(press, (false, why), agent: false) == why && !givenUp(why, agent: false).contains("; there is:"))
+        }
+    }
+    precondition(outward(anotherWindow) == anotherWindow && outward("“x” is greyed out now") == "that menu item is greyed out now")
     for text in ["open calculator", "put Safari on the left and TextEdit on the right"] { _ = run(text, cancel: task.cancel, agent: task, status: { shown.append($0) }, confirm: { shown.append($0); return true }) }
     precondition(shown.isEmpty && !task.isFinished && memory.isEmpty)
     let act = { (kind: String, text: String) in Action(kind: kind, target: 0, text: text, x: 0, y: 0) }
