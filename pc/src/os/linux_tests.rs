@@ -7,7 +7,7 @@ fn open(name: &str) {
     start().unwrap();
     let app = apps().into_iter().find(|a| a.name.eq_ignore_ascii_case(name));
     let opened = open_app(&app.unwrap_or_else(|| panic!("{name} is not installed")));
-    assert!(opened.is_ok(), "{opened:?}, open: {:?}, in front: {:?}", open_apps(), front());
+    assert!(opened.is_ok() && front().app.eq_ignore_ascii_case(name), "{opened:?}, open: {:?}, in front: {:?}", open_apps(), front());
     let began = Instant::now();
     assert!(wait_until(10_000, || !read_screen().elements.is_empty()), "nothing can be read in {:?}", front());
     println!("{name} can be read {:?} after its window came", began.elapsed());
@@ -192,31 +192,37 @@ fn an_app_tells_of_its_open_menu() {
     press("esc").unwrap();
 }
 
-/// A click on the words or the picture in an item of an open menu chooses the item.
+/// A click on what lies in an item of an open menu chooses the item. GTK 4 gives neither the items nor their parts a name.
 #[test]
 #[ignore]
-fn the_text_in_a_menu_item_is_the_item() {
+fn the_parts_of_a_menu_item_are_the_item() {
     open("Calculator");
     if !ask(2000, async |conn| Some(front_top(conn).await?.gtk4)).unwrap() {
         return println!("GTK 3 has no parts in its items");
     }
+    let screen = read();
+    let any = &screen.elements[0];
     press("esc").unwrap();
     press("f10").unwrap();
-    assert!(wait_until(3000, || menu_open() == Some(true)));
-    let items: Vec<Element> = read().elements.into_iter().filter(|e| e.role == "MenuItem").collect();
-    let mut texts = 0;
-    for item in items {
-        let node = item.handle.node.clone();
-        for part in ask(2000, async |conn| told_children(conn, &node, false).await).unwrap() {
-            let own = ask(700, async |conn| info(conn, &part).await.role);
-            let e = Element { handle: Handle { node: part, ..item.handle.clone() }, ..item.clone() };
-            println!("{own:?} in {:?}: {:?}", item.label, target(Spot::On(&e)).role);
-            assert_eq!(target(Spot::On(&e)).role, "MenuItem");
-            texts += usize::from(own == Some(Role::Label));
+    let shown = wait_until(3000, || menu_open() == Some(true));
+    let parts = ask(3000, async |conn| {
+        let app = proxy::<AccessibleProxy>(conn, &front_top(conn).await?.node).await?.parent().await.ok()?;
+        let (mut parts, mut level) = (vec![], vec![(app, false)]);
+        while let Some((node, inside)) = level.pop() {
+            let role = info(conn, &node).await.role;
+            if inside {
+                parts.push((role, node.clone()));
+            }
+            let item = inside || matches!(role, Some(Role::MenuItem | Role::RadioMenuItem));
+            level.extend(told_children(conn, &node, false).await?.into_iter().map(|n| (n, item)));
         }
-    }
-    assert!(texts > 0, "no text in an item");
-    press("esc").unwrap();
+        Some(parts)
+    });
+    let told: Vec<_> = parts.unwrap_or_default().into_iter().map(|(own, node)| (own, target(Spot::On(&Element { handle: Handle { node, ..any.handle.clone() }, ..any.clone() })).role)).collect();
+    press("esc").unwrap(); // an open menu takes the keyboard from the next test
+    println!("{told:?}");
+    assert!(shown && told.iter().any(|(own, _)| *own == Some(Role::Panel)), "no part of an item is seen");
+    assert!(told.iter().all(|(_, role)| role == "MenuItem"));
 }
 
 /// Sixth review, 3: a new window is not among those from before.
@@ -225,9 +231,8 @@ fn the_text_in_a_menu_item_is_the_item() {
 fn a_new_window_has_an_id_of_its_own() {
     open("Mousepad");
     let first = front().id;
-    // the window manager writes its list a moment after the window
-    assert!(wait_until(3000, || windows().is_some_and(|all| all.contains(&first))), "{first}: {:?}", windows());
-    let before = windows().unwrap();
+    let before = windows().unwrap_or_default();
+    assert!(before.contains(&first), "{first}: {before:?}");
     press("ctrl+shift+n").unwrap();
     assert!(wait_until(5000, || front().id != first && front().app == "Mousepad"), "{:?}", front());
     assert!(!before.contains(&front().id), "{:?}", front());

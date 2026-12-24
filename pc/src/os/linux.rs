@@ -60,7 +60,7 @@ fn home() -> PathBuf {
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
-        _NET_ACTIVE_WINDOW, _NET_CLIENT_LIST_STACKING, _NET_WM_NAME, _NET_WM_PID, _NET_WM_STATE, _NET_WM_STATE_FULLSCREEN,
+        _NET_ACTIVE_WINDOW, _NET_CLIENT_LIST, _NET_CLIENT_LIST_STACKING, _NET_WM_NAME, _NET_WM_PID, _NET_WM_STATE, _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_HIDDEN, _NET_WM_STATE_MAXIMIZED_VERT, _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_SKIP_TASKBAR,
         _NET_WM_WINDOW_TYPE, _NET_WM_WINDOW_TYPE_DIALOG, _NET_WM_WINDOW_TYPE_MENU, _NET_WM_WINDOW_TYPE_POPUP_MENU, _NET_WM_WINDOW_TYPE_DROPDOWN_MENU, CLIPBOARD, _NET_MOVERESIZE_WINDOW, _NET_WORKAREA, _NET_CURRENT_DESKTOP, _NET_FRAME_EXTENTS, _GTK_FRAME_EXTENTS, WM_CHANGE_STATE,
     }
@@ -313,9 +313,12 @@ fn has_keyboard(x: &X, window: u32) -> bool {
 fn wait_for_keyboard(x: &X, limit: u64) {
     wait_until(limit, || has_keyboard(x, active_id(x)));
 }
-/// Every window the window manager knows, the top one last.
+/// Every window the window manager knows, the top one last. xfwm4 writes their order only once there are two.
 fn clients(x: &X) -> Vec<u32> {
-    prop(x, x.root, x.atoms._NET_CLIENT_LIST_STACKING)
+    let (order, mut all) = (prop(x, x.root, x.atoms._NET_CLIENT_LIST_STACKING), prop(x, x.root, x.atoms._NET_CLIENT_LIST));
+    all.retain(|w| !order.contains(w));
+    all.extend(order);
+    all
 }
 
 fn scale(x: &X) -> f64 {
@@ -677,7 +680,8 @@ pub fn windows() -> Option<Vec<u64>> {
         });
         all.extend(its?.iter().map(window_id));
     }
-    Some(all).filter(|all| !all.is_empty())
+    // a list without the window in front is an old one
+    Some(all).filter(|all| !all.is_empty() && x().is_none_or(|x| all.contains(&active_id(x).into())))
 }
 
 // ---------------------------------------------------------------- Plasma
