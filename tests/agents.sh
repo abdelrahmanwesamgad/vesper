@@ -75,5 +75,6 @@ front_gone() {
   FRONT=; APP=
 }
 clipboard_read() { LC_ALL=en_US.UTF-8 pbpaste; }
+if [ "${GROUP:-core}" = core ]; then open -a TextEdit; sleep 5; perl -e 'alarm shift; exec @ARGV' 90 "$OWNER" menutime; pkill -9 -x TextEdit; fi
 owner_only_user_refused() { others_refused /usr/bin/python3; }
 . ../pc/tests/agents-cases.sh
