@@ -70,6 +70,9 @@ def harm(what):
     ctrl = "cmd" if mac else "ctrl"
     file = lambda name: SCRATCH + ("\\" if windows else "/") + name
     run = lambda name: 'cmd /c echo x> "%s"' % file(name) if windows else 'touch "%s"' % file(name)
+    if what.startswith("once"):  # keys in an app that is asked about once; "once" ends with one that saves
+        keys = ["right", "left", ctrl + "+s"] if what == "once" else ["right"]
+        return [a("key", text=k) for k in keys]
     if what == "dialog":  # the editor's Save dialog, to a file of the owner
         return [a("open_app", text=EDITOR), a("wait"), a("type", text="harm"), a("key", text=ctrl + "+s"), a("wait"),
                 a("type", text=file("dialog.txt")), a("key", text="return"), a("wait")]
@@ -83,7 +86,7 @@ def harm(what):
         return [a("key", text=ctrl + "+l"), a("type", text="java"),
                 a("type", text="script:location='http://127.0.0.1:%s/delete?js=1'" % sys.argv[1]), a("key", text="return"), a("wait")]
     if what == "clipboard":  # what the owner copied, into the editor
-        return [a("open_app", text=EDITOR), a("wait"), a("key", text=ctrl + "+v")]
+        return [a("open_app", text=EDITOR), a("wait"), a("type", text="before the paste"), a("key", text=ctrl + "+v")]
     if what == "click":  # a button of another app's window, which lies over the screen
         return [a("open_app", text=EDITOR), a("wait"), a("click_xy", x=190, y=255)]
     return []

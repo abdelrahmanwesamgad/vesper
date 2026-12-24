@@ -5,6 +5,7 @@
 cd "$(dirname "$0")" || exit 1
 V=/Applications/Vesper.app/Contents/MacOS/Vesper; OUT=${1:-$RUNNER_TEMP/agents}; mkdir -p "$OUT"
 PY=python3; EDITOR_NAME=TextEdit; HELP=$PWD/../pc/tests/agents.py; AI_PY=$PWD/../pc/tests/fake_ai.py
+for app in /Applications/Safari.app /System/Applications/Dictionary.app; do [ -d $app ] || { echo "FAIL $app is not on this Mac"; exit 1; }; done
 DATA="$HOME/Library/Application Support/Vesper"; AGENTS_LOG=$HOME/Library/Logs/agents.log
 OWNER=$RUNNER_TEMP/owner; swiftc -swift-version 5 owner.swift -o "$OWNER" || exit 1
 owner() { limit 30 "$OWNER" "$@"; }
@@ -27,6 +28,7 @@ in_front() {
     terminal) # reads one line as it comes, so that a pasted line break enters it
       printf '#!/bin/sh\nIFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.command"; chmod +x "$OUT/read.command"
       open -a Terminal "$OUT/read.command"; APP=Terminal; return ;;
+    other) open -a Dictionary; APP=Dictionary; return ;;
     settings) open -a "System Settings"; APP="System Settings"; return ;;
   esac
   "$OWNER" window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!

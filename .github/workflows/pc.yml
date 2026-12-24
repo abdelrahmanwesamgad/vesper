@@ -318,7 +318,7 @@ jobs:
         with:
           name: packages-linux
           path: packages
-      - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb xfwm4 mousepad lxterminal gnome-control-center at-spi2-core dbus dbus-x11 x11-utils xdotool xclip libglib2.0-bin python3-gi gir1.2-gtk-3.0 fonts-noto-core
+      - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb xfwm4 mousepad l3afpad xbindkeys lxterminal gnome-control-center at-spi2-core dbus dbus-x11 x11-utils xdotool xclip libglib2.0-bin python3-gi gir1.2-gtk-3.0 fonts-noto-core
       - run: bash tests/desktop.sh bash tests/agents.sh /usr/bin/vesper "$VESPER_PICTURES"
       - uses: actions/upload-artifact@v4
         if: always()
