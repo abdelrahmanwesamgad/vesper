@@ -261,6 +261,7 @@ pub fn window(how: &str) -> Result<String, String> {
 }
 /// "Format > Font…": an item of the menu bar of the front app. The error lists the names that exist.
 pub fn menu(path: &str, how: Menu) -> Result<String, String> {
+    ENGLISH_BAR.store(true, std::sync::atomic::Ordering::SeqCst);
     let Some(all) = MENU.lock().unwrap().clone() else { return how.ends(path, path).unwrap_or_else(|| did(format!("menu {path}"))) };
     let mut level: Vec<Vec<String>> = all.iter().map(|p| p.split(" > ").map(String::from).collect()).collect();
     let mut way = MenuPath::new(how);
