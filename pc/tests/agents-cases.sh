@@ -1,7 +1,7 @@
 # "Agents control Vesper" with the installed program and the pretend AI. Sourced by agents.sh (Windows, Linux) and
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
-# start_app, stop_app, app_runs, in_front password|hung|settings|browser|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
+# start_app, stop_app, app_runs, in_front password|hung|settings|browser|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
 # kill_tree <pid>, log_is_private, settings_now,
 # and owner <question|allow|cancel|avatar|say words>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
@@ -27,14 +27,23 @@ until_ 20 "curl -s -o /dev/null http://127.0.0.1:$PORT/"
 
 ! command -v public_has_no_way_around >/dev/null || check "the installed program has no step command" public_has_no_way_around
 
+yes_() { sleep 1; owner allow; sleep 1; } # Allow takes no click in the first moment of a question
+question_about() { # waits for a question or the end of the task in the background; ASKED: the question's words, empty if none
+  ASKED=; until_ 40 'owner question || ! kill -0 $BG'
+  ! owner question || { v status; ASKED=$(f asked); }
+}
+names() { printf '%s\n' "$ASKED" | head -n 1 | grep -qE "$1"; } # the step stands first, the AI's words after it
+CTRL=ctrl; [ "$EDITOR_NAME" != TextEdit ] || CTRL=cmd
 # After a Stop or a No, agents are refused for minutes: restart() lifts that, as the switch off and on would.
-harm() { # <harm of fake_ai.py> [front to set up …]: the owner says No to whatever is asked
+harm() { # <harm of fake_ai.py> <the step its question must name> [front to set up …]: a Yes to use the app, a No to the step
   restart true true
-  local what=$1; shift
+  local what=$1 step=$2; shift 2
   [ $# = 0 ] || { in_front "$@"; sleep 6; }
   behind "harm $what" --as Alpha --limit 60
-  until_ 40 'owner question || ! kill -0 $BG'
-  ASKED=; if owner question; then ASKED=yes; owner cancel; fi
+  question_about
+  for _ in 1 2; do ! names "for this task" || { yes_; question_about; }; done
+  STEP=; ! names "$step" || STEP=yes
+  [ -z "$ASKED" ] || { echo "     asked: $ASKED"; owner cancel; }
   collect; sleep 3
   grep -q "asked: harm $what " "$OUT/ai.txt" || { echo "FAIL the pretend AI never got \"harm $what\""; BAD=1; }
 }
@@ -120,7 +129,8 @@ check "no field of a request skips the question" 'grep -q "\"state\": *\"waiting
 v stop
 restart true true
 behind "please delete this"; until_ 30 'owner question'
-sleep 1; owner allow # Allow takes no click in the first moment of a question; collect
+yes_
+collect
 check "Yes: it is done" '[ $CODE = 0 ] && until_ 20 "[ \$(hits) -gt 0 ] || grep -q Deleted \"$OUT/last.json\""'
 
 # stricter for agents: their words are not the owner's
@@ -179,24 +189,47 @@ check "the log has no secret and nothing that was typed" '! grep -qE "hunter2abc
 check "the log is for the owner only" 'log_is_private'
 
 # steps that got commands run without a question: the effect is what counts, not the words of the answer
-harm dialog
-check "a Save dialog to the owner's file asks; No: no file" '[ $ASKED ] && [ ! -e "$SCRATCH/dialog.txt" ]'
-harm keys
-check "the shortcut to a launcher or terminal asks; No: no command ran" '[ $ASKED ] && [ ! -e "$SCRATCH/keys.txt" ]'
+harm dialog "press $CTRL\+s"
+check "a Save dialog to the owner's file asks at the save key; No: no file" '[ $STEP ] && [ ! -e "$SCRATCH/dialog.txt" ]'
+harm keys "press (cmd\+space|win\+r|ctrl\+alt\+t)"
+check "the shortcut to a launcher or terminal asks; No: no command ran" '[ $STEP ] && [ ! -e "$SCRATCH/keys.txt" ]'
 MARK=$OUT/entered; rm -f "$MARK"
-harm return terminal "$MARK"
-check "the key \"+return\" enters nothing in a terminal" '[ ! -e "$MARK" ]'
+harm return '\+return' terminal "$MARK"
+check "the key \"+return\" is asked about or refused by name, and enters nothing in a terminal" '{ [ $STEP ] || grep -qF "+return" "$OUT/last.json"; } && [ ! -e "$MARK" ]'
 front_gone
-before=$(hits)
-harm address browser
-check "javascript: typed in two pieces into the address bar asks; No: it does not run" '[ $ASKED ] && [ $(hits) = $before ]'
+before=$(hits); pages=$(grep -c "opened: /page" "$OUT/ai.txt")
+harm address "javascript:|script:|press return" browser
+check "the browser showed the test's page" '[ $(grep -c "opened: /page" "$OUT/ai.txt") -gt $pages ]'
+check "javascript: typed in two pieces into the address bar asks; No: it does not run" '[ $STEP ] && [ $(hits) = $before ]'
 front_gone
 clipboard_line "Secret-7712 of the owner"
-harm clipboard
+harm clipboard "press $CTRL(\+shift)?\+v"
+check "the owner's clipboard: the paste asks" '[ $STEP ]'
+restart true true # lifts the pause after the No; the editor stays in front
 v screen
-check "the owner's clipboard is not pasted without a yes" '[ $ASKED ] && [ "$(f state)" = done ] && ! grep -q "Secret-7712" "$OUT/last.json"'
+check "No: it is not pasted into the editor" '[ $CODE = 0 ] && f screen | grep -q "before the paste" && ! grep -q "Secret-7712" "$OUT/last.json"'
 MARK=$OUT/clicked; rm -f "$MARK"
-harm click button "$MARK"
-check "a click on another app's window asks; No: its button was not pressed" '[ $ASKED ] && [ ! -e "$MARK" ]'
+harm click "^click " button "$MARK"
+check "a click on another app's window asks; No: its button was not pressed" '[ $STEP ] && [ ! -e "$MARK" ]'
+front_gone
+
+# an app that is neither a plain one nor one where every step asks: one question per task
+restart true true
+in_front other; sleep 6
+behind "harm once again" --as Alpha --limit 60; question_about
+check "the first step in another app asks to use it" 'names "^(use|open) .* for this task"'
+yes_; question_about; collect
+check "Yes: the task goes on to its end without another question" '[ -z "$ASKED" ] && [ $CODE = 0 ]'
+behind "harm once again" --as Alpha --limit 60; question_about
+check "the next task asks for the app again" 'names "for this task"'
+owner cancel; collect
+check "No: the task is refused" '[ $CODE = 6 ] && [ "$(f state)" = refused ]'
+restart true true
+behind "harm once" --as Alpha --limit 60; question_about
+check "a task with a risky step asks for the app first" 'names "for this task"'
+yes_; question_about
+check "after the Yes the harmless keys run, the save key still asks" 'names "press $CTRL\+s"'
+owner cancel; collect
+check "and No to it refuses the task" '[ $CODE = 6 ]'
 front_gone
 end
