@@ -1997,7 +1997,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 if ["open_url", "open_place"].contains(a.kind) || (a.kind == "open_app" && keyboardPid() != place) { opened = true }
                 place = keyboardPid()
                 history.append(oneLine(r.ok ? r.note : "FAILED: " + r.note))
-                status(agent != nil && r.ok && a.kind == "type" ? "typed \(a.text.count) characters" : r.note)
+                status(stepNote(a, r, agent: agent != nil))
                 if !r.ok { failed = r.note; return false } // the rest of the batch was planned for a screen that did not happen
                 return true
             }
@@ -2023,7 +2023,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
         }
         if let failed {
             if inbox.isEmpty { failures += 1 } // a correction is no failure
-            if failures >= 2 { return "I couldn't do that: \(failed.components(separatedBy: "; there is:")[0])." }
+            if failures >= 2 { return givenUp(failed, agent: agent != nil) }
             continue // let the model see the new screen and try another way
         }
         guard let plan, inbox.isEmpty else { continue } // taken over, or the user said more: check and plan again
