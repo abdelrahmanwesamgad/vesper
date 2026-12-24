@@ -3,8 +3,8 @@
 //! whole desktop, 0,0 = top left of the main display. Every function may be called from any thread, never blocks longer
 //! than its comment says and never panics: what cannot be done comes back as an error in words the user understands.
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(not(any(windows, target_os = "linux")), path = "stub.rs")]
+#[cfg_attr(all(target_os = "linux", not(feature = "pretend")), path = "linux.rs")]
+#[cfg_attr(any(all(target_os = "linux", feature = "pretend"), not(any(windows, target_os = "linux"))), path = "stub.rs")]
 mod system;
 pub use system::*;
 

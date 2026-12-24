@@ -6,6 +6,9 @@ license-file = "../LICENSE"
 publish = false
 repository = "https://github.com/abdelrahmanwesamgad/vesper"
 
+[features]
+pretend = [] # for tests on Linux: the pretend computer of os/stub.rs in place of the real one
+
 [dependencies]
 base64 = "0.23.1"
 cosmic-text = "0.19.0"

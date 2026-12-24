@@ -1926,7 +1926,7 @@ pub fn open(listen: bool) -> i32 {
     std::thread::spawn(|| guarded("loading the fonts", paint::warm));
     let ran = win::run(listen, move |w| {
         // not in a second copy, which only wakes the first one: it would use up the permission
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", not(feature = "pretend")))]
         let trouble = trouble.or_else(os::ask_early);
         let mut app = App::new(w);
         app.begin(listen, trouble, w);
@@ -1944,7 +1944,7 @@ pub fn open(listen: bool) -> i32 {
 }
 
 // on the pretend windows of win/stub.rs
-#[cfg(all(test, not(any(windows, target_os = "linux"))))]
+#[cfg(all(test, any(all(target_os = "linux", feature = "pretend"), not(any(windows, target_os = "linux")))))]
 mod tests {
     use super::*;
     use crate::win::App as _;

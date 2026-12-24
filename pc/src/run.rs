@@ -1069,7 +1069,7 @@ pub fn run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stag
 }
 
 // on the pretend computer of os/stub.rs
-#[cfg(all(test, not(any(windows, target_os = "linux"))))]
+#[cfg(all(test, any(all(target_os = "linux", feature = "pretend"), not(any(windows, target_os = "linux")))))]
 mod tests {
     use super::*;
     use crate::action::Plan;

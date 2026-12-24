@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(not(any(windows, target_os = "linux")), path = "stub.rs")]
+#[cfg_attr(all(target_os = "linux", not(feature = "pretend")), path = "linux.rs")]
+#[cfg_attr(any(all(target_os = "linux", feature = "pretend"), not(any(windows, target_os = "linux"))), path = "stub.rs")]
 mod system;
 pub use system::*;
 

@@ -103,7 +103,7 @@ fn main() -> ExitCode {
     // without a command: the app itself
     if args.is_empty() || args == ["listen"] {
         let code = ui::open(!args.is_empty());
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", not(feature = "pretend")))]
         os::settle();
         update::start_again();
         return ExitCode::from(code as u8);
@@ -111,7 +111,7 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     os::terminal();
     let done = command(&args);
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(feature = "pretend")))]
     os::settle();
     let (text, code) = match done {
         Ok(text) => (text, ExitCode::SUCCESS),
