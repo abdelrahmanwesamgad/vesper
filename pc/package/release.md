@@ -5,7 +5,7 @@
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
 **New in 0.4.13**, for computers that are not in English
-- Vesper asks before it runs a command in a terminal whose name is translated, like "Терминал" or "Terminale", and in the Windows box "Run", and before steps in the system settings ("Einstellungen", "Réglages"). Before, it knew these programs only by their English names.
+- Vesper asks before it runs a command in a terminal whose name is translated, like "Терминал" or "Terminale", and in the Windows box "Run", and before steps in the system settings ("Einstellungen", "Réglages"). Before, it knew these programs only by their English names. On the Mac it also asks before Return sends in Messages, whatever that app is called in your language.
 
 **Also new in 0.4.13**, for everybody on Windows
 - Vesper asks before every step on the pages "Privacy & security", "Accounts", "Windows Update" and "Recovery" of the settings. Before, it could not tell which page was open. Where the page cannot be read, it asks too.

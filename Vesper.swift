@@ -539,7 +539,8 @@ func plainText(_ s: String) -> String {
 
 /// The checks know apps by their English names, but Terminal is "Терминал" on a Russian Mac.
 func plainName(_ id: String?, _ shown: String?) -> String {
-    ["com.apple.systempreferences": "System Settings", "com.apple.Terminal": "Terminal", "com.apple.Safari": "Safari", "com.apple.finder": "Finder"][id ?? ""] ?? shown ?? ""
+    ["com.apple.systempreferences": "System Settings", "com.apple.Terminal": "Terminal", "com.apple.Safari": "Safari", "com.apple.finder": "Finder",
+     "com.apple.MobileSMS": "Messages", "com.apple.mail": "Mail", "com.apple.shortcuts": "Shortcuts", "com.apple.ScriptEditor2": "Script Editor"][id ?? ""] ?? shown ?? ""
 }
 func frontPlace() -> (app: String, window: String) {
     // the app that has the keyboard: Spotlight does not count as the app in front
@@ -3040,7 +3041,7 @@ func selftest() {
     precondition(parseKey("cmd+shift+n")! == (45, [.maskCommand, .maskShift]))
     precondition(parseKey("Return")!.0 == 36)
     precondition(Codex.explain(["codexErrorInfo": "usageLimitExceeded", "message": "x"]).final && !Codex.explain(["message": "stream lost"]).final)
-    precondition(isTerminal(plainName("com.apple.Terminal", "Терминал")) && plainName("com.apple.Notes", "Заметки") == "Заметки")
+    precondition(isTerminal(plainName("com.apple.Terminal", "Терминал")) && plainName("com.apple.Notes", "Заметки") == "Заметки" && keySends("return", app: plainName("com.apple.MobileSMS", "Nachrichten"), window: ""))
     precondition(guardsPrivacy(app: "System Settings", window: "Privacy & Security") && !guardsPrivacy(app: "System Settings", window: "Appearance"))
     precondition(keySends(" Return ", app: "WhatsApp", window: "") && keySends("cmd + enter", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
     precondition(parseKey("Backspace")!.0 == 51 && parseKey("cmd + Left Arrow")! == (123, .maskCommand) && parseKey("page_down")!.0 == 121)
