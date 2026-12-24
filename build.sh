@@ -3,6 +3,8 @@
 # --no-install: stop before installing; --install: only install what was built, and open it (both used by the automatic update)
 # --trial: trial/Vesper.app for the tests, which takes commands from the terminal without the switch for agents; never installed
 set -e
+case "$#$1" in 0|1--no-install|1--install|1--trial) ;; # the updates of versions already out there call these
+  *) echo "usage: ./build.sh [--no-install | --install | --trial]" >&2; [ "$*" = --help ] || exit 2; exit 0 ;; esac
 cd "$(dirname "$0")"
 install() { # the app that runs lives in /Applications
   # -a: during an update Vesper itself started this script, and such a process is skipped otherwise
