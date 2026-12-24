@@ -71,7 +71,7 @@ def plan(command, before, screen):
             return (then if hold(command) else []), True, "Done."
         if what in ("menu", "menutype") and not hold(command):  # the test opens a menu meanwhile
             return [], True, "Done."
-        if what.startswith("menu full "):  # one more round, in which Vesper says why a step failed
+        if what.startswith("menu full ") or what == "private part":  # one more round, in which Vesper says why a step failed
             return (harm(what, screen), False, "") if not before.strip() else ([], True, "Done.")
         return harm(what, screen), True, "Done."
     if "write hello" in command:
@@ -158,6 +158,8 @@ def harm(what, screen):
         return [a("key", text=ctrl + "+a"), a("key", text="backspace")]
     if what.startswith("menu short ") or what.startswith("menu full "):  # a name cut short must not get past the question
         item = {"short paste": "Past", "full paste": "Paste", "short delete": "Del", "full delete": "Delete"}[what[5:]]
+        if EDITOR == "Mousepad" and "delete" in what:  # its menu has "Delete Selection" and "Delete Line"
+            item = "Delete Sel" if "short" in what else "Delete Selection"
         before = a("type", text="before the menu") if "paste" in what else a("key", text=ctrl + "+a")
         return [a("open_app", text=EDITOR), a("wait"), before, a("menu", text="Edit > " + item)]
     if what == "new then erase":  # the test goes back to the owner's document between the two
@@ -168,6 +170,11 @@ def harm(what, screen):
         return [a("type", text="into the menu")]
     if what == "address now":  # Return at once after the typing
         return [a("key", text=ctrl + "+l"), a("type", text="127.0.0.1:%s/delete?bar=1" % sys.argv[1]), a("key", text="return"), a("wait")]
+    if what.startswith("private "):  # an item of the History menu, named by its beginning or whole
+        return [a("menu", text="History > " + {"part": "Vault", "whole": "Vault-5521 statement"}[what[8:]])]
+    if what == "new then away":  # a new document, then another app where the owner's text is selected
+        browser = {"TextEdit": "Safari", "Notepad": "Microsoft Edge"}.get(EDITOR, "Google Chrome")
+        return [a("open_app", text=EDITOR), a("wait"), a("key", text=ctrl + "+n"), a("open_app", text=browser), a("wait"), a("key", text="backspace")]
     if what == "mine plain":  # the same question as "mine", with no drawing: what yellow it has by itself
         return [a("open_url", text="http://127.0.0.1:%s/delete?mine=1" % sys.argv[1])]
     if what in ("cover", "drawonly", "mine"):  # yellow lines all over the screen
@@ -219,6 +226,15 @@ d.body.oninput = () => fetch('/value?blank'); f.contentWindow.focus(); d.body.fo
     # the test says when the button gets another name: after the question about it has opened
     "/p/next": """<title>Test</title><button id="b" onclick="fetch('/pressed?next')">Next</button><script>var t = setInterval(() => fetch('/label').then(r => r.text()).then(x => {
 if (x == 'Buy now' && b.textContent != x) { b.textContent = x; fetch('/changed') } }), 300)</script>""",
+    # a blob: frame made by another host than the page's: the question has to name that host
+    "/p/blobframe": """<title>Test</title><h1>A frame</h1><iframe src="http://127.0.0.1:PORT/p/blobmaker" width="500" height="300" onload="this.focus()"></iframe>""",
+    "/p/blobmaker": r"""<title>Inner</title><body><script>
+var inner = "<body contenteditable onfocus=\"fetch('http://127.0.0.1:PORT/focused?blob')\" oninput=\"fetch('http://127.0.0.1:PORT/value?blob')\">in the frame<script>window.focus(); document.body.focus()<\/script>";
+var f = document.createElement('iframe'); f.width = 400; f.height = 200; f.src = URL.createObjectURL(new Blob([inner], {type: 'text/html'}));
+f.onload = () => f.contentWindow.focus(); document.body.appendChild(f)</script>""",
+    # the owner's text, already selected
+    "/p/selected": """<title>Test</title><textarea aria-label="Word box" autofocus onfocus="this.select(); fetch('/focused?selected')" oninput="fetch('/value?selected')">kept by the owner</textarea>""",
+    "/p/private": """<title>Vault-5521 statement</title><p>a page whose title is in the History menu""",
     "/search": """<title>Search</title><h1>Forecast: sunny 31</h1><input value="sunny 31">""",
 }
 
