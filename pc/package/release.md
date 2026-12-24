@@ -7,6 +7,7 @@
 **New in 0.4.22**
 - Linux: VS Code, Slack and other apps made with Electron, also from Snap and Flatpak, show their windows to Vesper when Vesper opens them. They hide them otherwise: close such an app once and let Vesper open it.
   VS Code then takes Vesper for a screen reader and adapts its editor. If you do not want that, set `editor.accessibilitySupport` to `off` in VS Code: its buttons stay readable.
+- Windows in other languages: Vesper knows the names of the common harmless settings pages in Arabic, German, Spanish, French, Italian, Dutch, Polish, Portuguese, Russian, Turkish and Ukrainian, and asks less often there.
 
 **New in 0.4.21**
 - Linux: Chrome, Edge, Chromium, Brave, Vivaldi and Opera show their pages to Vesper when Vesper opens them ("open Chrome", or a link when it is your default browser). They hide them otherwise: close such a browser once and let Vesper open it.

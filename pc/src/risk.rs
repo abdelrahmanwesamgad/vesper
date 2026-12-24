@@ -126,20 +126,21 @@ const LAUNCHERS: &[&str] = &[
     "spotlight",
 ];
 
-/// Windows' names of the harmless pages in the other languages of the menus. A name that is missing here is asked about.
+/// Windows' names of the harmless pages in the other languages of the menus, from its language packs. A name that is missing is asked about.
 #[rustfmt::skip]
 const PLAIN_SETTINGS_ABROAD: &[&str] = &[
-    "النظام", "العرض", "الصوت", "الإشعارات", "الألوان", "الخلفية", "لوحة المفاتيح", "الماوس", // Arabic
-    "bildschirm", "anzeige", "benachrichtigungen", "personalisierung", "farben", "hintergrund", "tastatur", "maus", "akku", // German
-    "sistema", "pantalla", "sonido", "notificaciones", "personalización", "colores", "fondo", "teclado", "batería", // Spanish
-    "système", "affichage", "son", "personnalisation", "couleurs", "arrière-plan", "clavier", "souris", "batterie", // French
-    "schermo", "audio", "notifiche", "personalizzazione", "colori", "sfondo", "tastiera", "batteria", // Italian
-    "systeem", "beeldscherm", "geluid", "meldingen", "persoonlijke instellingen", "kleuren", "achtergrond", "toetsenbord", "muis", "accu", // Dutch
-    "ekran", "dźwięk", "powiadomienia", "personalizacja", "kolory", "tło", "klawiatura", "mysz", "bateria", // Polish
-    "tela", "ecrã", "som", "notificações", "personalização", "cores", "tela de fundo", "teclado", "bateria", // Portuguese
-    "система", "дисплей", "звук", "уведомления", "персонализация", "цвета", "фон", "клавиатура", "мышь", // Russian
-    "sistem", "ses", "bildirimler", "kişiselleştirme", "renkler", "arka plan", "klavye", "fare", "pil", // Turkish
-    "сповіщення", "персоналізація", "кольори", "тло", "клавіатура", "миша", // Ukrainian
+    "bluetooth والأجهزة", "إضفاء طابع شخصي", "إمكانية الوصول", "الألعاب", "الألوان", "الإعلامات", "التاريخ والوقت", "التركيز", "الخلفية", "الشبكة والإنترنت", "الصوت", "الطابعات والماسحات الضوئية", "الطاقة والبطارية", "اللغة والوقت", "الماوس", "النظام", "جهاز العرض", "حول", "خطوط", "شريط المهام", "صوت", "عام", "لوحة المفاتيح", "لوحة لمس", "لوحة مفاتيح", "مساحة التخزين", "معالجة متعددة", // Arabic
+    "allgemein", "barrierefreiheit", "benachrichtigungen", "bildschirm", "bluetooth und geräte", "datum und zeit", "drucker und scanner", "farben", "fokus", "hintergrund", "info", "maus", "netzwerk und internet", "personalisierung", "schriftarten", "speicher", "spielen", "strom und akku", "taskleiste", "tastatur", "wlan", "zeit und sprache", // German
+    "accesibilidad", "almacenamiento", "barra de tareas", "bluetooth y dispositivos", "colores", "concentración", "energía y batería", "fecha y hora", "fondo", "fuentes", "hora e idioma", "impresoras y escáneres", "información", "juegos", "multitarea", "notificaciones", "panel táctil", "pantalla", "personalización", "red e internet", "sistema", "sonido", "teclado", // Spanish
+    "accessibilité", "arrière-plan", "barre des tâches", "batterie et alimentation", "bluetooth et appareils", "clavier", "concentration", "couleurs", "date et heure", "général", "heure et langue", "imprimantes et scanners", "informations système", "jeux", "multitâche", "pavé tactile", "personnalisation", "polices", "réseau et internet", "son", "souris", "stockage", "système", "écran", // French
+    "accessibilità", "alimentazione e batteria", "archiviazione", "barra delle applicazioni", "bluetooth e dispositivi", "caratteri", "colori", "concentrazione", "data e ora", "data/ora e lingua", "generale", "giochi", "informazioni sul sistema", "notifiche", "personalizzazione", "rete e internet", "schermo", "sfondo", "stampanti e scanner", "tastiera", // Italian
+    "aan/uit en accu", "achtergrond", "algemeen", "beeldscherm", "bluetooth en apparaten", "datum en tijd", "geluid", "kleuren", "lettertypen", "meldingen", "muis", "netwerk en internet", "opslag", "persoonlijke instellingen", "printers en scanners", "systeem", "taakbalk", "tijd en taal", "toegankelijkheid", "toetsenbord", // Dutch
+    "bluetooth i urządzenia", "czas i język", "czcionki", "data i godzina", "drukarki i skanery", "dźwięk", "granie", "informacje", "klawiatura", "kolory", "mysz", "obsługa wielu zadań", "ogólne", "pamięć", "pasek zadań", "personalizacja", "powiadomienia", "płytka dotykowa", "sieć i internet", "tło", "ułatwienia dostępu", "wyświetlacz", "zasilanie i bateria", // Polish
+    "acessibilidade", "armazenamento", "barra de tarefas", "bluetooth e dispositivos", "cores", "data e hora", "energia e bateria", "foco", "fontes", "geral", "impressoras e scanners", "jogos", "multitarefas", "notificações", "personalização", "rede e internet", "sobre", "som", "tela", "tela de fundo", "áudio", // Portuguese (BR)
+    "acerca de", "concentração", "ecrã", "fundo", "rato", "tipos de letra", // Portuguese (PT)
+    "bluetooth и устройства", "время и язык", "дата и время", "дисплей", "звук", "игры", "клавиатура", "многозадачность", "мышь", "о системе", "общие", "память", "панель задач", "персонализация", "питание и батарея", "принтеры и сканеры", "сенсорная панель", "сеть и интернет", "система", "специальные возможности", "уведомления", "фокусировка", "фон", "цвета", "шрифты", // Russian
+    "arka plan", "ağ ve internet", "bildirimler", "bluetooth ve cihazlar", "depolama", "dokunmatik yüzey", "ekran", "erişilebilirlik", "fare", "genel", "görev çubuğu", "güç ve pil", "kişiselleştirme", "klavye", "odaklanma", "oyun", "renkler", "ses", "sistem", "sistem bilgisi", "tarih ve saat", "yazı tipleri", "yazıcılar ve tarayıcılar", "zaman ve dil", "çok görevli", // Turkish
+    "bluetooth та пристрої", "акумулятор і живлення", "аудіо", "багатозадачність", "дата й час", "загальні", "зосередження", "клавіатура", "кольори", "мережа та інтернет", "миша", "панель завдань", "персоналізація", "принтери та сканери", "про систему", "сенсорна панель", "спеціальні можливості", "сповіщення", "сховище", "час і мова", "шрифти", "ігри", // Ukrainian
     // and what GNOME 46 and 50 call theirs, from their own translations
     "الإتاحة", "المظهر", "بلوتوث", "اللون", "الشاشات", "الفأرة و لوحة اللمس", "تعدد المهام", "الشبكة", "التنبيهات", "الطاقة", "الطابعات", "واي فاي", // Arabic
     "barrierefreiheit", "darstellung", "farbe", "farbverwaltung", "anzeigegeräte", "maus und tastfeld", "netzwerk", "energie", "drucker", "klang", "wlan", // German
@@ -1106,7 +1107,7 @@ mod tests {
         }
         assert!(guards_privacy("Settings", "Settings") && guards_privacy("System Settings", "System Settings"));
         assert!(guards_privacy("Settings", "Einstellungen"));
-        for page in ["Anzeigegeräte", "الشاشات", "\u{c9}c\u{ad}rans", "Sou\u{ad}ris et pavé tac\u{ad}tile", "Настройка экранов", "Color Management"] {
+        for page in ["System > Strom und Akku", "Sistem > Güç ve pil", "Система > Питание и батарея", "Anzeigegeräte", "الشاشات", "\u{c9}c\u{ad}rans", "Sou\u{ad}ris et pavé tac\u{ad}tile", "Настройка экранов", "Color Management"] {
             assert!(!guards_privacy("Settings", page), "{page}");
         }
         for page in ["Benutzer", "Online-Konten", "Datenschutz und Sicherheit", "حسابات الإنترنت", "Utilisateurs", "Vie privée et sécurité", "Пользователи", "Kullanıcılar", "Freigabe"] {
