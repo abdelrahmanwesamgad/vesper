@@ -141,6 +141,36 @@ pub enum Spot<'a> {
     Keyboard,
 }
 
+/// What to do with a menu item: the owner's steps choose it. For an agent it is found first, which gives the path in the app's
+/// own words, and after they were judged only an item with exactly this path is chosen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Menu {
+    Choose,
+    Find,
+    Exactly,
+}
+impl Menu {
+    /// Before the item with the path `shown` is pressed: Some if it is not to be.
+    fn ends(self, shown: &str, asked: &str) -> Option<Result<String, String>> {
+        match self {
+            Menu::Find => Some(Ok(shown.into())),
+            Menu::Exactly if shown != asked => Some(Err(format!("the menu changed, it is “{shown}” now"))),
+            _ => None,
+        }
+    }
+}
+/// Which of these menu names is meant: the same name without its dots, else the only one that begins with it.
+fn best_menu(name: &str, titles: &[String]) -> Option<usize> {
+    let plain = |s: &str| crate::run::one_line(s).to_lowercase().replace(['.', '…', '“', '”', '"'], "").trim().to_owned();
+    let want = plain(name);
+    if want.is_empty() {
+        return None;
+    }
+    let have: Vec<String> = titles.iter().map(|t| plain(t)).collect();
+    let near: Vec<usize> = (0..have.len()).filter(|i| have[*i].starts_with(&want)).collect();
+    have.iter().position(|h| *h == want).or_else(|| (near.len() == 1).then(|| near[0]))
+}
+
 /// What has the keyboard inside the front window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Focus {

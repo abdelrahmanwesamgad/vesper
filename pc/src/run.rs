@@ -757,7 +757,7 @@ fn perform(a: &Action, elements: &[Element], cancel: &Cancel, d: &Display, stage
             })
         }
         "menu" => {
-            let done = os::menu(&a.text)?;
+            let done = os::menu(&a.text, if bound.is_some() { os::Menu::Exactly } else { os::Menu::Choose })?;
             // the system may know the path as the app writes it
             Ok(if done.starts_with("chose ") { done } else { format!("chose {}", a.text) })
         }
@@ -878,6 +878,14 @@ struct Round {
     followed: bool,
     failed: Option<String>,
     over: bool,
+}
+
+impl Round {
+    /// Whether the plan is for this window. A new window of the same app is the work of an earlier step of this plan; before
+    /// the first one it is not.
+    fn is_place(&self, now: &Front) -> bool {
+        now.id == self.place.id || (self.acted && !now.app.is_empty() && now.app == self.place.app)
+    }
 }
 
 impl Job<'_> {
@@ -1001,6 +1009,17 @@ impl Job<'_> {
             let front = os::front();
             a.text = crate::guard::typed(&a.text, &os::focus().role, crate::guard::browses(&front.app, &front.program));
         }
+        if agent && a.kind == "menu" {
+            // judged and shown is what the app calls it, not what the AI does
+            let why = closed_to_agents().or((!r.is_place(&os::front())).then_some(ANOTHER_WINDOW));
+            match why.map_or_else(|| os::menu(&a.text, os::Menu::Find), |w| Err(w.into())) {
+                Ok(found) => a.text = found,
+                Err(why) => {
+                    r.announced = None;
+                    return self.failed(r, &why, format!("FAILED: {why}"));
+                }
+            }
+        }
         let elements = linked.as_deref().unwrap_or(&r.screen.elements);
         let spot = click_spot(&a, elements, &r.display);
         let mut bound = agent.then(|| Bound::to(spot, ["type", "key"].contains(&a.kind.as_str())));
@@ -1014,7 +1033,7 @@ impl Job<'_> {
             let own = crate::risk::is_vespers(&a, &step, &page).then_some(ONLY_THE_OWNER);
             let unreadable = (a.kind == "key" && !crate::guard::readable_key(&a.text)).then_some("this key cannot be read, write it like ctrl+shift+t");
             // what is clicked was seen in the window of the plan
-            let moved = (crate::guard::acts(&a) && !(page.id == r.place.id || (r.acted && !page.app.is_empty() && page.app == r.place.app))).then_some(ANOTHER_WINDOW);
+            let moved = (crate::guard::acts(&a) && !r.is_place(&page)).then_some(ANOTHER_WINDOW);
             if let Some(why) = own.or(unreadable).or_else(|| closed_to_agents().filter(|_| crate::guard::acts(&a))).or(moved) {
                 r.announced = None;
                 return self.failed(r, why, format!("FAILED: {why}"));
@@ -1066,9 +1085,7 @@ impl Job<'_> {
         }
         if ["type", "key", "menu", "window"].contains(&a.kind.as_str()) {
             let now = os::front();
-            // a new window of the same app is the work of an earlier step of this plan; before the first one it is not
-            let ours = now.id == r.place.id || (r.acted && !now.app.is_empty() && now.app == r.place.app);
-            if !ours {
+            if !r.is_place(&now) {
                 let why = "another window took the keyboard";
                 return self.failed(r, why, format!("FAILED: {why}, nothing was typed or chosen"));
             }
@@ -1568,6 +1585,8 @@ mod tests {
         lock(&os::PAGES).clear();
         lock(&os::LINK).take();
         lock(&os::FRAME).take();
+        lock(&os::MENU).take();
+        lock(&os::AT).clear();
         *lock(&os::BROWSER) = Some("/usr/bin/firefox");
         *lock(&os::SELECTED) = Some(String::new());
         *lock(&os::JUMPS) = false;
@@ -2036,6 +2055,24 @@ mod tests {
         let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), before_new: None, opened: vec![], browser: None };
         assert!(!job.out("https://silent.org/") && job.hosts.is_empty());
         assert!(job.out("https://a.org/") && !job.out("https://private.org/") && job.hosts.len() == 2);
+    }
+
+    #[test]
+    fn a_menu_step_is_what_the_app_calls_it() {
+        let _one = computer(&[]);
+        let menu = |s: &str| vec![Action::new("menu", s)];
+        let probe = |agent, no, path| probe(agent, no, window(1, "Notepad"), field("", "TextArea"), menu(path));
+        *lock(&os::MENU) = Some(["Edit > Paste…", "Edit > Select All", "Tools > Word Count"]);
+        for words in ["Edit > Pas", "edit > paste", "Edit > P.aste", "Edit > P"] {
+            assert_eq!(probe(true, true, words), (vec!["choose Edit > Paste… in Notepad".into()], vec![]), "{words}");
+        }
+        assert_eq!(probe(true, false, "Edit > P").1, ["menu Edit > Paste…"]);
+        assert_eq!(probe(true, false, "Edit > Sel"), (vec![], vec!["menu Edit > Select All".into()]));
+        assert_eq!(probe(true, false, "Edit > Undo"), (vec![], vec![]), "nothing is pressed or asked");
+        assert_eq!(probe(false, false, "Edit > P"), (vec![], vec!["menu Edit > Paste…".into()]), "the owner's");
+        // another item has the place when it is pressed
+        assert_eq!(os::menu("Edit > P", os::Menu::Exactly).unwrap_err(), "the menu changed, it is “Edit > Paste…” now");
+        assert_eq!(os::menu("Edit > Paste…", os::Menu::Exactly).unwrap(), "menu Edit > Paste…");
     }
 
     #[test]
