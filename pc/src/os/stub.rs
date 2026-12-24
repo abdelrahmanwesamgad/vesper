@@ -138,8 +138,13 @@ pub fn writing() -> Option<Written> {
 }
 pub type Tab = u64;
 pub static TABS: Mutex<Option<(Vec<Tab>, usize)>> = Mutex::new(None);
-/// None: too many parts to tell.
+/// The app does not answer.
+pub static SILENT: Mutex<bool> = Mutex::new(false);
+/// None: too many parts to tell, or the app does not answer.
 pub fn tabs() -> Option<Tabs> {
+    if *SILENT.lock().unwrap() {
+        return None;
+    }
     Some(TABS.lock().unwrap().clone().map_or_else(Tabs::default, |(all, front)| Tabs { all, front: Some(front) }))
 }
 pub fn among(tab: &Tab, all: &[Tab]) -> Option<bool> {

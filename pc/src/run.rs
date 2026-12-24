@@ -2306,6 +2306,22 @@ mod tests {
         assert_eq!((asked("s"), asked("x")), (4, 4), "the app once, then every letter");
     }
 
+    /// Fifth review, 5: an app that does not answer has not said that its window has no other tabs.
+    #[test]
+    fn no_answer_is_not_no_tabs() {
+        let _one = computer(&["Bold"]);
+        for (when, silent, questions) in [("before", [true, false], 0), ("after", [false, true], 1), ("both", [true, true], 1), ("never", [false, false], 0)] {
+            let [then, now] = silent.map(|on| -> Change { Box::new(move || *lock(&os::SILENT) = on) });
+            let its: Change = Box::new(move || {
+                now();
+                lock(&SHOWS).as_mut().unwrap().0.id = 2;
+            });
+            let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(key("ctrl+n"), then), (key("ctrl+w"), its)]);
+            *lock(&os::SILENT) = false;
+            assert_eq!(asked.len(), questions, "{when}: {asked:?}");
+        }
+    }
+
     /// What the fourth attack review got through.
     #[test]
     fn the_fourth_review() {

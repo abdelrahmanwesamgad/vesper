@@ -143,6 +143,20 @@ fn sees_an_open_menu() {
     press("esc").unwrap();
 }
 
+#[test]
+#[ignore]
+fn an_app_that_hangs_has_not_said_that_it_has_no_tabs() {
+    open("Mousepad");
+    let window = ask(2000, async |conn| Some(front_top(conn).await?.node)).unwrap();
+    let tabs = || ask(2000, async |conn| tabs_in(conn, window.clone()).await);
+    assert!(tabs().is_some(), "this one answers");
+    let pid = active(x().unwrap()).unwrap().pid.to_string();
+    assert!(run("kill", &["-STOP", &pid]));
+    let told = tabs().map(|t| t.all.len());
+    assert!(run("kill", &["-CONT", &pid]));
+    assert_eq!(told, None);
+}
+
 /// What Wayland has instead of the windows of X11. These apps show the same of themselves on both.
 #[test]
 #[ignore]

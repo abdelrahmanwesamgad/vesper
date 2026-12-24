@@ -63,6 +63,24 @@ fn kinds(n: &Node, depth: usize, lines: &mut Vec<String>) {
 
 #[test]
 #[ignore]
+fn a_window_that_hangs_has_not_said_that_it_has_no_tabs() {
+    open("Notepad");
+    let t = Instant::now();
+    assert!(tabs_in(foreground()).is_some(), "this one answers");
+    println!("tabs in {:?}", t.elapsed());
+    let (made, window) = mpsc::channel();
+    std::thread::spawn(move || {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+        let w = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!("hangs"), WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, None, None, None, None) };
+        made.send(w.unwrap().0 as isize).unwrap();
+        sleep(Duration::from_secs(10)); // it takes no messages
+    });
+    assert!(tabs_in(window.recv().unwrap()).is_none());
+    press("alt+f4").unwrap();
+}
+
+#[test]
+#[ignore]
 fn an_open_menu_is_seen_every_time() {
     open("Notepad");
     press("ctrl+a").unwrap();

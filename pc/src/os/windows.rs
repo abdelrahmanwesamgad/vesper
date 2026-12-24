@@ -818,9 +818,17 @@ fn document(uia: &IUIAutomation, window: isize) -> Option<IUIAutomationElement> 
     unsafe { uia.ElementFromHandle(hwnd(window)).and_then(|r| r.FindFirst(TreeScope_Descendants, &condition)) }.ok()
 }
 fn all_of(e: &IUIAutomationElement, scope: TreeScope, condition: &IUIAutomationCondition) -> Vec<IUIAutomationElement> {
-    let Ok(all) = (unsafe { e.FindAll(scope, condition) }) else { return vec![] };
-    let n = unsafe { all.Length() }.unwrap_or(0);
-    (0..n).filter_map(|i| unsafe { all.GetElement(i) }.ok()).collect()
+    told_all(e, scope, condition).unwrap_or_default()
+}
+/// None: no answer.
+fn told_all(e: &IUIAutomationElement, scope: TreeScope, condition: &IUIAutomationCondition) -> Option<Vec<IUIAutomationElement>> {
+    let all = unsafe { e.FindAll(scope, condition) }.ok()?;
+    let n = unsafe { all.Length() }.ok()?;
+    (0..n).map(|i| unsafe { all.GetElement(i) }.ok()).collect()
+}
+/// Of a program that hangs Windows itself tells the window, without any parts.
+fn answers(window: isize) -> bool {
+    unsafe { SendMessageTimeoutW(hwnd(window), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None) }.0 != 0
 }
 
 fn long_texts(n: &Node, found: &mut Vec<String>) {
@@ -982,7 +990,7 @@ pub fn target(of: Spot) -> Target {
         let mut to = Target { role, search, ..Default::default() };
         // the middle of a link can be a button of its own
         let mut pressed = kind == UIA_HyperlinkControlTypeId
-            && [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_CheckBoxControlTypeId].into_iter().any(|kind| of_kind(uia, kind).is_none_or(|k| !all_of(&e, TreeScope_Descendants, &k).is_empty()));
+            && [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_CheckBoxControlTypeId].into_iter().any(|kind| of_kind(uia, kind).and_then(|k| told_all(&e, TreeScope_Descendants, &k)).is_none_or(|all| !all.is_empty()));
         let mut pages = vec![];
         for _ in 0..200 {
             if unsafe { e.CurrentNativeWindowHandle() }.is_ok_and(|w| w.0 as isize == h) {
@@ -1054,15 +1062,20 @@ pub fn writing() -> Option<Written> {
     .flatten()
 }
 pub type Tab = Handle;
-/// None: too many parts to tell.
+/// None: too many parts to tell, or the app does not answer.
 pub fn tabs() -> Option<Tabs> {
-    let window = foreground();
+    tabs_in(foreground())
+}
+fn tabs_in(window: isize) -> Option<Tabs> {
+    if !answers(window) {
+        return None;
+    }
     ask(Duration::from_millis(900), move |uia| {
         let every = unsafe { uia.CreateTrueCondition() }.ok()?;
         let mut todo = vec![unsafe { uia.ElementFromHandle(hwnd(window)) }.ok()?];
         let (mut found, mut shown, mut seen) = (Tabs::default(), vec![], 0);
         while let Some(e) = todo.pop() {
-            for part in all_of(&e, TreeScope_Children, &every) {
+            for part in told_all(&e, TreeScope_Children, &every)? {
                 seen += 1;
                 if seen > 600 {
                     return None;
@@ -1820,6 +1833,9 @@ pub fn menu_open() -> Option<bool> {
         return Some(true);
     }
     let h = foreground();
+    if !answers(h) {
+        return Some(true);
+    }
     // every other kind draws them in a window of its own, whose owner is the app's or the front one, or inside the front window.
     // The frame of a Store app belongs to another program than what is in it.
     let mut pids = vec![pid_of(h)];
