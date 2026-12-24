@@ -680,53 +680,56 @@ func firstTyping(_ a: Action, _ step: String, _ m: Meets) -> (key: String, quest
     guard m.browser, m.inPage, !m.search, edits(a, step, m), m.page != nil else { return nil }
     return ("site " + m.hosts.joined(separator: " "), "type on \(m.site) for this task")
 }
+/// The rule an agent's question comes from. Its name is all the log gets: no text, title or address.
+enum Rule: String { case owner = "the owner's rules", passwords, app, document, otherApp = "another app", dialog, page = "page or site", address, link, terminal, key, menu, openMenu = "open menu", close, noField = "no text field", foreign = "not the task's own text", chat, button, enter, bar = "browser's own controls", finder, firstUse = "first use", firstTyping = "first typing", announced = "announced by the AI" }
 /// What an agent's step needs a yes for on top of stepRisk; nil if nothing.
-func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> String? {
-    let asks = "\(step) in \(m.other ?? m.app)"
-    func leads(_ address: String) -> String? { addressRisk(address, out: m.goalOut) ? "open \(shownAddress(address))" : nil }
-    func follows(_ link: String) -> String? { staysHere(link, m) ? asks : leads(link) }
+func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> (rule: Rule, question: String)? {
+    func asks(_ rule: Rule) -> (rule: Rule, question: String)? { (rule, "\(step) in \(m.other ?? m.app)") }
+    func leads(_ address: String) -> (rule: Rule, question: String)? { addressRisk(address, out: m.goalOut) ? (.address, "open \(shownAddress(address))") : nil }
+    func follows(_ link: String) -> (rule: Rule, question: String)? { staysHere(link, m) ? asks(.link) : leads(link) }
     switch a.kind {
-    case "open_app": return m.trust == .each ? "open \(m.path.isEmpty ? a.text : m.path)" : nil
-    case "open_place": return m.trust == .each ? "open \(a.text)" : nil
-    case "open_url": return m.trust == .each || a.text.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) == nil ? "open \(shownAddress(a.text))" : leads(a.text)
+    case "open_app": return m.trust == .each ? (.app, "open \(m.path.isEmpty ? a.text : m.path)") : nil
+    case "open_place": return m.trust == .each ? (.app, "open \(a.text)") : nil
+    case "open_url": return m.trust == .each || a.text.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) == nil ? (.address, "open \(shownAddress(a.text))") : leads(a.text)
     default: if !actsOnWindow(a) { return nil }
     }
-    if m.trust == .each || m.other != nil { return asks }
+    if m.other != nil { return asks(.otherApp) }
+    if m.trust == .each { return asks(m.textEdit && m.document == unreadable ? .document : .app) }
     let (code, flags) = a.kind == "key" ? wholeKey(a.text) ?? (999, []) : (999, [])
-    if m.dialog, !(m.textEdit && code == keyCodes["n"] && flags == .maskCommand) { return asks } // TextEdit starts with its Open window
+    if m.dialog, !(m.textEdit && code == keyCodes["n"] && flags == .maskCommand) { return asks(.dialog) } // TextEdit starts with its Open window
     // without an address only the browser's own controls are left to the rules below: Return looks at all that is in the address bar
-    if m.browser, !(m.page.map { freePage($0) && m.pageOut } ?? besidePage(a, m)) { return asks }
+    if m.browser, !(m.page.map { freePage($0) && m.pageOut } ?? besidePage(a, m)) { return asks(.page) }
     if ["window", "scroll"].contains(a.kind) { return nil }
-    if m.focus.label.lowercased().contains("terminal"), ["key", "type"].contains(a.kind) { return asks }
+    if m.focus.label.lowercased().contains("terminal"), ["key", "type"].contains(a.kind) { return asks(.terminal) }
     let finder = m.id.lowercased() == "com.apple.finder", clicks = a.kind.hasPrefix("click"), bar = m.browser && !m.inPage
-    if let key = menuKey(a, m), a.kind == "key" || wholeKey(key) != nil, !freeKey(key, browser: m.browser, finder: finder, ownCopy: m.ownCopy) { return asks }
-    if a.kind == "menu", !freeMenu(step) || (!m.ownCopy && step.range(of: "paste", options: .caseInsensitive) != nil) { return asks }
+    if let key = menuKey(a, m), a.kind == "key" || wholeKey(key) != nil, !freeKey(key, browser: m.browser, finder: finder, ownCopy: m.ownCopy) { return asks(.key) }
+    if a.kind == "menu", !freeMenu(step) || (!m.ownCopy && step.range(of: "paste", options: .caseInsensitive) != nil) { return asks(.menu) }
     let enter = code == 36, press = clicks || ((enter || code == 49) && !m.focus.writing)
-    if a.kind == "type" || (a.kind == "key" && !moves(a.text)), m.menuOpen || ["AXMenuItem", "AXMenu", "AXMenuBarItem"].contains(m.role) { return asks } // letters choose there as well
-    if closes(a, step, m), !m.mine { return asks }
-    if !m.focus.writing, menuKey(a, m).flatMap(wholeKey).map(takesAway) ?? false || (a.kind == "menu" && changesText(step, m)) { return asks }
-    if m.foreign, !bar, replaces(a, m) || (a.kind == "menu" && changesText(step, m)) { return asks }
+    if a.kind == "type" || (a.kind == "key" && !moves(a.text)), m.menuOpen || ["AXMenuItem", "AXMenu", "AXMenuBarItem"].contains(m.role) { return asks(.openMenu) } // letters choose there as well
+    if closes(a, step, m), !m.mine { return asks(.close) }
+    if !m.focus.writing, menuKey(a, m).flatMap(wholeKey).map(takesAway) ?? false || (a.kind == "menu" && changesText(step, m)) { return asks(.noField) }
+    if m.foreign, !bar, replaces(a, m) || (a.kind == "menu" && changesText(step, m)) { return asks(.foreign) }
     // outside a text field letters are commands of the page; also when it cannot be read where the keyboard is
-    if m.browser, !m.focus.writing, !press, edits(a, step, m) { return asks }
+    if m.browser, !m.focus.writing, !press, edits(a, step, m) { return asks(.noField) }
     // in a chat it sends, and what such an app does with a line break nobody knows
-    if m.trust == .once, !m.textEdit, m.focus.writing, enter || (a.kind == "type" && a.text.contains("\n")) { return asks }
+    if m.trust == .once, !m.textEdit, m.focus.writing, enter || (a.kind == "type" && a.text.contains("\n")) { return asks(.chat) }
     if m.browser, m.inPage { // whatever a button is called, the page decides what it does
-        if clicks, m.page?.lowercased().hasPrefix("http") != true { return asks } // no telling whose page it is
+        if clicks, m.page?.lowercased().hasPrefix("http") != true { return asks(.page) } // no telling whose page it is
         if clicks, m.link == nil, ["AXTextField", "AXTextArea", "AXComboBox"].contains(m.role) { return nil }
-        if press { return m.link.map(follows) ?? asks }
-        if enter { return m.search ? nil : asks }
-        return a.kind == "type" && a.text.contains("\n") ? asks : nil
+        if press { return m.link.map(follows) ?? asks(.button) }
+        if enter { return m.search ? nil : asks(.enter) }
+        return a.kind == "type" && a.text.contains("\n") ? asks(.enter) : nil
     }
     if press, let link = m.link, let risk = follows(link) { return risk }
     // a download, "Open Shortcuts?" and the questions of the browser are not in the page
     if bar {
-        if clicks { return ["AXTextField", "AXComboBox", "AXRadioButton"].contains(m.role) ? nil : asks }
-        if press { return asks }
-        if enter { return m.value.map(leads) ?? asks }
+        if clicks { return ["AXTextField", "AXComboBox", "AXRadioButton"].contains(m.role) ? nil : asks(.bar) }
+        if press { return asks(.bar) }
+        if enter { return m.value.map(leads) ?? asks(.bar) }
     }
     // Finder does not say what a click opens: only a file in a list is selected and nothing more
-    if finder, a.kind == "click_xy" || (clicks && ["AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem"].contains(m.role)) { return asks }
-    if clicks, m.role == "AXMenuItem", !m.inPage { return asks }
+    if finder, a.kind == "click_xy" || (clicks && ["AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem"].contains(m.role)) { return asks(.finder) }
+    if clicks, m.role == "AXMenuItem", !m.inPage { return asks(.openMenu) }
     return nil
 }
 
@@ -793,7 +796,7 @@ func agentRulesSelftest() {
     for (step, item) in [("Edit > Copy", "cmd+c"), ("Format > Font > Bold", "cmd+b"), ("View > Zoom In", nil), ("File > New", "cmd+n"), ("Format > Text > Align Left", "cmd+shift+{")] { precondition(!asks("menu", "", at("TextEdit") { $0.item = item }, "choose " + step), step) }
     for (step, item) in [("File > Open…", nil), ("File > Open Recent > .zshrc", nil), ("Edit > X", "cmd+s"), ("Edit > X", "cmd+o"), ("View > Developer > JavaScript Console", nil), ("View > X", "cmd+alt+j"), ("File > New From Clipboard", nil), ("Tools > X", nil), ("Window > Downloads", nil), ("Go > Home", nil)] { precondition(asks("menu", "", at("TextEdit") { $0.item = item }, "choose " + step), step) }
     // another app's window under the click
-    precondition(agentRisk(act("click_xy", ""), "click “Tool, off”", at("TextEdit") { $0.other = "Tool" }) == "click “Tool, off” in Tool" && firstUse(act("click_xy", ""), at("WhatsApp") { $0.other = "WhatsApp" }) == nil)
+    precondition(agentRisk(act("click_xy", ""), "click “Tool, off”", at("TextEdit") { $0.other = "Tool" })?.question == "click “Tool, off” in Tool" && firstUse(act("click_xy", ""), at("WhatsApp") { $0.other = "WhatsApp" }) == nil)
     precondition(asks("click", "", at("TextEdit") { ($0.role, $0.inPage) = ("AXMenuItem", false) }))
     for roles in [["AXMenuItem"], ["AXStaticText", "AXMenuItem", "AXMenu"], ["AXMenu", "AXWindow"], ["AXImage", "AXGroup", "AXMenuItem"]] { precondition(inMenu(roles)) }
     precondition(!inMenu(["AXButton", "AXGroup", "AXWindow"]) && !inMenu(["AXMenuBarItem", "AXMenuBar", "AXApplication"]))
@@ -865,6 +868,10 @@ func agentRulesSelftest() {
     precondition(!own(" ", "buy Milk", ["buy Milk"]) && !own("\n\n", "a\n\nb", ["a\n\nb"]) && !own("\u{fffc}", "\u{fffc}", ["\u{fffc}"]) && !own("Milk \u{fffc}", "Milk \u{fffc}", ["Milk "])) // blank, or a picture
     precondition(["cmd+a", "shift+left", "cmd+shift+home", "alt+shift+right", "shift+pagedown"].allSatisfy { selects(wholeKey($0)!) } && !["left", "a", "cmd+c", "shift+tab", "shift+a"].contains { selects(wholeKey($0)!) })
     for key in ["tab", "shift+tab"] { precondition(asks("key", key, at("Notes") { $0.foreign = true }) && !asks("key", key, at("Notes")), key) }
+    // the log names the rule that asked
+    for (rule, app, change) in [(.dialog, "TextEdit", { $0.dialog = true }), (.document, "TextEdit", { $0.document = unreadable }), (.openMenu, "TextEdit", { $0.menuOpen = true }), (.foreign, "TextEdit", { $0.foreign = true }), (.otherApp, "TextEdit", { $0.other = "Tool" }), (.page, "Safari", { $0.page = nil })] as [(Rule, String, (inout Meets) -> Void)] {
+        precondition(agentRisk(act("type", "x"), "type “x”", at(app).with(change))?.rule == rule, rule.rawValue)
+    }
     // what the last step did: only the keys that keep a selection keep it in mind, and without a field before there is no new one
     let doer = Agents.Task(id: 1, caller: "", text: ""), somewhere = AXUIElementCreateApplication(getpid())
     func does(_ kind: String, _ text: String, _ field: AXUIElement? = nil) { _ = doer.doing(act(kind, text), at("Notes", Focus(role: "AXList")), field) { _ in (true, "") } }

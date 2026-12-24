@@ -1962,20 +1962,21 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 let seen = agent == nil ? Front() : Front.now, field = agent == nil ? nil : keyboardField()
                 let at = frontPlace()
                 var step = nextStep(a, elements, area.origin, agent: agent != nil)
-                var risk = stepRisk(a, step, at.app, at.window)
-                if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
+                var risk = stepRisk(a, step, at.app, at.window), rule = Rule.owner
+                if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { (risk, rule) = ("\(step) in \(at.app)", .passwords) } // "Copy" copies a password there
                 var bound: Bound?, met = Meets(), menuTold = step
                 if let agent {
                     let m = meets(a, elements, area.origin, agent), tied = actsOnWindow(a), keys = ["type", "key", "menu"].contains(a.kind)
                     if m.browser, m.inPage, m.page == nil { log("the keyboard's or the click's part has no page around it: \(trail(keyboardField())); by the app: \(trail(focused()))") }
                     if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin, agent: true) }
                     if risk == nil, m.browser, !named(at.app, browsers) { risk = stepRisk(a, step, "Safari", at.window) } // the owner's rules do not know this one
-                    if risk == nil { risk = agentRisk(a, step, m) }
-                    let firsts = [firstUse(a, m), risk == nil ? firstTyping(a, step, m) : nil].compactMap { $0 }.filter { !agent.used.contains($0.key) }
+                    if risk == nil, let own = agentRisk(a, step, m) { (rule, risk) = own }
+                    let firsts = [(Rule.firstUse, firstUse(a, m)), (.firstTyping, risk == nil ? firstTyping(a, step, m) : nil)].compactMap { rule, first in first.map { (rule: rule, key: $0.key, question: $0.question) } }.filter { !agent.used.contains($0.key) }
                     func sameField() -> Bool { !keys || keyboardField().map { now in field.map { CFEqual($0, now) } ?? false } ?? (field == nil) }
                     let told = toldStep(a, step)
                     menuTold = told
-                    for (what, forIt) in firsts.map({ $0.question + "\n\n" + inSight(m.place).prefix(200) }).map({ ($0, $0) }) + [agentQuestions(a, risk, step, told, announced, m.place)].compactMap({ $0 }) {
+                    for (rule, what, forIt) in firsts.map({ first in let what = first.question + "\n\n" + inSight(m.place).prefix(200); return (first.rule, what, what) }) + [agentQuestions(a, risk, step, told, announced, m.place)].compactMap({ $0.map { (risk == nil ? .announced : rule, $0, $1) } }) {
+                        log("an agent's step asks, rule: \(rule.rawValue)")
                         agent.asks = forIt
                         if !confirm(what) { cancelled = true; return false }
                         // the question took the keyboard; what it was about must come back as it was
