@@ -216,6 +216,7 @@
  "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.",
  "The AI says: “{}”": "The AI says: “{}”",
  "This is only the start of it: {} characters": "This is only the start of it: {} characters",
+ "type on {} for this task": "type on {} for this task",
  "use {} for this task": "use {} for this task",
  "open {} and use it for this task": "open {} and use it for this task"
 }

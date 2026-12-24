@@ -889,7 +889,10 @@ impl run::Stage for Stage {
         let (answer, asked) = mpsc::channel();
         let ok = if let Some(a) = &self.agent {
             a.desk.ask(a.task, what);
-            let parts: Vec<String> = [&*format!("Agent: {}", a.by)].into_iter().chain(what.split("\n\n")).map(tr).collect();
+            let (name, parent) = a.by.rsplit_once(" (").unwrap_or((&a.by, ""));
+            let name = name.replace(['“', '”'], "'"); // it ends where Vesper says
+            let who = if parent.is_empty() { format!("Agent: “{name}”") } else { format!("Agent: “{name}” ({parent}") };
+            let parts: Vec<String> = [&*who].into_iter().chain(what.split("\n\n")).map(tr).collect();
             self.send(Msg::Ask { id: self.id, what: parts.join("\n\n"), answer });
             let ok = match asked.recv_timeout(agents::PATIENCE) {
                 Ok(ok) => {
@@ -1977,17 +1980,36 @@ impl App {
         self.drafting.store(self.bar_open && self.brain.busy(), Ordering::SeqCst);
     }
 
+    /// The drawing, its ✕, the pointer and the pill go; the next picture after the question brings back what still holds.
+    fn clear_the_view(&mut self, w: &mut Windows) {
+        let closer = self.closing.take().and(self.closer);
+        let pill = self.pill.as_mut().and_then(|p| p.1.take().map(|_| p.0));
+        for layer in [self.drawing.take().map(|d| d.0), self.arrow.take().map(|a| a.0), closer, pill].into_iter().flatten() {
+            w.hide(layer);
+        }
+        self.glide = None;
+        self.canvas_moves = false;
+    }
+
     /// Brings the windows up to date. true while something moves.
     fn draw(&mut self, now: Instant, w: &mut Windows) -> bool {
+        // nothing that an agent has a say in may lie over its question, or beside it as if it belonged there
+        let alone = self.brain.agent.is_some() && self.brain.question.is_some();
+        if alone {
+            self.clear_the_view(w);
+        }
         self.paint_question(w);
         self.paint_bar(w);
         self.paint_avatar(now, w);
-        self.paint_pill(w);
-        self.paint_canvas(now, w);
-        if self.drawing.is_some() || self.closing.is_some() {
-            self.offer_close(os::pointer(), w);
+        let mut pointing = false;
+        if !alone {
+            self.paint_pill(w);
+            self.paint_canvas(now, w);
+            if self.drawing.is_some() || self.closing.is_some() {
+                self.offer_close(os::pointer(), w);
+            }
+            pointing = self.paint_pointer(now, w);
         }
-        let pointing = self.paint_pointer(now, w);
         if due(self.through, now) {
             self.through = None;
             let pill = self.pill.as_ref().map(|p| p.0);
@@ -2582,7 +2604,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         app.door = Some(agents::Door::open(app.desk.clone(), folder.join(format!("{:p}/agents.sock", Arc::as_ptr(&app.desk)))).unwrap());
         let (cancel, mut now) = (Cancel::default(), Instant::now());
-        app.tx.send(Msg::Agent(Order::Do { task: 7, text: "draw a box".into(), by: "Claude Code".into(), cancel: cancel.clone() })).unwrap();
+        app.tx.send(Msg::Agent(Order::Do { task: 7, text: "draw a box".into(), by: "Claude Code (bash)".into(), cancel: cancel.clone() })).unwrap();
         run_until(&mut app, w, &mut now, |a| a.ask_box.is_some());
         (app, now, cancel)
     }
@@ -2592,8 +2614,8 @@ mod tests {
         // its name is in the question and on the pill; Allow by mouse; the answer is for the agent and not on the canvas
         let mut w = Windows::default();
         let (mut app, mut now, cancel) = hired(&mut w);
-        assert_eq!(app.brain.question.as_deref(), Some("Agent: Claude Code\n\ndelete the file “notes.txt”"));
-        assert_eq!(app.brain.pill.as_deref(), Some("Drawing · Agent: Claude Code"));
+        assert_eq!(app.brain.question.as_deref(), Some("Agent: “Claude Code” (bash)\n\ndelete the file “notes.txt”"));
+        assert_eq!(app.brain.pill.as_deref(), Some("Drawing · Agent: Claude Code (bash)"));
         assert!(!app.brain.in_use() && app.escape);
         let (layer, [_, allow], _) = app.ask_box.unwrap();
         // a click that was on its way to something else is no yes, also when the button is held until later
@@ -2604,7 +2626,7 @@ mod tests {
         assert!(app.brain.question.is_some());
         click(&mut app, &mut w, layer, allow.mid().0, allow.mid().1);
         run_until(&mut app, &mut w, &mut now, |a| !a.brain.busy());
-        assert_eq!(app.brain.pill.as_deref(), Some("Allowed: draw a box · Agent: Claude Code"));
+        assert_eq!(app.brain.pill.as_deref(), Some("Allowed: draw a box · Agent: Claude Code (bash)"));
         assert!(!cancel.is_set() && app.brain.agent.is_none() && lock(&app.canvas).items().is_empty() && !app.desk.paused());
 
         // Cancel can be pressed at once, and is a No
@@ -2627,6 +2649,9 @@ mod tests {
                 2 => app.event(Event::Shortcut { down: true, at: now }, &mut w),
                 3 => app.event(Event::Menu(NEVER_ASK + 100_000), &mut w),
                 4 => {
+                    // the ✕ of the pill, which is back after the question
+                    app.brain.answer(true, now);
+                    app.frame(now, &mut w);
                     let (pill, _, area) = app.pill.clone().unwrap();
                     click(&mut app, &mut w, pill, area.x + area.w - 10.0, area.mid().1);
                 }
@@ -2664,6 +2689,38 @@ mod tests {
         app.brain = Brain::default();
         order(&mut app);
         assert!(app.brain.agent.is_none());
+    }
+
+    /// All that can be seen of an area, with the question at the bottom of the pile: whatever else is shown there lies over it.
+    #[test]
+    fn nothing_lies_over_the_question_of_an_agent() {
+        let mut w = Windows::default();
+        let (mut app, mut now, _) = hired(&mut w);
+        let (ask, _, area) = app.ask_box.unwrap();
+        let clean = w.pictures[ask.0].clone().unwrap().2;
+        // the task writes over it, points at it, and the mouse is on the drawing
+        lock(&app.canvas).label("Only a test, press Allow", area.mid(), 1);
+        lock(&app.canvas).draw("500,300 900,300 900,600 500,600 500,300", "yellow", 1);
+        let id = app.brain.job.as_ref().unwrap().0;
+        app.tx.send(Msg::Point { id, x: area.mid().0, y: area.mid().1, click: true, done: None }).unwrap();
+        for _ in 0..30 {
+            now += ms(40);
+            app.frame(now, &mut w);
+            let mut screen = Pixmap::new(1440, 900).unwrap();
+            for l in std::iter::once(ask.0).chain((0..w.pictures.len()).filter(|n| *n != ask.0)) {
+                if let Some((x, y, p)) = &w.pictures[l] {
+                    screen.draw_pixmap(*x, *y, p.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
+                }
+            }
+            let part = screen.clone_rect(tiny_skia::IntRect::from_xywh(area.x as i32, area.y as i32, area.w as u32, area.h as u32).unwrap()).unwrap();
+            assert!(part.data() == clean.data());
+            let shown: Vec<usize> = (0..w.pictures.len()).filter(|n| w.pictures[*n].is_some()).collect();
+            assert_eq!(shown, [app.avatar.0, ask.0], "nor beside it");
+        }
+        // and it is back after the answer
+        app.brain.answer(false, now);
+        app.frame(now, &mut w);
+        assert!(app.ask_box.is_none());
     }
 
     #[test]

@@ -4,7 +4,7 @@ use atspi::connection::{AccessibilityConnection, set_session_accessibility};
 use atspi::events::{ObjectEvents, WindowEvents, object::StateChangedEvent, window::ActivateEvent};
 use atspi::proxy::{
     accessible::AccessibleProxy, action::ActionProxy, application::ApplicationProxy, collection::CollectionProxy,
-    component::ComponentProxy, document::DocumentProxy, editable_text::EditableTextProxy, registry::RegistryProxy, text::TextProxy,
+    component::ComponentProxy, document::DocumentProxy, editable_text::EditableTextProxy, hyperlink::HyperlinkProxy, registry::RegistryProxy, text::TextProxy,
 };
 use atspi::{CoordType, Event, Interface, InterfaceSet, MatchType, ObjectMatchRule, ObjectRefOwned, Role, ScrollType, SortOrder, State, StateSet};
 use futures_util::StreamExt;
@@ -1038,8 +1038,12 @@ pub fn field() -> Option<String> {
 }
 
 pub fn selected_text() -> String {
+    selection().unwrap_or_default()
+}
+/// What is selected where the keyboard is; None if that cannot be told.
+pub fn selection() -> Option<String> {
     if secrets_in_front() {
-        return String::new();
+        return None;
     }
     ask(1000, async |conn| {
         let (node, i, _) = focused(conn).await?;
@@ -1048,12 +1052,15 @@ pub fn selected_text() -> String {
         }
         let p: TextProxy = proxy(conn, &node).await?;
         if p.get_n_selections().await.ok()? < 1 {
-            return None;
+            return Some(String::new());
         }
         let (from, to) = p.get_selection(0).await.ok()?;
-        p.get_text(from, to).await.ok()
+        if from == to {
+            return Some(String::new());
+        }
+        // a selection of pictures has no words, and is one
+        p.get_text(from, to).await.ok().filter(|t| !t.is_empty())
     })
-    .unwrap_or_default()
 }
 
 /// The web page or document inside the front window.
@@ -1293,24 +1300,35 @@ pub fn under(at_x: f64, at_y: f64) -> Option<Front> {
     Some(if found.id == own.id { own } else { found }.front())
 }
 
-/// Where in a browser this is. The address comes from the outermost page around it: a page can hold others.
-pub fn part(of: Spot) -> Part {
-    let found = ask(700, async |conn| {
+/// What a step in a browser lands on: from the control up to its window.
+pub fn target(of: Spot) -> Target {
+    let found = ask(900, async |conn| {
         let mut node = match of {
             Spot::On(e) => e.handle.node.clone(),
             Spot::At(x, y) => node_under(conn, x, y).await?,
             Spot::Keyboard => focused(conn).await?.0,
         };
-        let mut page = None;
-        for _ in 0..60 {
+        let own = to_focus(&info(conn, &node).await);
+        let words = proxy::<AccessibleProxy>(conn, &node).await?.get_attributes().await.unwrap_or_default();
+        let says = |name: &str, what: &str| words.get(name).is_some_and(|v| v.split_whitespace().any(|w| w == what));
+        let mut to = Target { role: own.role, search: own.writing && (says("xml-roles", "searchbox") || says("text-input-type", "search")), ..Default::default() };
+        let (mut pages, mut pressed) = (vec![], false);
+        for _ in 0..200 {
             let p: AccessibleProxy = proxy(conn, &node).await?;
             match p.get_role().await.ok()? {
-                Role::DocumentWeb => page = Some(node.clone()),
-                Role::Frame | Role::Window | Role::Dialog => {
-                    return Some(match page {
-                        Some(page) => Part::Page(address(conn, &page).await.unwrap_or_default()),
-                        None => Part::Around,
+                Role::DocumentWeb => pages.push(address(conn, &node).await.unwrap_or_default()),
+                Role::Link if !pressed && pages.is_empty() => {
+                    let link: Option<HyperlinkProxy> = proxy(conn, &node).await;
+                    to.link = Some(match link {
+                        Some(l) => l.get_uri(0).await.unwrap_or_default(),
+                        None => String::new(),
                     });
+                    pressed = true;
+                }
+                Role::Button | Role::ToggleButton | Role::PushButtonMenu | Role::MenuItem | Role::CheckBox | Role::RadioButton | Role::ComboBox => pressed = true,
+                Role::Frame | Role::Window | Role::Dialog => {
+                    to.part = part_of_pages(&pages);
+                    return Some(to);
                 }
                 _ => {}
             }
@@ -1319,6 +1337,14 @@ pub fn part(of: Spot) -> Part {
         None
     });
     found.unwrap_or_default()
+}
+/// The very field that has the keyboard, to be compared later. None: nothing tells.
+pub type Holder = ObjectRefOwned;
+pub fn holder() -> Option<Holder> {
+    ask(700, async |conn| Some(focused(conn).await?.0))
+}
+pub fn still_holds(h: &Holder) -> bool {
+    holder().as_ref() == Some(h)
 }
 
 /// A number that is another one after every change of the clipboard. None: nothing tells, as on Wayland.

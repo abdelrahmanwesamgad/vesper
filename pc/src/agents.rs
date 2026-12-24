@@ -313,6 +313,10 @@ impl Desk {
                     Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                     _ => {
                         self.note(by, "do", text, "hung up");
+                        let asked = self.book().task.as_ref().is_some_and(|t| t.id == id && t.asked.is_some());
+                        if asked {
+                            self.no(Instant::now()); // else it could ask until a yes slips through
+                        }
                         return self.stop(id, false);
                     }
                 },
@@ -904,6 +908,7 @@ mod tests {
         drop(l);
         assert!(o.stopped() == id && cancel.is_set());
         assert_eq!(hear(o.call(DO))["state"], "busy", "until it has really ended");
+        assert!(!o.desk.paused());
         o.desk.finish(id, Err("Stopped.".into()));
         // the owner was faster
         let l = o.call(DO);
@@ -991,6 +996,18 @@ mod tests {
         assert!(!o.desk.paused());
         o.desk.no(now);
         assert_eq!(until(&o), 60, "and it begins anew");
+    }
+
+    #[test]
+    fn hanging_up_on_a_question_is_a_no() {
+        let o = office();
+        let l = o.call(DO);
+        let (id, .., cancel) = o.work();
+        o.desk.ask(id, "click “Delete all”");
+        drop(l);
+        assert!(o.stopped() == id && cancel.is_set());
+        when(|| o.desk.paused());
+        o.desk.finish(id, Err("Stopped.".into()));
     }
 
     #[test]

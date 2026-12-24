@@ -1,10 +1,10 @@
 //! What an agent's step needs the owner's yes for, on top of risk.rs. Asking is the default: only what is listed here as
 //! harmless goes through. Plain functions of what was seen; the owner's own tasks never come here.
 use crate::action::Action;
-use crate::os::{Focus, Front, Part};
+use crate::os::{Focus, Front, Part, Target};
 use crate::risk::{self, ALT, CTRL, SHIFT, SUPER, named, parse_key};
 use regex::Regex;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::LazyLock;
 
 /// Free: only the risky steps ask. Once: one question per task. Each: every step asks.
@@ -39,14 +39,18 @@ const FREE_IDS: &[&str] = &["microsoft.windowsnotepad_8wekyb3d8bbwe!app", "micro
 #[rustfmt::skip]
 const POWERFUL: &[&str] = &["code", "vscodium", "codium", "cursor", "windsurf", "zed", "zeditor", "atom", "pulsar", "emacs", "vim", "gvim", "nvim", "neovide", "nvim-qt", "kate", "kdevelop", "geany", "bluefish", "brackets", "notepad++", "lapce", "helix", "kiro", "trae", "devenv",
     "idea", "idea64", "intellij", "pycharm", "pycharm64", "webstorm", "webstorm64", "phpstorm", "phpstorm64", "clion", "clion64", "goland", "goland64", "rider", "rider64", "rubymine", "rustrover", "rustrover64", "datagrip", "datagrip64", "studio64", "eclipse", "netbeans", "qtcreator", "qt creator", "builder", "gnome-builder",
-    "arduino", "thonny", "idle", "codeblocks", "spyder", "rstudio", "positron", "matlab", "octave", "mathematica", "godot", "unity", "blender", "robloxstudiobeta", "shortcuts", "automator", "macro", "autohotkey",
+    "arduino", "thonny", "idle", "codeblocks", "spyder", "rstudio", "positron", "matlab", "octave", "mathematica", "void", "wolfram", "wolframnb", "godot", "unity", "blender", "robloxstudiobeta", "shortcuts", "automator", "macro", "autohotkey",
     "dbeaver", "pgadmin", "pgadmin4", "heidisql", "ssms", "tableplus", "beekeeper", "navicat", "redisinsight", "robo3t", "gemini", "perplexity", "jan", "gpt4all", "msty", "grok", "deepseek", "mistral", "poe", "anythingllm", "goose", "opencode", "duet", "bellhop",
     "mstsc", "msrdc", "anydesk", "teamviewer", "rustdesk", "remmina", "vinagre", "connections", "gnome-connections", "krdc", "parsec", "nomachine", "nxplayer", "moonlight", "putty", "mobaxterm", "winscp", "filezilla", "termius", "boxes", "gnome-boxes", "vmconnect", "virt-manager", "virt-viewer",
+    "atlas", "comet",
+    "wallet", "exodus", "electrum", "ledger", "trezor", "metamask", "bitcoin", "bitcoin-qt", "monero", "wasabi", "sparrow", "atomic", "daedalus", "phantom",
+    "rufus", "ventoy", "etcher", "gparted", "partitionmanager", "gnome-disks", "disks", "rpi-imager", "imager", "popsicle", "mediawriter", "usb-creator-gtk", "usb-creator-kde", "win32diskimager", "diskpart",
+    "mamp", "xampp", "wamp", "wampmanager", "wampserver", "laragon", "orbstack", "podman", "podman-desktop", "rancher", "rancher-desktop",
     "gnome-shell", "plasmashell", "xfce4-panel", "xfdesktop", "msiexec", "setup"];
 /// And parts of names.
 #[rustfmt::skip]
 const POWERFUL_PARTS: &[&str] = &["terminal", "powershell", "visual studio", "visual-studio", "jetbrains", "android studio", "sublime", "jupyter", "script", "sql", "mongodb", "database", "claude", "chatgpt", "openai", "codex", "antigravity", "copilot", "ollama", "lm studio", "lmstudio", "lm-studio",
-    "remote desktop", "vnc", "virtualbox", "vmware", "qemu", "docker", "launcher", "run dialog", "xdg-desktop-portal"];
+    "remote desktop", "vnc", "virtualbox", "vmware", "qemu", "docker", "wallet", "etcher", "launcher", "run dialog", "xdg-desktop-portal"];
 
 /// "/usr/bin/gedit" and "C:\Windows\notepad.exe" as "gedit" and "notepad".
 fn stem(program: &str) -> String {
@@ -72,7 +76,7 @@ pub fn browses(app: &str, program: &str) -> bool {
 }
 fn powerful(name: &str) -> bool {
     let low = name.to_lowercase();
-    named(name, POWERFUL) || POWERFUL_PARTS.iter().any(|p| low.contains(p))
+    named(name, POWERFUL) || (!cfg!(target_os = "linux") && named(name, &["dia"])) || POWERFUL_PARTS.iter().any(|p| low.contains(p))
 }
 /// By the name and by the program: a name alone is free for everybody.
 pub fn trust(front: &Front) -> Trust {
@@ -104,14 +108,33 @@ pub struct Meets {
     pub focus: Focus,
     /// The app under the click, if it is not the one in front.
     pub other: Option<String>,
-    /// Where in a browser the step goes.
-    pub part: Part,
-    /// The role of what is clicked.
-    pub role: String,
+    /// What it lands on in a browser; elsewhere only the role of what is clicked.
+    pub target: Target,
+    /// The host of the page, and of the address this step leads to, is out on the internet.
+    pub page_out: bool,
+    pub goal_out: bool,
+    /// Something is selected that this task did not write, or nothing tells.
+    pub foreign: bool,
     /// The whole text of the field that has the keyboard.
     pub value: Option<String>,
     /// The clipboard holds what this task copied.
     pub own_copy: bool,
+}
+
+impl Meets {
+    /// The app that the step reaches, as Vesper read it.
+    fn place(&self) -> &str {
+        self.other.as_deref().unwrap_or(if self.front.app.is_empty() { &self.front.window } else { &self.front.app })
+    }
+    /// The same with the site, for the question.
+    pub fn place_and_site(&self) -> String {
+        let site = match &self.target.part {
+            Part::Page(address) => host_of(address).filter(|h| !h.is_empty()).unwrap_or_else(|| first(address, 60)),
+            _ => String::new(),
+        };
+        let all = [first(self.place(), 60), first(&site, 100)];
+        all.iter().filter(|p| !p.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
+    }
 }
 
 /// Every action that does something in a window. Opening, drawing, waiting, reading and the volume do not.
@@ -130,7 +153,7 @@ pub fn readable_key(text: &str) -> bool {
 fn free_key(text: &str, browser: bool, files: bool, own_copy: bool) -> bool {
     let Some((key, held)) = parse_key(text) else { return true }; // a sign to type, see readable_key
     let moves = matches!(key, "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "tab");
-    let function = key.len() > 1 && key.starts_with('f');
+    let function = key.len() > 1 && key.starts_with('f') && !(browser && key == "f5" && held == 0);
     if files && (matches!(key, "return" | "space") || (moves && held & (CTRL | ALT) != 0)) {
         return false;
     }
@@ -199,20 +222,26 @@ pub fn is_local(host: &str) -> bool {
     }
     if let Some(six) = host.strip_prefix('[') {
         let six = six.split([']', '%']).next().unwrap_or("");
-        return six.parse::<Ipv6Addr>().map_or(true, |a| {
-            let s = a.segments();
-            let inside = a.to_ipv4().or((s[0] == 0x64 && s[1] == 0xff9b).then(|| Ipv4Addr::from((s[6] as u32) << 16 | s[7] as u32)));
-            inside.is_some_and(own) || s[0] & 0xfe00 == 0xfc00 || s[0] >= 0xfe80
-        });
+        return six.parse::<Ipv6Addr>().map_or(true, |a| private(a.into()));
     }
     match address_of(host) {
-        Some(a) => own(a),
-        None => !host.contains('.') || ["localhost", "local", "internal", "lan", "home", "intranet", "arpa"].contains(&host.rsplit('.').next().unwrap_or("")),
+        Some(a) => private(a.into()),
+        None => !host.contains('.') || host.ends_with(".ts.net") || ["localhost", "local", "internal", "lan", "home", "intranet", "arpa"].contains(&host.rsplit('.').next().unwrap_or("")),
     }
 }
-fn own(a: Ipv4Addr) -> bool {
-    let b = a.octets();
-    a.is_private() || a.is_loopback() || a.is_link_local() || b[0] == 0 || (b[0] == 100 && b[1] & 0xc0 == 64)
+/// No address of the internet.
+pub fn private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            let b = a.octets();
+            a.is_private() || a.is_loopback() || a.is_link_local() || b[0] == 0 || b[0] >= 224 || (b[0] == 100 && b[1] & 0xc0 == 64) || (b[0] == 198 && b[1] & 0xfe == 18)
+        }
+        IpAddr::V6(a) => {
+            let s = a.segments();
+            let inside = a.to_ipv4().or((s[0] == 0x64 && s[1] == 0xff9b).then(|| Ipv4Addr::from((s[6] as u32) << 16 | s[7] as u32)));
+            inside.is_some_and(|a| private(a.into())) || s[0] & 0xfe00 == 0xfc00 || s[0] >= 0xfe80
+        }
+    }
 }
 /// "127.0.0.1", and also "127.1", "0x7f.1", "0177.0.0.1" and "2130706433".
 fn address_of(host: &str) -> Option<Ipv4Addr> {
@@ -230,35 +259,115 @@ fn address_of(host: &str) -> Option<Ipv4Addr> {
     let front = first.iter().enumerate().fold(0, |all, (i, p)| all | p << (24 - 8 * i));
     Some(Ipv4Addr::from((front | last) as u32))
 }
-/// Whether this text, sent off from an address bar, only opens a page of the internet or searches there.
-pub fn plain_address(text: &str) -> bool {
+/// Where a text leads that is sent off from an address bar, or opened.
+#[derive(Debug, PartialEq)]
+pub enum Goal {
+    Search,
+    Web(String),
+    Unknown,
+}
+pub fn goal(text: &str) -> Goal {
     // browsers leave line breaks and tabs out
     let text: String = text.chars().filter(|c| !c.is_control()).collect();
     let text = text.trim();
-    if text.contains('\\') || text.chars().any(|c| crate::agents::unseen(c)) {
-        return false;
+    if text.contains('\\') || text.chars().any(crate::agents::unseen) {
+        return Goal::Unknown;
     }
-    let low = text.to_ascii_lowercase();
-    if let Some(rest) = low.strip_prefix("https://").or_else(|| low.strip_prefix("http://")) {
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if host.contains('@') || host.contains(char::is_whitespace) {
-            return false;
+    let low = text.to_lowercase();
+    let whole = low.strip_prefix("https://").or_else(|| low.strip_prefix("http://"));
+    let rest = whole.unwrap_or(&low);
+    let head = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let web = |head: &str| Goal::Web(if head.starts_with('[') { head } else { head.split(':').next().unwrap_or("") }.into());
+    let spaces = head.contains(char::is_whitespace);
+    if head.contains('@') {
+        Goal::Unknown
+    } else if whole.is_some() {
+        if spaces || head.is_empty() { Goal::Unknown } else { web(head) }
+    } else if SCHEME.is_match(text) && !PORT.is_match(text) {
+        Goal::Unknown
+    } else if spaces || head.is_empty() || (head == low && !head.contains('.') && head != "localhost" && head.contains(char::is_alphabetic) && !head.starts_with("0x")) {
+        Goal::Search
+    } else {
+        web(head)
+    }
+}
+/// The words after a search there ask nothing: "how to delete a file". Exactly these hosts: anybody can write a page on script.google.com.
+static SEARCH_SITE: LazyLock<Regex> = LazyLock::new(|| regex(r"^((www\.)?(google\.(com|de|fr|es|it|nl|pl|ru|pt|ae|co\.uk|com\.(sa|eg|tr|ua|br))|bing\.com|duckduckgo\.com|youtube\.com)|([a-z]{2,3}\.|www\.)?wikipedia\.org)$"));
+static PROGRAM_AT_END: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)\.(exe|msi|msix|msixbundle|appx|appxbundle|appinstaller|application|bat|cmd|com|pif|ps1|psm1|vbs|vbe|js|jse|wsf|jar|scr|lnk|url|reg|hta|iso|img|vhdx?|appimage|deb|rpm|flatpak|flatpakref|snap|run|bin|sh|bash|zsh|py|rb|pl|desktop|dmg|pkg|mpkg|app|command|crx|xpi|vsix|apk)[. /]*$")
+});
+/// Whether going there needs a yes. `out`: its host was looked up and is on the internet.
+fn leads(text: &str, out: bool) -> bool {
+    let Goal::Web(host) = goal(text) else { return goal(text) == Goal::Unknown };
+    let low = text.trim().to_lowercase();
+    let rest = low.strip_prefix("https://").or_else(|| low.strip_prefix("http://")).unwrap_or(&low);
+    let path = rest.split(['?', '#']).next().unwrap_or("").split_once('/').map_or("", |p| p.1);
+    let plain = risk::percent_decode(path);
+    !out || is_local(&host) || PROGRAM_AT_END.is_match(&plain) || (path.contains('%') && plain == path) || (!SEARCH_SITE.is_match(&host) && risk::is_risky(&risk::percent_decode(text)))
+}
+/// A page of the web by its address, or an empty tab.
+fn harmless_page(address: &str) -> bool {
+    WEB_PAGE.is_match(address)
+}
+/// The host whose place on the internet counts for this address; None: an empty tab, or a search, which goes to the browser's own search page.
+pub fn host_of(address: &str) -> Option<String> {
+    match goal(address) {
+        Goal::Web(host) => Some(host),
+        Goal::Search => None,
+        Goal::Unknown => (!harmless_page(address)).then(String::new),
+    }
+}
+
+/// What is really typed: only a text area takes line breaks, and tabs outside a browser. Elsewhere they go to the next field, send or run.
+pub fn typed(text: &str, role: &str, browser: bool) -> String {
+    let (text, area) = (risk::plain_text(text), role == "TextArea");
+    let text = if area { text } else { text.replace('\n', " ") };
+    if area && !browser { text } else { text.replace('\t', " ") }
+}
+/// Keys that only move or look.
+fn moves(text: &str) -> bool {
+    let Some((key, held)) = parse_key(text) else { return false };
+    matches!(key, "f5" | "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown")
+        || if held & CTRL != 0 {
+            matches!(key, "a" | "c" | "f" | "g" | "l" | "n" | "t" | "w" | "r" | "=" | "-" | "tab") || (key.len() == 1 && key.as_bytes()[0].is_ascii_digit())
+        } else {
+            matches!(key, "esc" | "tab")
         }
-        let name = if host.starts_with('[') { host } else { host.split(':').next().unwrap_or("") };
-        return !is_local(name);
+}
+/// Whether a step changes text: typing, and every key or menu item that does not only move or look.
+fn edits(a: &Action) -> bool {
+    match a.kind.as_str() {
+        "type" => true,
+        "key" => !moves(&a.text),
+        "menu" => !["View", "Window", "File"].contains(&a.text.split('>').next().unwrap_or("").trim()),
+        _ => false,
     }
-    if SCHEME.is_match(text) && !PORT.is_match(text) {
-        return false;
+}
+/// Whether it puts something else, or nothing, in the place of what is selected.
+fn replaces(a: &Action, focus: &Focus) -> bool {
+    static REMOVES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(cut|delete|clear|paste|replace|erase|remove)\b"));
+    match a.kind.as_str() {
+        "type" => true,
+        "menu" => REMOVES.is_match(&a.text),
+        "key" => match parse_key(&a.text) {
+            Some(("tab", held)) if held & CTRL == 0 => focus.role == "TextArea",
+            Some((key, held)) if held & CTRL != 0 => matches!(key, "x" | "v" | "backspace" | "delete" | "del" | "return"),
+            _ => !moves(&a.text),
+        },
+        _ => false,
     }
-    let end = low.find(|c: char| "/?#".contains(c) || c.is_whitespace()).unwrap_or(low.len());
-    let (head, rest) = low.split_at(end);
-    if rest.starts_with(char::is_whitespace) || head.is_empty() {
-        return true; // several words: a search
+}
+/// Whether the task typed this itself, however the app breaks its lines.
+pub fn is_own(selected: &str, wrote: &str) -> bool {
+    let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    plain(wrote).contains(&plain(selected))
+}
+/// The host for the question of the first change on a site, outside a search field.
+pub fn first_change(a: &Action, m: &Meets) -> Option<String> {
+    match &m.target.part {
+        Part::Page(address) if !m.target.search && edits(a) => host_of(address).filter(|h| !h.is_empty()),
+        _ => None,
     }
-    if rest.is_empty() && !head.contains('.') && head != "localhost" && head.contains(char::is_alphabetic) && !head.starts_with("0x") {
-        return true; // so is one
-    }
-    !is_local(head.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or(""))
 }
 
 fn first(s: &str, n: usize) -> String {
@@ -270,11 +379,11 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     match kind {
         // the folders and the settings: what they show can be opened and changed
         "open_place" => return Some(format!("open {}", first(&a.text, 300))),
-        "open_url" => return (!plain_address(&a.text)).then(|| format!("open {}", first(&a.text, 300))),
+        "open_url" => return leads(&a.text, m.goal_out).then(|| format!("open {}", first(&a.text, 300))),
         _ if !acts(a) => return None,
         _ => {}
     }
-    let place = m.other.as_deref().unwrap_or(if m.front.app.is_empty() { &m.front.window } else { &m.front.app });
+    let place = m.place();
     let ask = || Some(if place.is_empty() { step.to_owned() } else { format!("{step} in {place}") });
     let browser = browses(&m.front.app, &m.front.program);
     if m.other.is_some() || trust(&m.front) == Trust::Each || in_file_dialog(&m.front) || m.focus.label.to_lowercase().contains("terminal") {
@@ -285,10 +394,11 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     }
     let key = if kind == "key" { parse_key(&a.text) } else { None };
     // an address that is not known is not an empty tab. These two keys lead out of every page
-    let harmless = match &m.part {
+    let in_page = matches!(m.target.part, Part::Page(_));
+    let harmless = match &m.target.part {
         _ if !browser => true,
         Part::Around => true,
-        Part::Page(address) => WEB_PAGE.is_match(address),
+        Part::Page(address) => m.page_out && harmless_page(address),
         Part::Unknown => false,
     };
     if !harmless && !matches!(key, Some(("l" | "t", CTRL))) {
@@ -299,37 +409,58 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     }
     let files = risk::is_file_manager(&m.front.app) || risk::is_file_manager(&stem(&m.front.program));
     let click = kind.starts_with("click");
+    let around = m.target.part == Part::Around;
+    if m.foreign && !around && replaces(a, &m.focus) {
+        return ask();
+    }
     if kind == "menu" {
         return if free_menu(&a.text) && (m.own_copy || !PASTES.is_match(step)) { None } else { ask() };
     }
+    let breaks = kind == "type" && risk::plain_text(&a.text).contains('\n');
+    // a line break can send and run, and nobody knows what an app does with it that is not known
+    if (breaks || matches!(key, Some(("return", _)))) && m.focus.writing && trust(&m.front) == Trust::Once {
+        return ask();
+    }
     if kind == "type" {
-        // a tab leaves the field, and a line break outside one is Return
-        let odd = (a.text.contains('\t') && m.focus.role != "TextArea") || (risk::plain_text(&a.text).contains('\n') && (!m.focus.writing || (browser && m.part == Part::Around)));
-        return if odd { ask() } else { None };
+        // a line break outside a text area is Return, a tab leaves it
+        let odd = breaks && (m.focus.role != "TextArea" || browser) || (a.text.contains('\t') && m.focus.role != "TextArea");
+        return if odd || (in_page && !m.focus.writing) { ask() } else { None };
     }
     if !click && !free_key(&a.text, browser, files, m.own_copy) {
         return ask();
     }
     // a menu that is open takes letters too
-    if !click && m.focus.role == "MenuItem" && !matches!(key, Some(("esc" | "left" | "right" | "up" | "down", _))) {
+    if !click && m.focus.role.starts_with("Menu") && !matches!(key, Some(("esc" | "left" | "right" | "up" | "down", _))) {
         return ask();
     }
     let enter = matches!(key, Some(("return" | "space", _)));
     let presses = click || (enter && !m.focus.writing);
-    let (role, label) = if click { (m.role.as_str(), step) } else { (m.focus.role.as_str(), m.focus.label.as_str()) };
+    let (role, label) = if click { (m.target.role.as_str(), step) } else { (m.focus.role.as_str(), m.focus.label.as_str()) };
     if browser {
-        if presses && (PROGRAM.is_match(label) || DOWNLOADS.is_match(&m.front.window)) {
+        if presses && DOWNLOADS.is_match(&m.front.window) {
             return ask();
+        }
+        if in_page {
+            // whatever a button is called, the page decides what it does
+            if click && m.target.link.is_none() && matches!(role, "TextField" | "TextArea" | "ComboBox") {
+                return None;
+            }
+            if presses {
+                return match &m.target.link {
+                    Some(to) if !to.is_empty() && risk::step_risk(&Action::new("click", ""), label, &m.front, &m.focus).is_none() => leads(to, m.goal_out).then(|| format!("open {}", first(to, 300))),
+                    _ => ask(),
+                };
+            }
+            let sends = matches!(key, Some(("return", _))) && !m.target.search;
+            return if sends || (!m.focus.writing && edits(a)) { ask() } else { None };
         }
         // a download, "Open Shortcuts?" and the other questions of a browser are not in the page
-        let around = !matches!(m.part, Part::Page(_));
-        if around && presses && !(click && matches!(role, "TextField" | "ComboBox" | "RadioButton")) {
+        if presses && !(click && matches!(role, "TextField" | "ComboBox" | "RadioButton")) {
             return ask();
         }
-        if around && matches!(key, Some(("return", _))) {
+        if matches!(key, Some(("return", _))) {
             let Some(value) = &m.value else { return ask() };
-            let risky = || risk::step_risk(&Action::new("open_url", value), "", &m.front, &m.focus);
-            return if plain_address(value) { risky() } else { Some(format!("open {}", first(value, 300))) };
+            return leads(value, m.goal_out).then(|| format!("open {}", first(value, 300)));
         }
     } else if presses && (role == "MenuItem" || FILES.is_match(label) || PROGRAM.is_match(label)) {
         return ask();
@@ -368,6 +499,8 @@ mod tests {
             ("Writer", "/usr/lib/libreoffice/program/soffice.bin", Once), ("Files", "/usr/bin/nautilus", Once), ("WhatsApp", "/usr/bin/whatsapp", Once),
             ("Tool", "", Each), ("", "/usr/bin/gedit", Each), (crate::os::UNKNOWN, "", Each), ("Notes", "/usr/bin/xterm", Each), ("Terminal", "/usr/bin/gedit", Each), ("Konsole", "/usr/bin/konsole", Each),
             ("Visual Studio Code", "/usr/share/code/code", Each), ("Cursor", "/opt/cursor/cursor", Each), ("PyCharm", "/snap/pycharm/bin/pycharm", Each), ("Claude", "/usr/lib/claude/claude", Each), ("ChatGPT", "/usr/bin/chatgpt", Each), ("Codex", "/usr/bin/codex", Each), ("Antigravity", "/usr/bin/antigravity", Each),
+            ("ChatGPT Atlas", "/opt/x/x", Each), ("Comet", "/opt/comet/comet", Each), ("Exodus", "/usr/lib/exodus/exodus", Each), ("My Wallet", "/usr/bin/x", Each), ("balenaEtcher", "/opt/x/x", Each), ("Raspberry Pi Imager", "/usr/bin/rpi-imager", Each), ("Disks", "/usr/bin/gnome-disks", Each), ("MAMP", "/opt/x/x", Each), ("OrbStack", "/opt/x/x", Each),
+            ("Kiro", "/usr/share/kiro/kiro", Each), ("Trae", "/opt/x/x", Each), ("Void", "/opt/x/x", Each), ("Positron", "/opt/x/x", Each), ("Mathematica", "/opt/x/x", Each),
             ("DBeaver", "/usr/bin/dbeaver", Each), ("MySQL Workbench", "/usr/bin/mysql-workbench-bin", Each), ("Remmina", "/usr/bin/remmina", Each), ("KRunner", "/usr/bin/krunner", Each), ("Settings", "/usr/bin/gnome-control-center", Each), ("Script Editor", "/usr/bin/x", Each), ("Open File", "/usr/libexec/xdg-desktop-portal-gtk", Each),
         ] {
             assert_eq!(trust(&front(app, program)), kind, "{app} {program}");
@@ -393,11 +526,11 @@ mod tests {
 
     #[test]
     fn browsers_of_the_common_list() {
-        for name in ["Zen", "LibreWolf", "Tor Browser", "Comet", "Atlas", "DuckDuckGo", "Orion", "Vivaldi", "Opera", "Brave", "Arc", "Chromium", "Microsoft Edge", "Google Chrome", "Firefox", "Safari"] {
+        for name in ["Zen", "LibreWolf", "Tor Browser", "Comet", "DuckDuckGo", "Orion", "Vivaldi", "Opera", "Brave", "Arc", "Chromium", "Microsoft Edge", "Google Chrome", "Firefox", "Safari"] {
             assert!(browses(name, ""), "{name}");
         }
         assert_eq!(browses("Dia", "/usr/bin/dia"), !cfg!(target_os = "linux"), "a program for diagrams on Linux");
-        assert_eq!(trust(&front("Dia", "/usr/bin/dia")), Trust::Once);
+        assert_eq!(trust(&front("Dia", "/usr/bin/dia")), if cfg!(target_os = "linux") { Trust::Once } else { Trust::Each });
         assert!(browses("Web App", "/opt/google/chrome/chrome") && !browses("Archive Manager", "/usr/bin/file-roller"));
     }
 
@@ -429,18 +562,25 @@ mod tests {
     #[test]
     fn addresses() {
         for host in ["localhost", "localhost.", "LOCALHOST", "a.localhost", "127.0.0.1", "127.9.8.7", "127.1", "127.0.1", "2130706433", "0x7f000001", "0x7f.1", "0177.0.0.1", "0.0.0.0", "0", "127.0.0.1.", "printer.local", "nas.lan", "router", "10.0.0.1", "10.1", "172.16.0.1", "172.31.9.9",
-            "192.168.1.1", "192.168.257", "169.254.169.254", "100.100.1.1", "[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "[64:ff9b::a00:1]", "[fc00::1]", "[fd12::1]", "[fe80::1%25eth0]", "[x]", "%31%32%37.0.0.1", "１２７.0.0.1", "127。0。0。1", "loc\u{ad}alhost", ""] {
+            "192.168.1.1", "192.168.257", "169.254.169.254", "100.100.1.1", "[::1]", "[::]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "[64:ff9b::a00:1]", "[fc00::1]", "[fd12::1]", "[fe80::1%25eth0]", "[x]", "%31%32%37.0.0.1", "１２７.0.0.1", "127。0。0。1", "loc\u{ad}alhost", "box.ts.net", "box.tail1.ts.net.", "198.18.0.1", "224.0.0.1", ""] {
             assert!(is_local(host), "{host}");
         }
         for host in ["example.org", "example.org.", "8.8.8.8", "172.32.0.1", "172.15.0.1", "192.169.1.1", "11.0.0.1", "100.128.0.1", "[2606:4700::1111]", "localhost.example.org", "1.2.3.4.example.org", "10.example.org"] {
             assert!(!is_local(host), "{host}");
         }
-        for text in ["https://example.org/a?b=c", "HTTP://example.org", "example.org", "example.org/a", "example.org:8080/a", "cat pictures", "weather", "what is 127.0.0.1", "c++ or rust", "", "3.14"] {
-            assert!(plain_address(text), "{text}");
+        for text in ["https://example.org/a?b=c", "HTTP://example.org", "example.org", "example.org/a", "example.org:8080/a", "cat pictures", "weather", "what is 127.0.0.1", "https://www.google.com/search?q=delete+a+file", "https://google.co.uk/?q=delete", "https://en.wikipedia.org/wiki/Delete", "https://example.org/notes.html?file=a.exe", "c++ or rust", "", "3.14"] {
+            assert!(!leads(text, true), "{text}");
         }
         for text in ["/etc/passwd", "~", "~/.bashrc", "./a", "../a", "file:///etc/passwd", "FILE:a", "javascript:x()", " javascript:x()", "java\tscript:x()", "javascript: x()", "data:text/html,x", "view-source:https://a.org", "chrome://settings", "about:config", "vbscript:x", "ms-settings:x", "vscode://x", "ftp://a.org",
-            r"C:\Windows", r"\\server\share", r"https:\\127.1", r"http://a.org\@127.1", "http://user@example.org", "http://127.1/x", "http://[::1]:80", "http://", "http:///127.1", "localhost", "localhost:3000", "localhost/x", "127.1", "192.168.1.1/admin", "router/admin", "0x7f000001", "\u{200b}javascript:x()"] {
-            assert!(!plain_address(text), "{text}");
+            r"C:\Windows", r"\\server\share", r"https:\\127.1", r"http://a.org\@127.1", "http://user@example.org", "google.com@127.1", "me@example.org/a", "https://example.org/setup.exe", "https://example.org/a/setup%2Eexe?x=1", "example.org/x.dmg", "https://example.org/%ff", "https://google.evil.example/delete", "https://script.google.com/delete", "http://127.1/x", "http://[::1]:80", "http://", "http:///127.1", "localhost", "localhost:3000", "localhost/x", "127.1", "192.168.1.1/admin", "router/admin", "0x7f000001", "\u{200b}javascript:x()"] {
+            assert!(leads(text, true), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_is_typed() {
+        for (text, role, browser, out) in [("a\tb\nc", "TextArea", false, "a\tb\nc"), ("a\tb\r\nc", "TextArea", true, "a b\nc"), ("a\tb\nc", "TextField", false, "a b c"), ("ls\n", "", false, "ls "), ("a\u{2028}b", "ComboBox", true, "a b")] {
+            assert_eq!(typed(text, role, browser), out, "{text:?} {role}");
         }
     }
 
@@ -451,6 +591,8 @@ mod tests {
         let text = Focus { role: "TextArea".into(), writing: true, ..Default::default() };
         let one = Focus { role: "TextField".into(), writing: true, ..Default::default() };
         let on = |role: &str, label: &str| Focus { role: role.into(), label: label.into(), ..Default::default() };
+        let part = |part: Part| Target { part, ..Default::default() };
+        let role = |role: &str, of: &Meets| Target { role: role.into(), ..of.target.clone() };
         let ask = |kind: &str, words: &str, m: Meets| {
             let step = if kind.starts_with("click") { format!("click “{words}”") } else { format!("{kind} {words}") };
             asks(&Action::new(kind, words), &step, &m).is_some()
@@ -465,7 +607,7 @@ mod tests {
         for label in ["Open", "Save", "Print…", "Speichern", "Открыть", "حفظ", "Paste", "setup.exe"] {
             assert!(ask("click", label, at(editor(), &text)), "{label}");
         }
-        assert!(ask("click", "Word Wrap", Meets { role: "MenuItem".into(), ..at(editor(), &text) }) && ask("key", "s", at(editor(), &on("MenuItem", "File"))));
+        assert!(ask("click", "Word Wrap", Meets { target: role("MenuItem", &Meets::default()), ..at(editor(), &text) }) && ask("key", "s", at(editor(), &on("MenuItem", "File"))));
         assert!(ask("key", "return", at(editor(), &on("Button", "Save"))) && !ask("key", "return", at(editor(), &on("Button", "Bold"))));
         assert!(ask("type", "a\tb", at(editor(), &one)) && !ask("type", "a\tb", at(editor(), &text)) && ask("type", "a\n", at(editor(), &Focus::default())));
         // a dialog, by itself or by its title
@@ -474,38 +616,79 @@ mod tests {
             assert!(ask("key", "down", at(Front { window: title.into(), ..editor() }, &text)), "{title}");
         }
         assert!(!ask("key", "down", at(Front { window: "Open letter.txt - Mousepad".into(), ..editor() }, &text)));
+        // what the task did not write
+        let chosen = Meets { foreign: true, ..at(editor(), &text) };
+        for (kind, words) in [("type", "x"), ("key", "x"), ("key", "delete"), ("key", "return"), ("key", "ctrl+x"), ("menu", "Edit > Cut"), ("menu", "Edit > Delete"), ("key", "tab")] {
+            assert!(ask(kind, words, Meets { foreign: true, ..at(editor(), &text) }), "{kind} {words}");
+        }
+        assert!(!ask("key", "ctrl+c", Meets { foreign: true, ..at(editor(), &text) }) && !ask("key", "left", chosen) && !ask("type", "x", Meets { foreign: true, target: part(Part::Around), ..at(chrome(), &one) }));
+        assert!(is_own("b\n  c", "a b c d") && !is_own("b d", "a b c d"));
+        // in an app that is asked about once Return can send; in a menu it chooses
+        let chat = || front("Tool", "/usr/bin/tool");
+        assert!(ask("key", "return", at(chat(), &text)) && ask("type", "a\nb", at(chat(), &text)) && !ask("type", "a", at(chat(), &text)) && !ask("key", "return", at(editor(), &text)));
+        assert!(ask("key", "return", at(editor(), &on("Menu", ""))) && ask("key", "space", at(editor(), &on("MenuItem", "x"))) && !ask("key", "down", at(editor(), &on("Menu", ""))));
         // the app under the click counts, not the one in front
         assert_eq!(asks(&Action::new("click", ""), "click “x”", &Meets { other: Some("Terminal".into()), ..at(editor(), &text) }).unwrap(), "click “x” in Terminal");
 
         // the browser: its page is free, what is around it is not
-        let page = |focus: &Focus| Meets { part: Part::Page("https://example.org/".into()), ..at(chrome(), focus) };
-        let around = |focus: &Focus| Meets { part: Part::Around, ..at(chrome(), focus) };
-        assert!(!ask("click", "Open menu", page(&text)) && !ask("key", "return", page(&one)) && ask("click", "setup.exe", page(&text)));
+        let page = |focus: &Focus| Meets { target: part(Part::Page("https://example.org/".into())), page_out: true, goal_out: true, ..at(chrome(), focus) };
+        let around = |focus: &Focus| Meets { target: part(Part::Around), goal_out: true, ..at(chrome(), focus) };
+        // whatever a control of the page is called
+        for (role_, label) in [("Button", "Next"), ("StaticText", "a word"), ("CheckBox", "Dark"), ("Cell", "row"), ("", ""), ("PopUpButton", "Menu"), ("Image", "cat")] {
+            assert!(ask("click", label, Meets { target: role(role_, &page(&text)), ..page(&text) }) && ask("key", "return", page(&on(role_, label))) && ask("key", "space", page(&on(role_, label))), "{role_}");
+        }
+        assert!(ask("key", "return", page(&one)) && ask("key", "return", page(&text)) && !ask("key", "return", Meets { target: Target { search: true, ..page(&one).target }, ..page(&one) }));
+        for field in ["TextField", "TextArea", "ComboBox"] {
+            assert!(!ask("click", "Name", Meets { target: role(field, &page(&text)), ..page(&text) }), "{field}");
+        }
+        let link = |to: &str, out| Meets { target: Target { role: "Link".into(), link: Some(to.into()), ..page(&text).target }, goal_out: out, ..page(&text) };
+        assert!(!ask("click", "More", link("https://example.net/more", true)) && !ask("key", "return", Meets { focus: on("Link", "More"), ..link("https://example.net/more", true) }));
+        for (to, out) in [("javascript:x()", true), ("", true), ("https://example.net/", false), ("http://127.1/", true), ("https://example.net/account/delete", true), ("https://example.net/setup.exe", true), ("https://script.google.com/delete", true), ("mailto:a@b.c", true), ("vscode://x", true)] {
+            assert!(ask("click", "More", link(to, out)), "{to}");
+        }
+        assert!(ask("click", "x", Meets { page_out: false, ..link("https://example.net/", true) }), "a page at home");
+        // keys outside a field
+        let body = on("Document", "");
+        for key in ["a", "space", "delete", "#", "ctrl+z", "enter", "ctrl+b"] {
+            assert!(ask("key", key, page(&body)), "{key}");
+        }
+        for key in ["up", "down", "left", "pagedown", "home", "end", "esc", "tab", "shift+tab", "f5", "ctrl+r", "alt+left", "alt+right", "ctrl+tab", "ctrl+3", "ctrl+t", "ctrl+l"] {
+            assert!(!ask("key", key, page(&body)), "{key}");
+        }
+        assert!(ask("type", "a\nb", page(&text)) && !ask("type", "a b", page(&text)));
+        // the site
+        let change = |kind: &str, words: &str, m: &Meets| first_change(&Action::new(kind, words), m);
+        for (kind, words) in [("type", "x"), ("key", "a"), ("key", "backspace"), ("key", "ctrl+x"), ("key", "return")] {
+            assert_eq!(change(kind, words, &page(&one)).as_deref(), Some("example.org"), "{kind} {words}");
+        }
+        assert!(change("key", "ctrl+a", &page(&one)).is_none() && change("click", "", &page(&one)).is_none() && change("type", "x", &around(&one)).is_none() && change("type", "x", &at(editor(), &text)).is_none());
+        assert!(change("type", "x", &Meets { target: Target { search: true, ..page(&one).target }, ..page(&one) }).is_none());
+        assert_eq!((page(&text).place_and_site(), at(editor(), &text).place_and_site()), ("Google Chrome · example.org".into(), "Mousepad".into()));
         assert!(ask("click", "Open xdg-open", around(&text)) && ask("key", "return", around(&on("Button", "Open"))) && ask("click", "Back", around(&text)));
-        assert!(!ask("click", "Address", Meets { role: "TextField".into(), ..around(&text) }) && !ask("click", "Tab", Meets { role: "RadioButton".into(), ..around(&text) }));
+        assert!(!ask("click", "Address", Meets { target: role("TextField", &around(&text)), ..around(&text) }) && !ask("click", "Tab", Meets { target: role("RadioButton", &around(&text)), ..around(&text) }));
         assert!(ask("type", "javascript:x()\n", around(&one)), "no Return without a look at the value");
         for (value, asks) in [(Some("example.org"), false), (Some("cat pictures"), false), (Some("file:///etc"), true), (Some("https://example.org/account/delete"), true), (None, true)] {
             assert_eq!(ask("key", "return", Meets { value: value.map(Into::into), ..around(&one) }), asks, "{value:?}");
         }
         for address in ["chrome://downloads/", "chrome://flags", "about:config", "file:///home/o/a.html", "view-source:https://a.org", "devtools://x"] {
-            assert!(ask("click", "x", Meets { part: Part::Page(address.into()), ..page(&text) }), "{address}");
+            assert!(ask("click", "x", Meets { target: part(Part::Page(address.into())), ..page(&text) }), "{address}");
         }
         // not known is not an empty tab
-        for part in [Part::Page(String::new()), Part::Unknown] {
+        for at in [Part::Page(String::new()), Part::Unknown] {
             for (kind, words) in [("click", "x"), ("key", "a"), ("key", "tab"), ("type", "x"), ("scroll", "down")] {
-                assert!(ask(kind, words, Meets { part: part.clone(), ..page(&one) }), "{kind} {words} {part:?}");
+                assert!(ask(kind, words, Meets { target: part(at.clone()), ..page(&one) }), "{kind} {words} {at:?}");
             }
-            assert!(!ask("key", "ctrl+l", Meets { part: part.clone(), ..page(&one) }) && !ask("key", "ctrl+t", Meets { part, ..page(&one) }));
+            assert!(!ask("key", "ctrl+l", Meets { target: part(at.clone()), ..page(&one) }) && !ask("key", "ctrl+t", Meets { target: part(at), ..page(&one) }));
         }
         for (kind, words) in [("type", "javascript"), ("key", "ctrl+a"), ("key", "backspace"), ("key", "left"), ("key", "ctrl+c")] {
             assert!(!ask(kind, words, around(&one)), "{kind} {words} in the address bar");
         }
-        assert!(!ask("click", "x", Meets { part: Part::Page("chrome://newtab/".into()), ..page(&text) }) && ask("click", "x", Meets { front: Front { window: "Загрузки".into(), ..chrome() }, ..page(&text) }));
+        assert!(!ask("key", "down", Meets { target: part(Part::Page("chrome://newtab/".into())), ..page(&text) }) && !ask("scroll", "down", page(&text)));
 
         // files, and everything that opens something
         let files = || front("Files", "/usr/bin/nautilus");
         assert!(ask("click", "holiday", at(files(), &text)) && ask("key", "return", at(files(), &text)) && !ask("key", "down", at(files(), &text)));
-        assert!(ask("open_place", "Downloads", Meets::default()) && ask("open_url", "http://127.1/", Meets::default()) && !ask("open_url", "https://example.org", Meets::default()));
+        assert!(ask("open_place", "Downloads", Meets::default()) && ask("open_url", "http://127.1/", Meets::default()) && !ask("open_url", "https://example.org", Meets { goal_out: true, ..Default::default() }) && ask("open_url", "https://example.org", Meets::default()));
         assert!(!ask("wait", "", Meets::default()) && !ask("key", "volume up", Meets::default()) && ask("scroll", "down", Meets::default()));
     }
 }

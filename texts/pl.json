@@ -216,6 +216,7 @@
  "Programs like Claude Code can then give Vesper tasks and read the screen. Their risky steps always ask you.": "Programy takie jak Claude Code mogą wtedy zlecać Vesperowi zadania i czytać ekran. O ich ryzykowne kroki Vesper zawsze pyta.",
  "The AI says: “{}”": "AI mówi: „{}”",
  "This is only the start of it: {} characters": "To tylko początek: łącznie {} znaków",
+ "type on {} for this task": "pisać na {} w tym zadaniu",
  "use {} for this task": "użyć {} do tego zadania",
  "open {} and use it for this task": "otworzyć {} i użyć do tego zadania"
 }

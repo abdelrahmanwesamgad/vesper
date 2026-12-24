@@ -87,7 +87,50 @@ pub enum Part {
     Page(String),
 }
 
-/// A place that a step reaches, for `part`.
+/// What a step in a browser lands on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Target {
+    pub part: Part,
+    /// of the control itself, as in `Screen::text`
+    pub role: String,
+    /// where it leads if it is a link, or in one and in no button; "" if the link does not tell
+    pub link: Option<String>,
+    /// a field that says it is for a search
+    pub search: bool,
+}
+/// From the addresses of the pages around something, the inner one first: the outermost counts, a page can hold others.
+/// Vivaldi draws its own window as a page, which is none.
+pub fn part_of_pages(pages: &[String]) -> Part {
+    let own = |p: &&String| p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/");
+    pages.iter().rev().find(|p| !own(p)).map_or(Part::Around, |p| Part::Page(p.clone()))
+}
+
+/// The addresses of a name, none after a second. Tests look nothing up: "private.…" is at home, "silent.…" never answers.
+pub fn addresses(host: &str) -> Vec<std::net::IpAddr> {
+    #[cfg(test)]
+    match host.split('.').next() {
+        Some("private") => return vec![[10, 0, 0, 1].into()],
+        Some("mixed") => return vec![[8, 8, 8, 8].into(), [127, 0, 0, 1].into()],
+        Some("silent") => return vec![],
+        Some("localhost") => {}
+        _ => return vec![[8, 8, 8, 8].into()],
+    }
+    let (found, answer) = std::sync::mpsc::channel();
+    let host = host.to_owned();
+    std::thread::spawn(move || {
+        let all = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 443));
+        let _ = found.send(all.map(|all| all.map(|a| a.ip()).collect()).unwrap_or_default());
+    });
+    answer.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or_default()
+}
+/// Whether an address belongs to this computer: to reach its own one it starts from the same. Nothing is sent.
+pub fn is_own(ip: std::net::IpAddr) -> bool {
+    let any: std::net::IpAddr = if ip.is_ipv4() { [0, 0, 0, 0].into() } else { [0u16; 8].into() };
+    let line = std::net::UdpSocket::bind((any, 0)).and_then(|s| s.connect((ip, 443)).and_then(|()| s.local_addr()));
+    line.is_ok_and(|from| from.ip() == ip)
+}
+
+/// A place that a step reaches, for `target`.
 #[derive(Clone, Copy)]
 pub enum Spot<'a> {
     On(&'a Element),
