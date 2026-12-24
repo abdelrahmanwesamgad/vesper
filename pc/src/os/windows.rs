@@ -2076,6 +2076,11 @@ fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Resul
         menu_title(&wide(&b))
     };
     let count = |m: HMENU| unsafe { GetMenuItemCount(Some(m)) }.max(0);
+    // many apps grey their items out, or fill a menu, only when it is about to be shown
+    let shown = |message: u32, m: HMENU, place: i32| {
+        unsafe { SendMessageTimeoutW(hwnd(window), message, WPARAM(m.0 as usize), LPARAM(place as isize), SMTO_ABORTIFHUNG, 500, None) };
+    };
+    shown(WM_INITMENU, bar, 0);
     let (mut level, mut chosen, mut taken): (HMENU, Option<(HMENU, i32)>, Vec<String>) = (bar, None, vec![]);
     for name in names {
         let titles: Vec<String> = (0..count(level)).map(|i| title(level, i)).collect();
@@ -2086,6 +2091,9 @@ fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Resul
         taken.push(titles[i].clone());
         chosen = Some((level, i as i32));
         level = unsafe { GetSubMenu(level, i as i32) };
+        if !level.is_invalid() {
+            shown(WM_INITMENUPOPUP, level, i as i32);
+        }
     }
     let path = taken.join(" > ");
     let Some((menu, i)) = chosen else { return Err(format!("could not choose {path}")) };
