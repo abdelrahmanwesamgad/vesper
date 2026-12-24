@@ -128,6 +128,8 @@ pub struct Meets {
     pub only_own: bool,
     /// A menu is open.
     pub menu: bool,
+    /// The menu bar of a menu step is proven English.
+    pub english: bool,
     /// The task opened this window.
     pub opened: bool,
     /// The whole text of the field that has the keyboard.
@@ -230,9 +232,9 @@ fn free_key(text: &str, browser: bool, files: bool, own_copy: bool) -> bool {
 static FILES: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)\b(open|save|print|export|öffnen|speichern|sichern|drucken|ouvrir|enregistrer|imprimer|abrir|guardar|imprimir|salvar|apri|salva|stampa|openen|opslaan|bewaar|afdrukken|otwórz|zapisz|drukuj|aç|kaydet|yazdır|открыть|сохранить|печать|відкрити|зберегти|друк|друкувати)\b|فتح|افتح|حفظ|احفظ|طباعة|اطبع")
 });
-/// Menu items that change only the text or the view, in an English menu. In every other language all of them ask.
+/// Words of an English menu that ask: the one list of agent-control.md. In every other language all items ask.
 static MENU_ASKS: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)\b(open|save|export|print|import|share|send|developer|console|inspect|source|downloads?|extensions?|javascript|services|scripts?|macros?|terminal|run|go to|plugins?|preferences|settings|speech|clipboard)\b")
+    regex(r"(?i)\b(open|save|export|print|import|share|send|developer|console|inspect|source|downloads?|extensions?|javascript|services|scripts?|macros?|terminal|run|go to|plugins?|preferences|settings|speech|clipboard|power off|end task|clear|revert|autofill|eject|force quit|install|update|restart|shut down|burn|record|dictation|cast|always open with|connect to server|export browsing data|close all)\b|print$")
 });
 static PASTES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(paste|einfügen|coller|pegar|incolla|plakken|wklej|colar|yapıştır)\b|встав|لصق|الصق"));
 static COPIES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(copy|cut)\b"));
@@ -642,7 +644,7 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
         return ask();
     }
     if kind == "menu" {
-        return if free_menu(&a.text) && (m.own_copy || !PASTES.is_match(step)) { None } else { ask() };
+        return if m.english && free_menu(&a.text) && (m.own_copy || !PASTES.is_match(step)) { None } else { ask() };
     }
     let breaks = kind == "type" && risk::plain_text(&a.text).contains('\n');
     // a line break can send and run, and nobody knows what an app does with it that is not known
@@ -725,12 +727,13 @@ mod tests {
         let front = || front("Google Chrome", "/opt/google/chrome/chrome");
         let focus = Focus { role: "TextArea".into(), writing: true, ..Default::default() };
         for page in ["about:blank", "about:srcdoc", "data:text/html,x", "file:///home/o/a.html", "chrome://newtab/", "chrome-extension://abc/x.html", "ftp://a.org/", "blob:null/1", "view-source:https://a.org/", ""] {
-            let m = || Meets { front: front(), focus: focus.clone(), page_out: true, only_own: true, target: Target { part: Part::Page(page.into()), role: "TextArea".into(), ..Default::default() }, ..Default::default() };
+            let m = || Meets { front: front(), focus: focus.clone(), page_out: true, only_own: true, english: true, target: Target { part: Part::Page(page.into()), role: "TextArea".into(), ..Default::default() }, ..Default::default() };
             for step in [Action::new("type", "x"), Action::new("key", "x"), Action::new("key", "backspace"), Action::new("key", "ctrl+b"), Action::new("menu", "Edit > Undo")] {
                 assert!(asks(&step, "it", &m()).is_some(), "{page}: {step:?}");
             }
         }
-        for word in ["Preferences", "Settings…", "Plugins", "Plugin Manager", "Macros", "New from Clipboard", "Speech", "Open…", "Save", "Export", "Print", "Import", "Share", "Send", "Developer", "Console", "Inspect", "Source", "Downloads", "Extensions", "JavaScript", "Services", "Script", "Terminal", "Run", "Go to"] {
+        for word in ["Preferences", "Settings…", "Plugins", "Plugin Manager", "Macros", "New from Clipboard", "Speech", "Open…", "Save", "Export", "Print", "Import", "Share", "Send", "Developer", "Console", "Inspect", "Source", "Downloads", "Extensions", "JavaScript", "Services", "Script", "Terminal", "Run", "Go to", "Power Off", "End Task", "Clear", "Revert to", "AutoFill", "Eject", "Force Quit", "Install", "Update", "Restart", "Shut Down", "Burn", "Record", "Dictation", "Cast…",
+            "Always Open With", "Connect to Server", "Export Browsing Data", "Close All", "Blueprint"] {
             for menu in ["File > New", "Edit", "View", "Format"] {
                 assert!(!free_menu(&format!("{menu} > {word}")), "{menu} > {word}");
             }
@@ -882,7 +885,7 @@ mod tests {
             let step = if kind.starts_with("click") { format!("click “{words}”") } else { format!("{kind} {words}") };
             asks(&Action::new(kind, words), &step, &m).is_some()
         };
-        let at = |front: Front, focus: &Focus| Meets { front, focus: focus.clone(), ..Default::default() };
+        let at = |front: Front, focus: &Focus| Meets { front, focus: focus.clone(), english: true, ..Default::default() };
         // the free apps are free
         assert!(!ask("type", "hello\nyou", at(editor(), &text)) && !ask("key", "ctrl+a", at(editor(), &text)) && !ask("click", "Bold", Meets { target: role("Button", &Meets::default()), ..at(editor(), &text) }) && ask("click", "Bold", at(editor(), &text)) && !ask("scroll", "down", at(editor(), &text)));
         for (path, asks) in [("Edit > Copy", false), ("Edit > Select All", false), ("Format > Font…", false), ("File > New", false), ("File > Open…", true), ("File > Save", true), ("File > Print…", true), ("Edit > Paste", true), ("Edit > Preferences", true), ("Tools > External Tools", true), ("Bearbeiten > Kopieren", true), ("Copy", true)] {

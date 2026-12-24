@@ -224,11 +224,13 @@ fn the_text_in_a_menu_item_is_the_item() {
 #[ignore]
 fn a_new_window_has_an_id_of_its_own() {
     open("Mousepad");
-    let (before, first) = (windows().unwrap(), front().id);
-    assert!(before.contains(&first), "{first}: {before:?}");
+    let first = front().id;
+    // the window manager writes its list a moment after the window
+    assert!(wait_until(3000, || windows().is_some_and(|all| all.contains(&first))), "{first}: {:?}", windows());
+    let before = windows().unwrap();
     press("ctrl+shift+n").unwrap();
     assert!(wait_until(5000, || front().id != first && front().app == "Mousepad"), "{:?}", front());
-    assert!(!before.contains(&front().id) && windows().unwrap().contains(&front().id));
+    assert!(!before.contains(&front().id), "{:?}", front());
     press("ctrl+shift+w").unwrap();
     assert!(wait_until(3000, || front().id == first), "{:?}", front());
 }

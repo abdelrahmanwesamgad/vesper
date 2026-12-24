@@ -1332,6 +1332,7 @@ impl Job<'_> {
         let target = look(a, element, spot, browser, &focus);
         let mut m = Meets { target, other, front, focus, own_copy: self.copied.is_some() && self.copied == os::copies(), ..Default::default() };
         let new = self.before_new.take().filter(|new| self.took_in(new, &m.front));
+        m.english = a.kind == "menu" && os::ENGLISH_BAR.load(Ordering::SeqCst); // it was looked up a moment ago
         m.opened = guard::closes(a) && self.has_opened(a, &m.front);
         if click || ["type", "key", "menu"].contains(&a.kind.as_str()) {
             let told = loop {
@@ -2406,6 +2407,30 @@ mod tests {
                 assert_eq!(asked.len(), asks, "{arrow} {open}: {asked:?}");
             }
         }
+    }
+
+    /// "Edit" and "File" are Indonesian, too: only a bar with "View" or "Window" makes a menu step free.
+    #[test]
+    fn menu_steps_are_free_in_an_english_bar() {
+        let _one = computer(&[]);
+        let notepad = vec!["File > New", "Edit > Copy", "Edit > Select All", "Format > Word Wrap", "View > Status Bar", "Help > About Notepad"];
+        let mousepad = vec!["File > New", "Edit > Copy", "Edit > Select All", "Search > Find", "View > Word Wrap", "Document > Tab", "Help > About"];
+        let indonesian = vec!["File > New", "Edit > Copy", "Edit > Hapus", "Edit > Select All", "Tampilan > Zoom", "Help > About"];
+        for (bar, free) in [(notepad, 5), (mousepad, 4), (indonesian, 0)] {
+            *lock(&os::MENU) = Some(bar.clone());
+            let steps = bar.iter().filter(|p| ["File", "Edit", "View", "Format"].iter().any(|m| p.starts_with(m)));
+            let asks = steps.map(|p| probe(true, true, window(1, "Notepad"), field("Text", "TextArea"), vec![Action::new("menu", p)]).0.len()).collect::<Vec<_>>();
+            assert_eq!(asks.iter().filter(|n| **n == 0).count(), free, "{bar:?}: {asks:?}");
+        }
+        // an English bar, then an app whose bar cannot be read
+        let copy = || probe(true, true, window(1, "Notepad"), field("Text", "TextArea"), vec![Action::new("menu", "Edit > Copy")]);
+        *lock(&os::MENU) = Some(vec!["Edit > Copy", "View > Zoom"]);
+        assert_eq!(copy(), (vec![], vec!["menu Edit > Copy".to_string()]));
+        assert!(os::ENGLISH_BAR.load(Ordering::SeqCst));
+        os::MenuPath::new(os::Menu::Find);
+        assert!(!os::ENGLISH_BAR.load(Ordering::SeqCst), "the bar before proves nothing");
+        *lock(&os::MENU) = Some(vec![]);
+        assert_eq!(copy().1, Vec::<String>::new());
     }
 
     /// Sixth review, 3: only a window that was not there before the command is the task's.

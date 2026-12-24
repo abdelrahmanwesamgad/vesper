@@ -231,14 +231,17 @@ fn like_a_file(name: &str) -> bool {
 fn names_of(titles: &[String]) -> String {
     titles.iter().filter(|t| !t.is_empty()).take(40).cloned().collect::<Vec<_>>().join(", ")
 }
+/// The menu bar in which an item was last found is proven English: "File" and "Edit" are words of other languages, too.
+pub static ENGLISH_BAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The way down from the menu bar, by the titles that the app gives.
-struct MenuPath {
+pub struct MenuPath {
     how: Menu,
     english: bool,
     taken: Vec<String>,
 }
 impl MenuPath {
-    fn new(how: Menu) -> MenuPath {
+    pub fn new(how: Menu) -> MenuPath {
+        ENGLISH_BAR.store(false, std::sync::atomic::Ordering::SeqCst); // only a bar seen in this lookup proves anything
         MenuPath { how, english: false, taken: vec![] }
     }
     /// Whether the names in the menu are neither listed nor found by their beginning. For an agent only those known as harmless
@@ -256,6 +259,7 @@ impl MenuPath {
     fn take(&mut self, name: &str, titles: &[String]) -> Result<usize, String> {
         if self.taken.is_empty() {
             let has = |names: &[&str]| titles.iter().any(|t| names.contains(&t.as_str()));
+            ENGLISH_BAR.store(has(&["View", "Window"]), std::sync::atomic::Ordering::SeqCst);
             self.english = has(&["Edit"]) && has(&["View", "Window", "Help"]); // "File" is Italian as well, "Edit" Indonesian
         }
         let names = self.open_names(titles);

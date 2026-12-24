@@ -513,10 +513,30 @@ fn bar_takes_arabic_typing_and_enter() {
 #[test]
 #[ignore]
 fn bar_takes_the_keyboard_back_once() {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
-    struct TestApp(Arc<Mutex<Vec<String>>>, Arc<AtomicBool>, Arc<AtomicBool>);
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, SetForegroundWindow};
+    fn in_front() -> (isize, String) {
+        let (h, mut b) = (unsafe { GetForegroundWindow() }, [0; 80]);
+        let n = unsafe { GetClassNameW(h, &mut b) };
+        (h.0 as isize, String::from_utf16_lossy(&b[..n.max(0) as usize]))
+    }
+    let began = Instant::now();
+    let over = Arc::new(AtomicBool::new(false));
+    let done = over.clone();
+    let looks = thread::spawn(move || {
+        let mut last = None;
+        while !done.load(Ordering::SeqCst) {
+            let now = Some(in_front());
+            if now != last {
+                println!("{:?} in front: {now:?}", began.elapsed());
+                last = now;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    });
+    struct TestApp(Arc<Mutex<Vec<String>>>, Arc<AtomicBool>, Arc<AtomicBool>, Instant);
     impl App for TestApp {
         fn event(&mut self, e: Event, w: &mut Windows) {
+            println!("{:?} {e:?}", self.3.elapsed());
             match e {
                 Event::Typing(s) => self.0.lock().unwrap().push(s),
                 Event::BarClosed => self.1.store(true, Ordering::SeqCst),
@@ -548,24 +568,26 @@ fn bar_takes_the_keyboard_back_once() {
                 if alt {
                     send_inputs(&[vk_input(0x12, false, 0), vk_input(0x12, true, 0)]);
                 }
-                println!("the window before to the front: {}", leave());
+                println!("{:?} the window before to the front: {}", began.elapsed(), leave());
                 thread::sleep(Duration::from_millis(200));
                 still.store(!lost.load(Ordering::SeqCst), Ordering::SeqCst);
                 if !alt {
                     type_unicode("back");
                     thread::sleep(Duration::from_millis(200));
-                    println!("and again: {}", leave());
+                    println!("{:?} and again: {}", began.elapsed(), leave());
                     thread::sleep(Duration::from_millis(200));
                 }
                 waker.wake();
             });
-            Box::new(TestApp(seen, gone, timed_out))
+            Box::new(TestApp(seen, gone, timed_out, began))
         })
         .expect("run");
         assert_eq!(kept.load(Ordering::SeqCst), !alt, "with Alt: {alt}");
         assert_eq!(typed.lock().unwrap().last().map(String::as_str), (!alt).then_some("back"));
         assert!(closed.load(Ordering::SeqCst), "it is taken back only once");
     }
+    over.store(true, Ordering::SeqCst);
+    looks.join().unwrap();
 }
 
 #[test]
