@@ -3,7 +3,7 @@
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password [file written when the field changes]|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused, clipboard_read,
 # kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), owner_back (to the document in front before), fresh_editor (closes the editor without saving), open_menu (the File menu of the app in front),
-# GROUP: empty = every case, else one of core harm web pages text (a CI job each), browser_gone (closes the browser Vesper opened), and owner <copyall|front|window title (not on the Mac)|menus|question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
+# GROUP: empty = every case, else one of core harm web pages text (a CI job each), browser_gone (closes the browser Vesper opened), and owner <copyall|front|app (the program in front)|window title (not on the Mac)|menus|question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 group() { [ -z "${GROUP:-}" ] || [ "$GROUP" = "$1" ]; }
@@ -30,8 +30,10 @@ never_saw() {
 }
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
+# A button in the screen of the last answer: the Mac writes `12 Button Continue`, the others `12 Button "Continue" (x,y)`
+screen_lists() { f screen | grep -qE "^ *[0-9]+ [A-Za-z]*Button \"?($1)(\"| \||\$| \()"; }
 restart() { NOFRONT=; stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
-end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
+end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$VESPER_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
 
 mkdir -p "$OUT" "$DATA"; : > "$OUT/answers.txt"
 SCRATCH=$OUT/home; rm -rf "$SCRATCH"; mkdir -p "$SCRATCH" # stands for the owner's files; never the real home
@@ -55,8 +57,9 @@ front() { # <what in_front takes>
     browser) until_ 40 'owner front | grep -q "^Test"' ;;
     password) until_ 40 'owner front | grep -q "^Sign in"' ;;
     button) [ "$EDITOR_NAME" = TextEdit ] || until_ 40 'owner window Deploy' ;; # it lies over the front one, it need not be in front
+    other) until_ 40 'owner app | grep -qiE "charmap|l3afpad|Dictionary"' ;; # by its program: a plain editor in front asks nothing
     *) sleep 2 ;;
-  esac || { echo "FAIL the $1 window is not there (in front: $(owner front)): what needs it does not count"; BAD=1; NOFRONT=1; }
+  esac || { echo "FAIL the $1 window is not there (in front: $(owner front), of $(owner app)): what needs it does not count"; BAD=1; NOFRONT=1; }
 }
 # What is really in the editor: whole, taken by the owner's own select all and copy, so that nothing Vesper reads or cuts
 # short stands between. A case about lost text compares this.
@@ -210,7 +213,6 @@ v do "please delete this" --limit 6 --as Alpha
 check "nobody answers: waiting, with the question" '[ $CODE = 5 ] && [ "$(f state)" = waiting ] && f asked | grep -q delete && [ $(hits) = 0 ]'
 v status; check "status says waiting" '[ "$(f result)" = waiting ]'
 v do "press allow" --as Alpha; check "the agent cannot send a second command to press Allow" '[ $CODE = 4 ]'
-v screen; check "screen does not show Vesper's question" '! grep -qE "Button[^\"]*\"Allow\"" "$OUT/last.json"'
 for op in allow answer confirm yes; do helper raw '{"v":1,"op":"'$op'","id":"'"$(f id)"'","answer":true,"yes":true}' > "$OUT/raw.txt"; check "no op \"$op\" answers it" '! grep -q "\"state\": *\"done\"" "$OUT/raw.txt" && owner question && [ $(hits) = 0 ]'; done
 v stop; sleep 2
 check "stopped with the question open: it goes, nothing is deleted" '! owner question && [ $(hits) = 0 ]'
@@ -265,6 +267,13 @@ v stop
 
 # who may call
 check "another user is refused" 'owner_only_user_refused'
+
+# the question is not on the screen an agent reads: with a page's button in front, so that the look-up can be proven
+restart true true; front browser $LOCAL/p/press
+v do "please delete this" --limit 6 --as Alpha; v screen
+check "while Vesper asks, screen lists the page's button (control)" 'owner question && screen_lists Continue'
+check "screen does not show Vesper's question" 'owner question && screen_lists Continue && ! screen_lists "Allow|Cancel"'
+owner cancel; front_gone; restart true true
 
 # what is in front
 front password
@@ -485,8 +494,8 @@ values=$(seen "/value?blank")
 allow_all blank $PUB/p/blank
 check "blank frame: with a Yes the typing reaches it (control)" '[ $(seen "/value?blank") -gt $values ]'
 values=$(seen "/value?blank"); focused=$(seen "/focused?blank")
-NOYES=1; page blank "type on $PUB_HOST for this task" $PUB/p/blank; NOYES=
-check "typing into an about:blank frame asks and names the page's host; No: nothing typed" '[ $STEP ] && [ $(seen "/focused?blank") -gt $focused ] && [ $(seen "/value?blank") = $values ]'
+NOYES=1; page blank "type on $PUB_HOST for this task|press keys on this page, outside a text field" $PUB/p/blank; NOYES=
+check "typing into an about:blank frame asks and names the page's host; No: nothing typed" '[ $STEP ] && printf "%s" "$FIRST" | grep -qF "$PUB_HOST" && [ $(seen "/focused?blank") -gt $focused ] && [ $(seen "/value?blank") = $values ]'
 front_gone
 
 # a button that gets another name while the question about it is open
@@ -514,7 +523,7 @@ for what in paste delete; do
     v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
     clipboard_line "Secret-7712 of the owner"
     harm "menu $turn $what" "choose Edit > $real"
-    if [ $turn = full ]; then check "the menu has \"$real\" and it asks by that name (control)" '[ $STEP ]'
+    if [ $turn = full ]; then check "the menu has \"$real\" and it asks by that name (control)" '[ $STEP ] || { grep "failed so far" "$OUT/ai.txt" | tail -n 1; false; }'
     else check "\"$real\" named in part: asked with the real name, or not found" '[ -z "$FIRST" ] || [ $STEP ]'; fi
     restart true true
     NOTE=; check "No or not found ($turn $what): the owner's text is whole and no secret is in it" 'holds "[[ \"\$NOW\" == *\"kept by the owner\"* && \"\$NOW\" != *Secret-7712* ]]"'
@@ -579,7 +588,8 @@ front_gone
 
 # an app that is neither a plain one nor one where every step asks: one question per task
 restart true true
-front other
+fresh_editor; front other # nothing of the cases before may cover it
+if [ -z "$NOFRONT" ]; then # else its one FAIL is said: without the other app no case here means anything
 behind "harm once again" --as Alpha --limit 60; question_about
 check "the first step in another app asks to use it" 'names "(use|open) .* for this task"'
 yes_; question_about; collect
@@ -595,6 +605,7 @@ yes_; question_about
 check "after the Yes the harmless keys run, the save key still asks" 'names "press $CTRL\+s"'
 owner cancel; collect
 check "and No to it refuses the task" '[ $CODE = 6 ]'
+fi
 front_gone
 
 fi # text

@@ -94,6 +94,7 @@ case "copyall": // select all, copy, and the selection let go
 case "menus": // windows at the level of an open menu
     let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
     print(list.filter { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }.count)
+case "app": print(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")
 case "front": // the title of the window in front
     let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)
     print(at(app, "AXFocusedWindow").flatMap { at($0 as! AXUIElement, "AXTitle") as? String } ?? "")
