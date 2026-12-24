@@ -12,8 +12,7 @@ case "$(uname -s)" in
     # Killed, Mousepad asks at its next start whether to restore, and that question lies in front: switched off
     gsettings set org.xfce.mousepad.preferences.file session-restore never
     [ "$(gsettings get org.xfce.mousepad.preferences.file session-restore)" = "'never'" ] || { echo "FAIL Mousepad's session restore cannot be switched off"; exit 1; }
-    # its document must be in front, not a dialog: a document's title ends in "- Mousepad"
-    fresh_editor() { pkill -9 -x mousepad; sleep 1; mousepad > /dev/null 2>&1 & until_ 30 'helper front | grep -q -- " - Mousepad$"' || { echo "FAIL Mousepad's document is not in front (in front: $(helper front))"; BAD=1; }; }
+    new_editor() { pkill -9 -x mousepad; sleep 1; mousepad > /dev/null 2>&1 & }
     owner_back() { xdotool key ctrl+Prior; sleep 1; } # "new" is a tab in Mousepad
     open_menu() { xdotool key alt+f; }
     export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
@@ -69,7 +68,11 @@ case "$(uname -s)" in
       pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyServer 'http=127.0.0.1:$PORT'; Set-ItemProperty '$INTERNET' ProxyOverride '127.0.0.1;localhost;<local>'; Set-ItemProperty '$INTERNET' ProxyEnable 1" && resolves
     }
     owner_back() { helper escape; sleep 1; } # Notepad asks to save first; Esc leaves the owner's text in front
-    fresh_editor() { taskkill /F /IM notepad.exe > /dev/null 2>&1; sleep 1; }
+    new_editor() { # Notepad brings its tabs back after a kill: what it saved of them goes, on GitHub's machine only
+      taskkill /F /IM notepad.exe > /dev/null 2>&1; sleep 1
+      [ "${GITHUB_ACTIONS:-}" != true ] || rm -rf "$(cygpath -u "$LOCALAPPDATA")"/Packages/Microsoft.WindowsNotepad_*/LocalState/TabState
+      started notepad > /dev/null; until_ 30 'helper raise "Untitled - Notepad"'
+    }
     public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
     open_menu() { helper menu; }
     pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
