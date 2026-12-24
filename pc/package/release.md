@@ -4,6 +4,11 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.4**, for people with more than one keyboard layout
+- Linux without Wayland: shortcuts are the right ones while the second layout is on. Before, "select all" could become "quit" on a French one, and "undo" could become "redo" on a German one.
+- Linux with KDE: typing "^" or "`" on a German, Spanish or Portuguese keyboard no longer changes your layout.
+- Windows: a single sign as a key, like "/" for the search in many pages, works on every keyboard.
+
 **New in 0.4.3**
 - Linux with GNOME: every sign comes out right on every keyboard. Before, "<" and ">" became "z" and "x" on a British, French, Spanish, Italian, Portuguese or Brazilian one, "$" became "'" on a French one, and "^" and "`" were missing on a German, Spanish, Portuguese or Brazilian one.
 

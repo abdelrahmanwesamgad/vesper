@@ -7,7 +7,7 @@ if [ -z "${VESPER_INSIDE:-}" ]; then
   XDG_CONFIG_HOME=$(mktemp -d); XDG_CACHE_HOME=$(mktemp -d); XDG_DATA_HOME=$(mktemp -d); export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
   export MONITORS=$3 SIZE="--width 1280 --height 800"; mkdir -p "$2"
   [ "$3" = scaled ] && SIZE="--width 1920 --height 1200"; [ "$3" = two ] && SIZE="$SIZE --output-count 2"
-  printf '[Layout]\nUse=true\nLayoutList=us,ara\n' > "$XDG_CONFIG_HOME/kxkbrc"
+  printf '[Layout]\nUse=true\nLayoutList=us,ara,de\n' > "$XDG_CONFIG_HOME/kxkbrc"
   unset DISPLAY WAYLAND_DISPLAY CI # with CI set KWin wants a graphics card
   login() { XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- bash -c 'pipewire > /dev/null 2>&1 & wireplumber > /dev/null 2>&1 & sleep 1
     # a scale that is new in a session does not reach all of the X server: this session only sets it
@@ -85,6 +85,10 @@ kwin /Layouts KeyboardLayouts.setLayout 1 > "$OUT/layout.txt"
 step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"English, while Arabic is on"}'; step '{"kind":"key","text":"ctrl+s"}'; sleep 2; cp "$OUT/note.txt" "$OUT/note-2.txt"
 kwin /Layouts KeyboardLayouts.getLayout >> "$OUT/layout.txt"; kwin /Layouts KeyboardLayouts.setLayout 0 >> "$OUT/layout.txt"
 check "shortcuts and English text work while an Arabic keyboard is on" '[ "$(cat "$OUT/note-2.txt")" = "English, while Arabic is on" ] && grep -q "uint32 1" "$OUT/layout.txt"'
+kwin /Layouts KeyboardLayouts.setLayout 2 > /dev/null
+step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"a ^ b, `c` < d"}'; step '{"kind":"key","text":"ctrl+s"}'; sleep 2; cp "$OUT/note.txt" "$OUT/note-3.txt"
+kwin /Layouts KeyboardLayouts.getLayout > "$OUT/german.txt"; kwin /Layouts KeyboardLayouts.setLayout 0 > /dev/null
+check "a sign that a German keyboard does not have leaves that keyboard on" 'grep -qxF "a ^ b, \`c\` < d" "$OUT/note-3.txt" && grep -q "uint32 2" "$OUT/german.txt"'
 printf 'what was there' | wl-copy
 konsole -e bash -c "cat > '$OUT/typed.txt'" > "$OUT/konsole.txt" 2>&1 & sleep 5; look konsole
 screen terminal

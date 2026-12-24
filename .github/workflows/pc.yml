@@ -131,7 +131,7 @@ jobs:
             ~/.cargo/registry
             pc/target
           key: pc-${{ matrix.os }}-${{ hashFiles('pc/Cargo.lock') }}
-      - run: bash tests/install.sh xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin libttspico-utils espeak-ng pulseaudio pulseaudio-utils
+      - run: bash tests/install.sh xvfb xfwm4 mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin libttspico-utils espeak-ng pulseaudio pulseaudio-utils xterm x11-xkb-utils
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
       - run: cargo build --release --locked
@@ -150,6 +150,9 @@ jobs:
       - name: The whole of it with a pretend AI
         if: success() || failure()
         run: bash tests/desktop.sh bash tests/whole.sh "$PWD/target/release/vesper" "$VESPER_PICTURES"
+      - name: Two keyboards
+        if: success() || failure()
+        run: bash tests/desktop.sh bash tests/keys.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/keys"
       - name: Speech
         if: success() || failure()
         run: bash tests/desktop.sh bash tests/voice.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/voice"

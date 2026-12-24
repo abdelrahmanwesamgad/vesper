@@ -1197,6 +1197,20 @@ fn parse_key(combo: &str) -> Option<(Vec<u16>, u16)> {
     Some((modifiers, code))
 }
 
+/// The keyboard layout that is on in this window.
+fn layout_of(window: isize) -> HKL {
+    unsafe { GetKeyboardLayout(GetWindowThreadProcessId(HWND(window as _), None)) }
+}
+/// Where the sign that this key has on an English keyboard is in another layout.
+fn sign_key(vk: u16, layout: HKL) -> Option<(Vec<u16>, u16)> {
+    const SIGNS: [(u16, u8); 11] =
+        [(0xBA, b';'), (0xBB, b'='), (0xBC, b','), (0xBD, b'-'), (0xBE, b'.'), (0xBF, b'/'), (0xC0, b'`'), (0xDB, b'['), (0xDC, b'\\'), (0xDD, b']'), (0xDE, b'\'')];
+    let sign = SIGNS.iter().find(|s| s.0 == vk)?.1;
+    let found = unsafe { VkKeyScanExW(sign as u16, layout) };
+    let held = [(1, 0x10), (2, 0x11), (4, 0x12)].into_iter().filter(|m| found >> 8 & m.0 != 0).map(|m| m.1).collect();
+    (found != -1).then_some((held, found as u16 & 0xFF))
+}
+
 fn letters(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphabetic()).collect()
 }
@@ -1330,6 +1344,8 @@ pub fn press(keys: &str) -> Result<String, String> {
     }
     // ctrl+f, g and h open a box in the new Notepad, the first time after 0.2 s: until then letters would go into the text
     let opens = modifiers == [0x11] && matches!(vk, 0x46..=0x48) && class_of(focus_window()) == NOTEPAD_FIELD;
+    // "/" alone starts a search in many pages: the key of an English keyboard would be "#" on a German one
+    let (modifiers, vk) = Some(h).filter(|_| modifiers.is_empty()).and_then(|h| sign_key(vk, layout_of(h))).unwrap_or((modifiers, vk));
     let_go();
     let ok = chord(&modifiers, vk);
     sleep(Duration::from_millis(60));
@@ -2049,6 +2065,13 @@ pub fn data_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signs_on_another_keyboard() {
+        let on = |id, vk| sign_key(vk, unsafe { LoadKeyboardLayoutW(id, KLF_NOTELLSHELL) }.unwrap());
+        assert_eq!((on(w!("00000409"), 0xBF), on(w!("00000407"), 0xBF)), (Some((vec![], 0xBF)), Some((vec![0x10], b'7' as u16))));
+        assert_eq!((on(w!("0000040C"), 0xBE), on(w!("00000407"), 0x41)), (Some((vec![0x10], 0xBE)), None)); // French: shift and ";"
+    }
 
     #[test]
     fn keys() {

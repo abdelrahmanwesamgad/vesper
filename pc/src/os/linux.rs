@@ -41,7 +41,7 @@ struct Coords {
 mod clip;
 mod portal;
 use portal::Key;
-pub use portal::{settle, shortcut};
+pub use portal::shortcut;
 
 const WAYLAND: &str = "This is a Wayland session, and this desktop lets no program press keys or click: Vesper can open apps, read windows and press their buttons. For the rest, log out and choose an “X11” or “Xorg” session on the login screen.";
 const NO_A11Y: &str = "I can't read or click: accessibility is not available. Install at-spi2-core (sudo apt install at-spi2-core), then log out and in again.";
@@ -661,7 +661,7 @@ fn content(window: Rect, size: Rect) -> Option<Rect> {
 }
 
 /// KWin tells which keyboard layout is on, its settings the variants: "LayoutList=us,rs" and "VariantList=,latin".
-fn plasma_layout() -> Layout {
+fn plasma_layout() -> (Layout, Vec<String>) {
     let told = dbus(async {
         let ask = async |method| kwin("/Layouts", "org.kde.KeyboardLayouts", method, &()).await;
         let on: u32 = ask("getLayout").await?.body().deserialize().ok()?;
@@ -669,19 +669,20 @@ fn plasma_layout() -> Layout {
         Some((on, all.into_iter().map(|l| l.0).collect::<Vec<_>>()))
     });
     let settings = std::fs::read_to_string(config().join("kxkbrc")).unwrap_or_default();
-    told.map_or(Layout::Latin, |(on, all)| layout_of(on as usize, &all, &settings))
+    told.map_or((Layout::Latin, vec![]), |(on, all)| layout_of(on as usize, &all, &settings))
 }
 
-fn layout_of(on: usize, all: &[String], settings: &str) -> Layout {
+fn layout_of(on: usize, all: &[String], settings: &str) -> (Layout, Vec<String>) {
     let read = |key: &str| settings.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default().split(',');
     let ours = read("LayoutList").eq(all); // the settings are of the layouts that are there
     let variants = read("VariantList").filter(|_| ours).chain(std::iter::repeat(""));
     let all: Vec<_> = all.iter().zip(variants).map(|(l, v)| if v.is_empty() { l.clone() } else { format!("{l}+{v}") }).collect();
     let english = |id: &&String| !letter_places(id).is_empty();
-    match all.get(on) {
+    let layout = match all.get(on) {
         Some(id) if !english(&id) => Layout::Other(all.iter().find(english).map_or("us".into(), String::clone)),
         _ => Layout::Latin,
-    }
+    };
+    (layout, all.get(on).cloned().into_iter().collect())
 }
 
 // ---------------------------------------------------------------- reading the screen
@@ -1410,6 +1411,18 @@ impl Map {
             Some((self.first + at as u8, column == 1))
         })
     }
+    /// For shortcuts while the second layout is on: its own keys where they are English, else ctrl+a would be ctrl+q on a French one.
+    /// Keys of another alphabet stay: apps look for those in the first layout. shortcut: the third and fourth layout are taken
+    /// for the first, the X server's table tells them apart only through XKB.
+    fn on(mut self, layout: u16) -> Map {
+        if layout == 1 && self.per >= 4 {
+            for row in self.syms.chunks_mut(self.per).filter(|row| (0x21..0x7f).contains(&row[2])) {
+                row.swap(0, 2);
+                row.swap(1, 3);
+            }
+        }
+        self
+    }
     fn empty(&self) -> Vec<u8> {
         let rows = self.syms.chunks(self.per).enumerate();
         rows.filter(|(_, row)| row.iter().all(|s| *s == 0)).map(|(i, _)| self.first + i as u8).collect()
@@ -1460,11 +1473,22 @@ fn give_back() {
     if lent().is_empty() {
         return;
     }
-    std::thread::spawn(|| {
-        sleep(ms(500));
-        let Some(x) = x() else { return };
-        lent().retain(|(code, _, used)| used.elapsed() < ms(450) || set_key(x, *code, 0).is_err());
-    });
+    std::thread::spawn(empty_keys);
+}
+
+fn empty_keys() {
+    sleep(ms(500));
+    let Some(x) = x() else { return };
+    lent().retain(|(code, _, used)| used.elapsed() < ms(450) || set_key(x, *code, 0).is_err());
+}
+
+/// Before the program ends: gives back what it borrowed, the clipboard too. Keys that stay borrowed are gone until the next
+/// login, and with an Arabic keyboard there was soon none left.
+pub fn settle() {
+    if !lent().is_empty() {
+        empty_keys();
+    }
+    portal::settle();
 }
 
 fn key_event(x: &X, code: u8, down: bool) -> Result<(), String> {
@@ -1505,14 +1529,19 @@ fn stroke(x: &X, map: &Map, mods: &[u32], sym: u32, shift: bool) -> Result<(), S
     pressed.and(released).and(let_go)
 }
 
+/// Modifiers and buttons that are down; bits 13 and 14 say which layout is on.
+fn pointer_state(x: &X) -> u16 {
+    x.conn.query_pointer(x.root).ok().and_then(|c| c.reply().ok()).map_or(0, |p| u16::from(p.mask))
+}
+
 /// false if another window got the keyboard before the end.
 fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
     wait_for_keyboard(x, 1000);
     release_modifiers(x);
     let map = Map::read(x)?;
     let place = active_id(x);
-    let state = x.conn.query_pointer(x.root).ok().and_then(|c| c.reply().ok()).map_or(0, |p| u16::from(p.mask));
-    // bits 13 and 14 say which layout is on; the table above describes the first
+    let state = pointer_state(x);
+    // the table above describes the first layout
     let (other_layout, caps) = (state & 0x6000 != 0, state & 0x2 != 0);
     let mut done = Ok(true);
     for (n, c) in text.chars().enumerate() {
@@ -1553,10 +1582,10 @@ fn gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"))
 }
 
-/// The layout that is on, and on GNOME all that the user has.
+/// The layout that is on, and those that may be: GNOME does not always tell.
 fn layout_now(door: &portal::Door) -> (Layout, Vec<String>) {
     if kde() {
-        return (plasma_layout(), vec![]);
+        return plasma_layout();
     }
     if !gnome() {
         return (Layout::Latin, vec![]);
@@ -1605,8 +1634,9 @@ fn letter_places(id: &str) -> Vec<(char, u32)> {
 
 /// GNOME takes the first key that has the character on any level. On the fourth (AltGr and shift) it forgets the two and types
 /// another one: "<" is "z" on a French keyboard. And what no key has, like "^" on a German one, it leaves out.
-fn gets_lost(text: &str, layouts: &[String]) -> bool {
-    let typed = |id: &String, c| keys_of(id).iter().find(|k| k.0 == c).is_some_and(|k| k.2 < 3);
+/// KDE can do the fourth, and for what no key has it changes to another layout of the user, and stays there.
+fn gets_lost(text: &str, layouts: &[String], levels: usize) -> bool {
+    let typed = |id: &String, c| keys_of(id).iter().find(|k| k.0 == c).is_some_and(|k| k.2 < levels);
     let latin = layouts.iter().filter(|id| !letter_places(id).is_empty());
     latin.into_iter().any(|id| text.chars().any(|c| c.is_ascii_graphic() && !typed(id, c)))
 }
@@ -1697,7 +1727,8 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
     let terminal = crate::risk::is_terminal(&now.app);
     // in a terminal every line would run on its own, and some terminals take shift+return for something else
     let (layout, all) = layout_now(door);
-    let whole = !text.is_ascii() || layout != Layout::Latin || gets_lost(text, &all);
+    let lost = if kde() { door.pastes() && gets_lost(text, &all, 8) } else { gets_lost(text, &all, 3) };
+    let whole = !text.is_ascii() || layout != Layout::Latin || lost;
     if whole || (terminal && text.contains('\n')) {
         let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }, key_on(&layout, 'v' as u32).0);
         if pasted.is_ok() || whole || pasted == Err(portal::KEPT.into()) {
@@ -1807,7 +1838,7 @@ pub fn press(keys: &str) -> Result<String, String> {
     };
     wait_for_keyboard(x, 1000);
     release_modifiers(x);
-    let sent = stroke(x, &Map::read(x)?, &mods, sym, false);
+    let sent = stroke(x, &Map::read(x)?.on(pointer_state(x) >> 13 & 3), &mods, sym, false);
     give_back();
     sent?;
     sleep(ms(60));
@@ -2890,8 +2921,17 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_of_the_second_layout() {
+        let (a, q, sheen) = ('a' as u32, 'q' as u32, 0x05d4);
+        let two = |second: [u32; 2]| Map { first: 24, per: 4, syms: vec![q, 0x51, second[0], 0, a, 0x41, second[1], 0, CONTROL, 0, 0, 0] };
+        let at = |second, layout, sym| two(second).on(layout).find(sym).unwrap().0;
+        assert_eq!((at([a, q], 0, a), at([a, q], 1, a), at([a, q], 1, q), at([a, q], 1, CONTROL)), (25, 24, 25, 26));
+        assert_eq!(at([sheen, sheen], 1, a), 25);
+    }
+
+    #[test]
     fn layouts_of_plasma() {
-        let on = |at: usize, all: &[&str], settings: &str| layout_of(at, &all.iter().map(|l| l.to_string()).collect::<Vec<_>>(), settings);
+        let on = |at: usize, all: &[&str], settings: &str| layout_of(at, &all.iter().map(|l| l.to_string()).collect::<Vec<_>>(), settings).0;
         let serbian = "[Layout]\nLayoutList=rs,rs,ru\nUse=true\nVariantList=latin,,\n";
         assert_eq!((on(0, &["rs", "rs", "ru"], serbian), on(1, &["rs", "rs", "ru"], serbian)), (Layout::Latin, Layout::Other("rs+latin".into())));
         assert_eq!((on(1, &["us", "ara"], ""), on(0, &["ara"], ""), on(0, &["us", "ara"], "")), (Layout::Other("us".into()), Layout::Other("us".into()), Layout::Latin));
@@ -2921,7 +2961,9 @@ mod tests {
 
         assert_eq!(places_in("<AC01> = 38; <AD01> = 24; key <AC01> { [ q, Q ] }; key <AD01> { type= \"X\", symbols[Group1]= [ a, A ] };"), [('a', 16, 0), ('A', 16, 1), ('q', 30, 0), ('Q', 30, 1)]);
         assert_eq!(places_in("<AC01> = 38; key <AC01> { [ Arabic_sheen, backslash, 7 ] };"), [('\\', 30, 1), ('7', 30, 2)]);
-        let lost = |id: &str| ('!'..='~').filter(|c| gets_lost(&c.to_string(), &[id.to_string()])).collect::<String>();
+        let gone = |id: &str, levels| ('!'..='~').filter(|c| gets_lost(&c.to_string(), &[id.to_string()], levels)).collect::<String>();
+        let lost = |id: &str| gone(id, 3);
+        assert_eq!(["us", "de", "fr", "es", "pt"].map(|id| gone(id, 8)), ["", "^`", "", "^`", "^`~"]); // as measured on KDE
         // as measured on GNOME 46 and 50, where "<" came out as "z"
         assert_eq!(["us", "gb", "de", "fr", "es", "it", "pt", "br", "tr", "ara"].map(lost), ["", "<>", "^`", "$<>", "<>^`", "<>", "<>^`~", "<>^`", "", ""]);
         assert_eq!(["1", "=", "q", "a", "`", "\\", "v", "/"].map(|c| place_of(c.chars().next().unwrap()).unwrap().0), [2, 13, 16, 30, 41, 43, 47, 53]);
