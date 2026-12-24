@@ -985,6 +985,9 @@ impl Job<'_> {
         if cancel.is_set() || said_more() {
             return false;
         }
+        if a.kind.starts_with("open_") {
+            self.before_new = None; // what is in front from here on is the owner's, also when the step fails
+        }
         let there = ["click", "click_xy", "highlight"].contains(&a.kind.as_str());
         if (r.opened && there) || (a.kind == "click_link" && (r.followed || (r.opened && STALE.load(Ordering::SeqCst)))) {
             // that place is from the page or app before
@@ -2102,6 +2105,63 @@ mod tests {
             assert!(!asked.is_empty() && did.len() == done, "{looks:?}: {asked:?} {did:?}");
         }
         assert_eq!(go_on(vec![page("https://passwords.google.com/")], click(0)), (vec![], vec![]));
+    }
+
+    type Change = Box<dyn Fn() + Send + Sync>;
+    fn same() -> Change {
+        Box::new(|| {})
+    }
+    /// The steps of an agent's task, each with what changes on the computer before it: what was asked, what the caller sees of the steps, and the answer.
+    fn play(front: Front, focus: Focus, steps: Vec<(Action, Change)>) -> (Vec<String>, Vec<String>, String) {
+        lock(&SHOWS).as_mut().map(|s| (s.0, s.2) = (front, focus));
+        lock(&DID).clear();
+        *lock(&os::HOLDER) = 1;
+        *lock(&os::SELECTED) = Some(String::new());
+        *lock(&os::FIELD) = Some(String::new());
+        let steps = Mutex::new(std::collections::VecDeque::from(steps));
+        let ai = fake("A", move |_, act| {
+            while let Some((a, change)) = { let next = lock(&steps).pop_front(); next } {
+                change();
+                if !act(a) {
+                    return Ok(None); // the rest comes with the next look at the screen
+                }
+            }
+            Ok(Some(Plan { actions: vec![], done: true, say: "Done.".into() }))
+        });
+        let stage = Test { agent: true, ..Default::default() };
+        let said = go("x", &ai, &stage);
+        let (asked, lines) = (lock(&stage.asked).clone(), lock(&stage.lines).clone());
+        (asked, lines, said)
+    }
+
+    /// Fifth review, 1: a new document is known until something is opened.
+    #[test]
+    fn what_is_opened_after_a_new_document_is_the_owners() {
+        let _one = computer(&["Next"]);
+        let text = || field("Text", "TextArea");
+        *lock(&os::OPENS) = 2;
+        let his = || -> Change {
+            Box::new(|| {
+                *lock(&os::HOLDER) = 7;
+                *lock(&os::FIELD) = Some("the letter of the owner".into());
+                *lock(&os::SELECTED) = Some("the letter of the owner".into());
+            })
+        };
+        // the last one is no place: a step that fails
+        for open in [Action::new("open_app", "Calculator"), Action::new("open_app", "Notepad"), Action::new("open_url", "https://a.org"), Action::new("open_place", "nowhere at all")] {
+            for then in [Action::new("type", "x"), key("delete"), key("ctrl+x")] {
+                let (asked, ..) = play(window(1, "Notepad"), text(), vec![(key("ctrl+n"), same()), (open.clone(), same()), (then.clone(), his())]);
+                assert!(asked.last().is_some_and(|q| !q.starts_with("open ")), "{open:?} {then:?}: {asked:?}");
+            }
+        }
+        // his other window of the same app is not the task's
+        let (asked, ..) = play(window(1, "Notepad"), text(), vec![(key("ctrl+n"), same()), (Action::new("open_app", "Notepad"), same()), (key("ctrl+w"), same())]);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        // waiting opens nothing
+        let title: Change = Box::new(|| (*lock(&os::HOLDER), *lock(&os::SELECTED)) = (7, Some("Untitled".into())));
+        let (asked, ..) = play(window(1, "Notepad"), text(), vec![(key("ctrl+n"), same()), (Action::new("wait", ""), same()), (Action::new("type", "Plan"), title)]);
+        *lock(&os::OPENS) = 0;
+        assert_eq!(asked.len(), 0, "{asked:?}");
     }
 
     /// What the fourth attack review got through.
