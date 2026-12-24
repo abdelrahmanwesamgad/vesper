@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.2**
+- Linux with GNOME: capitals and ":" also come out right again if the permission ended in the middle of a capital letter more than once.
+
 **New in 0.4.1**
 - "Hey Vesper" is heard more often, in every language. Before, it could be missed after a quiet moment.
 - Linux with GNOME: if the permission ended in the middle of a capital letter, ":" became ";" and "|" became "\\" from then on. Not any more.
