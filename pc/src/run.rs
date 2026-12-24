@@ -154,7 +154,7 @@ fn target_of(at: os::Spot) -> os::Target {
         if !missed(&target.part) {
             return target;
         }
-        sleep(Duration::from_millis(100));
+        sleep(moment(100));
     }
     os::target(at)
 }
@@ -176,7 +176,7 @@ fn settled_field(typed: &str) -> Option<String> {
             return now;
         }
         last = now;
-        sleep(Duration::from_millis(60));
+        sleep(moment(60));
     }
     None
 }
@@ -484,11 +484,11 @@ fn begin_opening(url: &str) {
 /// true if there was a page to wait for.
 fn wait_opening(stop: &dyn Fn() -> bool) -> bool {
     let Some((old, to, at)) = lock(&OPENING).take() else { return false };
-    if at.elapsed() >= Duration::from_secs(6) {
+    if at.elapsed() >= moment(6000) {
         return false;
     }
-    while !stop() && !ready(os::web_page(), &old, &to, at.elapsed().as_secs_f64()) {
-        sleep(Duration::from_millis(60));
+    while !stop() && !ready(os::web_page(), &old, &to, at.elapsed().as_secs_f64() / moment(1000).as_secs_f64()) {
+        sleep(moment(60));
     }
     // no web page in front: the browser is not there
     let now = os::web_page().map(|p| p.0).unwrap_or_default();
@@ -568,8 +568,14 @@ fn action_spot(a: &Action, elements: &[Element], d: &Display) -> Option<(f64, f6
     }
 }
 
+/// How long the computer is given for something.
+fn moment(ms: u64) -> Duration {
+    #[cfg(test)]
+    let ms = ms.div_ceil(tests::HASTE.load(Ordering::Relaxed));
+    Duration::from_millis(ms)
+}
 fn pause(cancel: &Cancel, ms: u64) {
-    let until = Instant::now() + Duration::from_millis(ms);
+    let until = Instant::now() + moment(ms);
     while !cancel.is_set() && Instant::now() < until {
         sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(10)));
     }
@@ -577,9 +583,9 @@ fn pause(cancel: &Cancel, ms: u64) {
 
 /// Waits up to 1.5 s until the window has the keyboard again.
 fn wait_for(place: u64, unless: &dyn Fn() -> bool) {
-    let until = Instant::now() + Duration::from_millis(1500);
+    let until = Instant::now() + moment(1500);
     while os::front().id != place && !unless() && Instant::now() < until {
-        sleep(Duration::from_millis(20));
+        sleep(moment(20));
     }
 }
 
@@ -638,7 +644,7 @@ fn not_on_a_button(text: &str, cancel: &Cancel) -> Result<(), String> {
     if !text.contains(|c: char| c.is_alphabetic() || c.is_whitespace()) {
         return Ok(());
     }
-    let until = Instant::now() + Duration::from_millis(1500);
+    let until = Instant::now() + moment(1500);
     loop {
         let f = os::focus();
         if f.writing || !PRESSED.contains(&f.role.as_str()) {
@@ -652,7 +658,7 @@ fn not_on_a_button(text: &str, cancel: &Cancel) -> Result<(), String> {
 }
 fn until_ready(cancel: &Cancel, limit: u64, ready: impl Fn(os::Focus) -> bool) {
     let opened = *lock(&OPENED);
-    while !cancel.is_set() && opened.is_some_and(|t| t.elapsed() < Duration::from_millis(limit)) && !ready(os::focus()) {
+    while !cancel.is_set() && opened.is_some_and(|t| t.elapsed() < moment(limit)) && !ready(os::focus()) {
         pause(cancel, 40);
     }
 }
@@ -743,11 +749,11 @@ fn perform(a: &Action, elements: &[Element], cancel: &Cancel, d: &Display, stage
         }
         "wait" => {
             pause(cancel, 150);
-            let until = Instant::now() + Duration::from_millis(650); // a text field with the keyboard: what was waited for is there
+            let until = Instant::now() + moment(650); // a text field with the keyboard: what was waited for is there
             while !cancel.is_set() && Instant::now() < until && !os::focus().writing {
                 pause(cancel, 30);
             }
-            let until = Instant::now() + Duration::from_secs(5);
+            let until = Instant::now() + moment(5000);
             while !cancel.is_set() && Instant::now() < until && os::web_page().is_some_and(|p| p.1 == Some(false)) {
                 pause(cancel, 100);
             }
@@ -1121,7 +1127,7 @@ impl Job<'_> {
                 (!same).then_some("it is not the same any more")
             };
             let mut why = differs();
-            let until = Instant::now() + Duration::from_millis(300); // the window gets the keyboard back from the question
+            let until = Instant::now() + moment(300); // the window gets the keyboard back from the question
             while why.is_some() && !cancel.is_set() && Instant::now() < until {
                 pause(cancel, 50);
                 why = differs();
@@ -1157,7 +1163,7 @@ impl Job<'_> {
         let done = perform(&a, linked.as_deref().unwrap_or(&r.screen.elements), cancel, &r.display, self.stage, bound.as_ref());
         if before.is_some() && done.is_ok() && crate::guard::copies(&a, &step) {
             // the app fills the clipboard a moment later
-            let until = Instant::now() + Duration::from_millis(500);
+            let until = Instant::now() + moment(500);
             while os::copies() == before && !cancel.is_set() && Instant::now() < until {
                 pause(cancel, 20);
             }
@@ -1320,7 +1326,7 @@ impl Job<'_> {
             return;
         }
         let Some(before) = &new.tabs else { return };
-        let until = Instant::now() + Duration::from_millis(400); // a new tab takes a moment
+        let until = Instant::now() + moment(400); // a new tab takes a moment
         loop {
             if let Some(now) = os::tabs()
                 && now.all.len() > before.all.len()
@@ -1347,7 +1353,7 @@ impl Job<'_> {
         let mine = self.wrote.iter().find(|w| os::still_holds(&w.0)).map_or(&[][..], |w| &w.1);
         // the title of a new document, in a field that is plainly not the one from before
         let new = new.and_then(|n| n.field.as_ref()).is_some_and(|f| os::holds(f) == Some(false));
-        let until = Instant::now() + Duration::from_millis(300); // what was typed last may not be there yet
+        let until = Instant::now() + moment(300); // what was typed last may not be there yet
         loop {
             let (foreign, own) = match os::writing() {
                 None => (self.selecting || os::selection().as_deref() != Some(""), false),
@@ -1611,6 +1617,7 @@ pub fn run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stag
 #[cfg(all(test, any(all(target_os = "linux", feature = "pretend"), not(any(windows, target_os = "linux")))))]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
     use crate::action::Plan;
     use crate::ai::Failed;
     use crate::os::{DID, Focus, SHOWS};
@@ -1688,10 +1695,13 @@ mod tests {
     fn window(id: u64, app: &str) -> Front {
         Front { app: app.into(), window: app.into(), id, area: Rect::new(0.0, 0.0, 800.0, 600.0), program: format!("/usr/bin/{}", app.to_lowercase().replace(' ', "-")), dialog: false }
     }
+    /// The pretend computer needs less time than a real one: every wait is so many times shorter. 1 where a test is about time.
+    pub static HASTE: AtomicU64 = AtomicU64::new(1);
     /// One test at a time: the stub computer is global.
     fn computer(labels: &[&str]) -> MutexGuard<'static, ()> {
         static ONE: Mutex<()> = Mutex::new(());
         let one = lock(&ONE);
+        HASTE.store(20, Ordering::Relaxed);
         let elements = labels.iter().map(|l| Element { label: l.to_string(), role: "button".into(), area: Rect::new(10.0, 10.0, 80.0, 20.0), handle: Default::default() }).collect();
         let text = labels.iter().enumerate().map(|(i, l)| format!("{i} button \"{l}\"")).collect::<Vec<_>>().join("\n");
         lock(&SHOWS).replace((window(1, "Files"), Screen { text, elements }, Focus::default()));
@@ -1853,6 +1863,7 @@ mod tests {
         let agent = |no| Test { agent: true, no, ..Default::default() };
         let terminal = || (window(7, "Terminal"), field("", "TextArea"));
         // the yes for ctrl+alt+t, and a terminal that comes slowly or at once: the text waits for no field in it
+        HASTE.store(1, Ordering::Relaxed);
         for (after, warm) in [(400, false), (400, true), (0, true)] {
             lock(&SHOWS).as_mut().map(|s| (s.0, s.2) = (window(1, "Notepad"), Focus::default()));
             lock(&DID).clear();
@@ -1882,6 +1893,7 @@ mod tests {
             assert!(!did().iter().any(|d| d.starts_with("type")) || (after > 0 && !warm), "{after} {warm}: {:?}", did());
             assert_eq!(*lock(&stage.asked), ["press ctrl+alt+t in Notepad"]); // no line break is left that would run it
         }
+        HASTE.store(20, Ordering::Relaxed);
 
         // another window comes while the owner reads the question
         struct Late(Test);
@@ -2554,6 +2566,7 @@ mod tests {
     #[test]
     fn no_words_go_to_a_button() {
         let _one = computer(&[]);
+        HASTE.store(1, Ordering::Relaxed);
         let on = |role: &str| lock(&SHOWS).as_mut().unwrap().2 = Focus { role: role.into(), label: "No".into(), ..Default::default() };
         let run = |text: &str| perform(&Action::new("type", text), &[], &Cancel::default(), &os::display(), &Test::default(), None);
         on("Button");
@@ -2586,6 +2599,7 @@ mod tests {
     #[test]
     fn stop_ends_it_within_a_tenth_of_a_second() {
         let _one = computer(&[]);
+        HASTE.store(1, Ordering::Relaxed);
         let ai = fake("A", |_, act| give(act, &[Action::new("wait", ""), key("a")], true, ""));
         let cancel = Cancel::default();
         std::thread::scope(|s| {
