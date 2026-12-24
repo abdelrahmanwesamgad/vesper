@@ -872,6 +872,11 @@ pub fn links() -> Option<Vec<Element>> {
     .flatten()
 }
 
+/// Only Linux needs to know.
+pub fn chromium_in_front() -> bool {
+    false
+}
+
 /// The address of the web page in front and whether it has finished loading, if the browser tells.
 pub fn web_page() -> Option<(String, Option<bool>)> {
     let h = foreground();

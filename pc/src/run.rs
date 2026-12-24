@@ -294,11 +294,12 @@ fn about_page(command: &str) -> Option<String> {
     Some(low.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 1 && !empty.contains(w)).collect::<Vec<_>>().join(" "))
 }
 
-/// On Linux, Chrome and its relatives show their pages only when Vesper started them (CHROMIUM in os/linux.rs).
-fn hides_its_page(app: &str, elements: usize) -> bool {
-    cfg!(target_os = "linux") && elements == 0 && crate::risk::is_browser(app) && !app.to_lowercase().contains("firefox")
+/// On Linux, Chrome, its relatives and Electron apps show themselves only when Vesper started them (`readable` in os/linux.rs).
+fn hides_itself(app: &str, elements: usize) -> bool {
+    let known = || crate::risk::is_browser(app) && !app.to_lowercase().contains("firefox");
+    cfg!(target_os = "linux") && elements == 0 && (known() || os::chromium_in_front())
 }
-const HIDDEN_PAGE: &str = "HIDDEN PAGE: this browser was started without Vesper and hides its page: nothing in it can be clicked by name. Keys, web addresses and a screenshot still work. If they are not enough, say that the user should close this browser and ask Vesper to open it again.\n";
+const HIDDEN: &str = "HIDDEN: this app was started without Vesper and hides what is in its window: nothing in it can be clicked by name. Keys, web addresses and a screenshot still work. If they are not enough, say that the user should close this app and ask Vesper to open it again.\n";
 
 /// Which of these links is meant: one with exactly this name, else the shortest that holds it as whole words.
 /// A label can hold several names, "Titan | Titan (moon)".
@@ -930,7 +931,7 @@ impl Job<'_> {
             if picture { "attached; its pixels are the x,y of click_xy, label and draw" } else { "none attached" },
             if self.read.is_empty() { "none read".into() } else { self.read[self.read.len().saturating_sub(2)..].join(" // ") },
             on_canvas(self.stage, |c| c.in_words()).unwrap_or_else(|| "nothing".into()),
-            if hides_its_page(&r.place.app, r.screen.elements.len()) { HIDDEN_PAGE } else { "" },
+            if hides_itself(&r.place.app, r.screen.elements.len()) { HIDDEN } else { "" },
             r.screen.text,
         )
     }
@@ -1274,13 +1275,13 @@ mod tests {
     }
 
     #[test]
-    fn the_ai_is_told_when_a_browser_hides_its_page() {
+    fn the_ai_is_told_when_an_app_hides_itself() {
         for (app, labels, told) in [("Google Chrome", vec![], true), ("Google Chrome", vec!["Copy"], false), ("Firefox", vec![], false), ("Files", vec![], false)] {
             let _one = computer(&labels);
             lock(&SHOWS).as_mut().unwrap().0 = window(1, app);
             let ai = fake("A", |_, act| give(act, &[], true, "ok"));
             go("copy it", &ai, &Test::default());
-            assert_eq!(lock(&ai.prompts)[0].contains("HIDDEN PAGE"), told && cfg!(target_os = "linux"), "{app} {labels:?}");
+            assert_eq!(lock(&ai.prompts)[0].contains("HIDDEN: "), told && cfg!(target_os = "linux"), "{app} {labels:?}");
         }
     }
 

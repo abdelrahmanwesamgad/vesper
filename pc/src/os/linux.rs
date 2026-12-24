@@ -914,6 +914,10 @@ fn listing(app: &str, items: Vec<(Item, String)>, window: Option<Rect>, display:
         if i.role == "StaticText" && around.contains(&i.label) {
             continue;
         }
+        // a sign from an icon font, which says nothing: VS Code has one in every button
+        if i.role == "StaticText" && i.label.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c)) {
+            continue;
+        }
         let outside = i.area.is_some_and(|a| a.w < 2.0 || a.h < 2.0 || window.is_some_and(|w| overlap(a, w).is_none()));
         if !i.showing || outside {
             hidden.push(i);
@@ -2047,6 +2051,8 @@ struct Entry {
     wm_class: String,
     /// The program, if it is started without anything of its own: "steam steam://game" is not Steam.
     program: String,
+    /// The whole start line, word by word, without the places for files. Empty if it has quotes or signs of the shell.
+    exec: Vec<String>,
     /// started by a message to the name in `stem`
     dbus: bool,
 }
@@ -2091,6 +2097,7 @@ fn entry(text: &str, languages: &[String], desktops: &[&str], installed: &dyn Fn
         keywords: local("Keywords"),
         wm_class: get("StartupWMClass"),
         program: program.trim_matches('"').into(),
+        exec: if exec.contains(['"', '\'', '\\', '$', '`']) { vec![] } else { exec.split_whitespace().filter(|w| !w.starts_with('%')).map(Into::into).collect() },
         dbus: get("DBusActivatable") == "true",
         ..Entry::default()
     })
@@ -2286,18 +2293,67 @@ fn wait_until(limit: u64, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// These show their pages to accessibility only when they are started with READABLE; the setting of the desktop is not enough.
+/// Browsers made from Chromium, and Electron apps (VS Code, Slack ...), show themselves to accessibility only when they are started
+/// with READABLE; the setting of the desktop is not enough. These are the ones whose start file is a script or a Snap somewhere else.
 #[rustfmt::skip]
 const CHROMIUM: &[&str] = &["google-chrome", "google-chrome-stable", "google-chrome-beta", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable", "brave-browser", "brave-browser-stable", "vivaldi", "vivaldi-stable", "opera", "opera-stable"];
 const READABLE: &str = "--force-renderer-accessibility";
 
-/// The browser the user chose for links, if it is one of CHROMIUM.
+fn inside(folder: PathBuf) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path())
+}
+/// Every program made from Chromium has "chrome_100_percent.pak" or its like in its folder.
+fn has_chromium(folder: PathBuf) -> bool {
+    inside(folder).any(|f| f.to_string_lossy().ends_with("_100_percent.pak"))
+}
+/// Whether this program is made from Chromium.
+fn chromium(program: &str) -> bool {
+    // a Snap is started by a link to snap itself, the program lies in the Snap's own folder
+    if let Some((before, name)) = program.split_once("/snap/bin/") {
+        let root = PathBuf::from(format!("{before}/snap/{}/current", name.split('.').next().unwrap_or(name)));
+        let folders = ["usr/share", "usr/lib", "opt", "opt/brave.com"].into_iter().flat_map(|d| inside(root.join(d)));
+        return folders.chain([root.clone()]).any(has_chromium);
+    }
+    let file = if program.contains('/') {
+        Some(PathBuf::from(program))
+    } else {
+        std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(program)).find(|f| f.is_file()))
+    };
+    let Some(file) = file.and_then(|f| f.canonicalize().ok()) else { return false };
+    // beside it, or one folder up
+    file.ancestors().skip(1).take(2).any(|d| has_chromium(d.into()))
+}
+/// The start line of such an app with READABLE in it.
+fn readable(e: &Entry) -> Option<Vec<&str>> {
+    let first = e.exec.first()?;
+    let line = || e.exec.iter().map(String::as_str);
+    if first.ends_with("flatpak") && e.exec.get(1)? == "run" {
+        let id = line().skip(2).find(|w| !w.starts_with('-'))?;
+        let roots = [PathBuf::from("/var/lib/flatpak"), data_home().join("flatpak")];
+        // the box also hides from the app that somebody wants to read it
+        let start = [&**first, "run", "--env=ACCESSIBILITY_ENABLED=1"];
+        return chromium_flatpak(id, &roots).then(|| start.into_iter().chain(line().skip(2)).chain([READABLE]).collect());
+    }
+    let known = CHROMIUM.contains(&first.rsplit('/').next()?);
+    (known || chromium(first)).then(|| line().chain([READABLE]).collect())
+}
+fn chromium_flatpak(id: &str, roots: &[PathBuf]) -> bool {
+    roots.iter().map(|r| r.join("app").join(id).join("current/active/files")).any(|files| {
+        let folders = ["", "extra", "lib", "share"].into_iter().flat_map(|d| inside(files.join(d)));
+        folders.collect::<Vec<_>>().into_iter().any(has_chromium)
+    })
+}
+/// Whether the app in front is made from Chromium.
+pub fn chromium_in_front() -> bool {
+    x().and_then(active).is_some_and(|w| w.pid != 0 && chromium(&format!("/proc/{}/exe", w.pid)))
+}
+
+/// The browser the user chose for links, if it is one of these: its start line.
 /// shortcut: only the user's own choice in mimeapps.list; without one xdg-open decides, and the page may not be readable.
-fn chromium_for_links() -> Option<&'static str> {
+fn chromium_for_links() -> Option<Vec<&'static str>> {
     let list = std::fs::read_to_string(config().join("mimeapps.list")).ok()?;
     let stem = default_for_links(&list)?;
-    let program = &entries().iter().find(|e| e.stem == stem)?.program;
-    CHROMIUM.contains(&program.as_str()).then_some(program)
+    readable(entries().iter().find(|e| e.stem == stem)?)
 }
 fn default_for_links(list: &str) -> Option<&str> {
     let mut lines = list.lines().skip_while(|l| l.trim() != "[Default Applications]").skip(1).take_while(|l| !l.starts_with('['));
@@ -2307,7 +2363,7 @@ fn default_for_links(list: &str) -> Option<&str> {
 
 /// Many apps are started by a message on the bus. gio sends that too, but it may end before the message is out.
 fn start_app(e: &'static Entry) -> Result<(), String> {
-    if CHROMIUM.contains(&e.program.as_str()) && launch(&e.program, &[READABLE]) {
+    if readable(e).is_some_and(|line| launch(line[0], &line[1..])) {
         return Ok(());
     }
     let gio = || launch("gio", &["launch", &e.path]).then_some(()).ok_or("open_app failed: gio is missing (sudo apt install libglib2.0-bin)".to_string());
@@ -2466,7 +2522,7 @@ pub fn open_url(url: &str) -> Result<String, String> {
     if !web_address(url) {
         return Err("bad url".into());
     }
-    if chromium_for_links().is_some_and(|program| launch(program, &[READABLE, url])) {
+    if chromium_for_links().is_some_and(|line| launch(line[0], &[&line[1..], &[url]].concat())) {
         return Ok(format!("opened {url}"));
     }
     if !launch("xdg-open", &[url]) {
@@ -2985,6 +3041,33 @@ pub fn data_dir() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chromium_apps_get_their_switch() {
+        let dir = std::env::temp_dir().join(format!("vesper-chromium-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let file = dir.join("bin/tool");
+        std::fs::write(&file, "").unwrap();
+        let line = file.to_str().unwrap();
+        let entry = |exec: &str| entry(&format!("[Desktop Entry]\nType=Application\nName=A\nExec={exec}\n"), &[], &[], &|_| true).unwrap();
+        assert_eq!(readable(&entry(&format!("{line} %F"))), None);
+        std::fs::write(dir.join("chrome_100_percent.pak"), "").unwrap();
+        assert_eq!(readable(&entry(&format!("{line} --new %F"))), Some(vec![line, "--new", READABLE]));
+        assert_eq!(readable(&entry("/usr/bin/google-chrome-stable %U")), Some(vec!["/usr/bin/google-chrome-stable", READABLE]));
+        let snap = dir.join("snap/bin/some.tool").to_str().unwrap().to_owned();
+        std::fs::create_dir_all(dir.join("snap/some/current/usr/share/some")).unwrap();
+        assert_eq!(readable(&entry(&snap)), None);
+        std::fs::write(dir.join("snap/some/current/usr/share/some/chrome_100_percent.pak"), "").unwrap();
+        assert_eq!(readable(&entry(&format!("{snap} --own %F"))), Some(vec![&*snap, "--own", READABLE]));
+        let files = dir.join("app/com.some.App/current/active/files/extra");
+        std::fs::create_dir_all(&files).unwrap();
+        assert!(!chromium_flatpak("com.some.App", &[dir.clone()]));
+        std::fs::write(files.join("chrome_100_percent.pak"), "").unwrap();
+        assert!(chromium_flatpak("com.some.App", &[dir.clone()]) && !chromium_flatpak("com.other.App", &[dir.clone()]));
+        assert_eq!(readable(&entry("/usr/bin/flatpak run --command=x com.not.there @@u %U @@")), None);
+        assert_eq!(readable(&entry("sh -c \"google-chrome $HOME\"")), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn program_names() {
