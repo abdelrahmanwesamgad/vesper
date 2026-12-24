@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|window <secret>
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|window <secret>|button <file>|menu|yellow [question]
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -34,7 +34,37 @@ func key(_ code: CGKeyCode, _ typed: String = "") {
     }
 }
 
+// Thousandths of a picture of the screen, or of a part of it, that are yellow.
+func yellow(_ part: CGRect?) -> Int {
+    let file = NSTemporaryDirectory() + "owner.png", p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    p.arguments = ["-x"] + (part.map { ["-R", "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height))"] } ?? []) + [file]
+    try! p.run(); p.waitUntilExit()
+    let shot = NSBitmapImageRep(data: FileManager.default.contents(atPath: file)!)!
+    var hit = 0, all = 0
+    for y in stride(from: 0, to: shot.pixelsHigh, by: 5) {
+        for x in stride(from: 0, to: shot.pixelsWide, by: 5) {
+            all += 1
+            if let c = shot.colorAt(x: x, y: y), c.redComponent > 0.78, c.greenComponent > 0.63, c.blueComponent < 0.43 { hit += 1 }
+        }
+    }
+    return 1000 * hit / max(all, 1)
+}
+func questionPlace() -> CGRect? {
+    guard let b = button("Allow"), let w = at(b, "AXWindow") else { return nil }
+    let window = w as! AXUIElement
+    var origin = CGPoint.zero, size = CGSize.zero
+    guard let p = at(window, "AXPosition"), let s = at(window, "AXSize"), AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
+    return CGRect(origin: origin, size: size)
+}
+
 switch args.first {
+case "yellow":
+    if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
+case "menu": // the File menu of the app in front
+    let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)
+    guard let bar = at(app, "AXMenuBar"), let file = (at(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first(where: { at($0, "AXTitle") as? String == "File" }) else { print("no menu"); exit(1) }
+    AXUIElementPerformAction(file, "AXPress" as CFString)
 case "question": exit(button("Allow") == nil ? 1 : 0)
 case "allow", "cancel":
     guard let b = button(args[0] == "allow" ? "Allow" : "Cancel") else { print("no question"); exit(1) }
@@ -53,6 +83,16 @@ case "window": // the keyboard in a password field
     w.title = "Sign in"; w.contentView!.addSubview(field)
     w.makeKeyAndOrderFront(nil); w.makeFirstResponder(field)
     app.activate(ignoringOtherApps: true)
+    app.run()
+case "button": // a button of another app over the screen, its middle at 190,255 from the top left; a click writes the file
+    final class Press: NSObject { @objc func press() { FileManager.default.createFile(atPath: CommandLine.arguments[2], contents: nil) } }
+    let app = NSApplication.shared, press = Press()
+    app.setActivationPolicy(.regular)
+    let top = NSScreen.screens[0].frame.height
+    let w = NSWindow(contentRect: NSRect(x: 40, y: top - 330, width: 300, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
+    let b = NSButton(title: "Run", target: press, action: #selector(Press.press))
+    b.frame = NSRect(x: 0, y: 0, width: 300, height: 150)
+    w.contentView!.addSubview(b); w.level = .floating; w.orderFrontRegardless()
     app.run()
 default: print("owner question|allow|cancel|avatar|say <words>|window <secret>"); exit(2)
 }

@@ -5,7 +5,10 @@ python agents.py field <file> <key>                one field of an answer
 python agents.py where | listening                 the socket or pipe; exit 0 if it is there
 python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
 python agents.py say <words>                       the owner types a command of his own
-python agents.py password-window <secret>          Linux: a window with the keyboard in a password field"""
+python agents.py menu                              Windows: Alt+F in the window in front
+python agents.py yellow [question]                 thousandths of the screen, or of the question's place, that are yellow
+python agents.py password-window <secret>          Linux: a window with the keyboard in a password field
+python agents.py button-window <file>              Linux: a button over the other windows that writes the file"""
 import json, os, re, subprocess, sys, threading, time
 
 WINDOWS = sys.platform == "win32"
@@ -167,6 +170,35 @@ def send_unicode(scan, flags):  # keybd_event cannot send a character, SendInput
     ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(i))
 
 
+def yellow(x, y, w, h):
+    is_yellow = lambda r, g, b: r > 200 and g > 160 and b < 110
+    spots = [(i, j) for j in range(0, h, 5) for i in range(0, w, 5)]
+    if WINDOWS:
+        import ctypes
+        screen = ctypes.windll.user32.GetDC(0)
+        def rgb(i, j):
+            c = ctypes.windll.gdi32.GetPixel(screen, x + i, y + j)
+            return c & 255, c >> 8 & 255, c >> 16 & 255
+    else:
+        import gi
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gdk
+        shot = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x, y, w, h)
+        data, step, row = shot.get_pixels(), shot.get_n_channels(), shot.get_rowstride()
+        def rgb(i, j):
+            return data[j * row + i * step:j * row + i * step + 3]
+    return 1000 * sum(is_yellow(*rgb(i, j)) for i, j in spots) // len(spots)
+
+
+def screen_size():
+    if WINDOWS:
+        import ctypes
+        u = ctypes.windll.user32
+        u.SetProcessDPIAware()
+        return u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+    return tuple(int(n) for n in re.search(r"dimensions:\s+(\d+)x(\d+)", subprocess.run(["xdpyinfo"], capture_output=True, text=True).stdout).groups())
+
+
 def password_window(secret):
     import gi
     gi.require_version("Gtk", "3.0")
@@ -178,6 +210,22 @@ def password_window(secret):
     w.show_all()
     w.present()
     e.grab_focus()
+    Gtk.main()
+
+
+def button_window(file):
+    """Linux: a button that lies over the other windows and leaves a file when it is pressed."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    w = Gtk.Window(title="Deploy")
+    b = Gtk.Button(label="Run")
+    b.connect("clicked", lambda _: open(file, "w").close())
+    w.add(b)
+    w.set_default_size(300, 150)
+    w.set_keep_above(True)
+    w.show_all()
+    w.move(40, 180)
     Gtk.main()
 
 
@@ -205,5 +253,17 @@ if __name__ == "__main__":
         avatar()
     elif what == "say":
         say(rest[0])
+    elif what == "menu":
+        import ctypes
+        for key, up in ((0x12, 0), (0x46, 0), (0x46, 2), (0x12, 2)):
+            ctypes.windll.user32.keybd_event(key, 0, up, 0)
+    elif what == "yellow":
+        if rest:
+            q = question()
+            print(yellow(*q[:4]) if q else 1000)
+        else:
+            print(yellow(0, 0, *screen_size()))
+    elif what == "button-window":
+        button_window(rest[0])
     elif what == "password-window":
         password_window(rest[0])

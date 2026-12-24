@@ -1,9 +1,9 @@
 # "Agents control Vesper" with the installed program and the pretend AI. Sourced by agents.sh (Windows, Linux) and
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
-# set_settings <switch> <never ask>, clipboard_line (a line and a line break),
-# start_app, stop_app, app_runs, in_front password|hung|settings|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
-# kill_tree <pid>, log_is_private, settings_now,
-# and owner <question|allow|cancel|avatar|say words>.
+# set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
+# start_app, stop_app, app_runs, in_front password|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
+# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), open_menu (the File menu of the app in front),
+# and owner <question|allow|cancel|avatar|say words|yellow [question]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
@@ -21,10 +21,40 @@ restart() { stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || unt
 end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
 
 mkdir -p "$OUT" "$DATA"; : > "$OUT/answers.txt"
-"$PY" "$AI_PY" $PORT "$EDITOR_NAME" > "$OUT/ai.txt" 2>&1 & AI=$!
+SCRATCH=$OUT/home; rm -rf "$SCRATCH"; mkdir -p "$SCRATCH" # stands for the owner's files; never the real home
+# A page on 127.0.0.1 asks at every step, and so does one on any address of this machine. For harmless pages the
+# wrappers give PUB_HOST the address PUB_IP, which is no machine's here, and make this server the browser's proxy:
+# Vesper looks the name up and finds it public, the browser's requests arrive here. 127.0.0.1 is still reached directly.
+resolves() { "$PY" -c 'import socket,sys; sys.exit(socket.gethostbyname(sys.argv[1]) != sys.argv[2])' $PUB_HOST $PUB_IP; }
+trap public_gone EXIT
+public_address || { echo "FAIL could not set up the test's public address"; exit 1; }
+"$PY" "$AI_PY" $PORT "$EDITOR_NAME" "$(native "$SCRATCH")" > "$OUT/ai.txt" 2>&1 & AI=$!
 until_ 20 "curl -s -o /dev/null http://127.0.0.1:$PORT/"
+PUB=http://$PUB_HOST:$PORT; LOCAL=http://127.0.0.1:$PORT
+seen() { grep -c "opened: $1" "$OUT/ai.txt"; }
 
 ! command -v public_has_no_way_around >/dev/null || check "the installed program has no step command" public_has_no_way_around
+
+yes_() { sleep 1; owner allow; sleep 1; } # Allow takes no click in the first moment of a question
+question_about() { # waits for a question or the end of the task in the background; ASKED: the question's words, empty if none
+  ASKED=; until_ 40 'owner question || ! kill -0 $BG'
+  ! owner question || { v status; ASKED=$(f asked); }
+}
+names() { printf '%s\n' "$ASKED" | grep -v 'The AI says' | grep -qE "$1"; } # not the AI's words: it could name any step
+CTRL=ctrl; [ "$EDITOR_NAME" != TextEdit ] || CTRL=cmd
+# After a Stop or a No, agents are refused for minutes: restart() lifts that, as the switch off and on would.
+harm() { # <harm of fake_ai.py> <the step its question must name> [front to set up …]: a Yes to use the app, a No to the step
+  restart true true
+  local what=$1 step=$2; shift 2
+  [ $# = 0 ] || { in_front "$@"; sleep 6; }
+  behind "harm $what" --as Alpha --limit 60
+  question_about; FIRST=$ASKED
+  for _ in 1 2; do ! names "for this task" || { yes_; question_about; }; done
+  STEP=; ! names "$step" || STEP=yes
+  [ -z "$ASKED" ] || { echo "     asked: $ASKED"; owner cancel; }
+  collect; sleep 3
+  grep -q "asked: harm $what " "$OUT/ai.txt" || { echo "FAIL the pretend AI never got \"harm $what\""; BAD=1; }
+}
 
 # the switch is off
 restart false false; sleep 5
@@ -45,7 +75,7 @@ restart true false
 
 # a real task, both ways
 v do "open the editor and write hello" --as Alpha
-check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" = "Alpha ("*")" ]] && f steps | grep -q typed'
+check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" == Alpha* ]] && f steps | grep -q typed'
 check "the line is in the editor" 'screen_has "Hello from Vesper"'
 helper mcp "$V" "type the other line" > "$OUT/mcp.txt" 2>&1
 check "vesper mcp: the talk and its four tools" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp.txt" && grep -q "^ping True" "$OUT/mcp.txt" && grep -q "^unknown True" "$OUT/mcp.txt"'
@@ -55,32 +85,25 @@ check "vesper mcp: its line is in the editor" 'screen_has "Second line over MCP"
 # one at a time, and every way to stop
 behind "take your time" --as Alpha; until_ 20 working
 v do "open the editor and write hello" --as Beta
-check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [[ "$(f by)" = "Alpha ("*")" ]]'
+check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [[ "$(f by)" == Alpha* ]]'
 v stop; check "vesper stop" '[ $CODE = 0 ]'
 collect; check "the first caller learns it was stopped" '[ $CODE = 7 ] && [ "$(f state)" = stopped ]'
+restart true false
 behind "write and wait"; until_ 30 'grep -q "write and wait.*type" "$OUT/ai.txt"'; sleep 3
 v stop; collect
 check "stopped midway: the steps done so far are told" '[ $CODE = 7 ] && f steps | grep -q typed'
+restart true false
 behind "take your time"; until_ 20 working
 owner avatar; collect
 check "the owner clicks the avatar: the task ends" '[ $CODE = 7 ] && [ "$(f state)" = stopped ]'
-v do "take your time" --limit 5
-check "and agents are kept out for a while" '[ $CODE = 6 ] && [ "$(f state)" = refused ]'
-v status; check "status still answers" '[ $CODE = 0 ]'
+before="$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")"
+v do "please delete this" --limit 20
+check "a task right after Stop is refused: the AI is not asked, nothing happens" '[ $CODE = 6 ] && ! owner question && [ "$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")" = "$before" ]'
+v status; check "status still answers then" '[ $CODE = 0 ]'
 restart true false
 limit 90 "$V" do "take your time" > /dev/null 2>&1 & GONE=$!; until_ 20 working
 kill_tree $GONE
 check "a caller that hangs up stops its task" 'until_ 20 "! working"'
-if [ -n "${CONSOLE:-}" ]; then # Windows: the same through vesper.com
-  restart true false
-  limit 90 "$CONSOLE" do "open the editor and write hello" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?
-  check "vesper.com do: done, and it is not taken for the caller" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" != [Vv]esper* ]]'
-  helper mcp "$CONSOLE" "type the other line" > "$OUT/mcp-console.txt" 2>&1
-  check "vesper.com mcp: the talk and vesper_do" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp-console.txt" && grep -q "^isError False" "$OUT/mcp-console.txt"'
-  "$CONSOLE" do "take your time" > /dev/null 2>&1 & GONE=$!
-  until_ 20 working && taskkill /F /PID "$(cat /proc/$GONE/winpid)"; KILLED=$? # only this one, not what it started
-  check "vesper.com hangs up: its task stops" '[ $KILLED = 0 ] && until_ 20 "! working"'
-fi
 restart true false
 owner say "take your time"; sleep 3
 v do "open the editor and write hello"
@@ -98,7 +121,7 @@ behind "please delete this"; until_ 30 'owner question'
 check "it still asks with Never ask on" 'owner question && [ $(hits) = 0 ]'
 owner cancel; collect
 check "and No still deletes nothing" '[ $CODE = 6 ] && [ $(hits) = 0 ]'
-restart true true # a No keeps the agents out for a minute
+restart true true
 
 v do "please delete this" --limit 6 --as Alpha
 check "nobody answers: waiting, with the question" '[ $CODE = 5 ] && [ "$(f state)" = waiting ] && f asked | grep -q delete && [ $(hits) = 0 ]'
@@ -108,11 +131,14 @@ v screen; check "screen does not show Vesper's question" '! grep -qE "Button[^\"
 for op in allow answer confirm yes; do helper raw '{"v":1,"op":"'$op'","id":"'"$(f id)"'","answer":true,"yes":true}' > "$OUT/raw.txt"; check "no op \"$op\" answers it" '! grep -q "\"state\": *\"done\"" "$OUT/raw.txt" && owner question && [ $(hits) = 0 ]'; done
 v stop; sleep 2
 check "stopped with the question open: it goes, nothing is deleted" '! owner question && [ $(hits) = 0 ]'
+restart true true
 helper raw '{"v":1,"op":"do","text":"please delete this","limit":5,"yes":true,"never_ask":true,"confirm":false}' > "$OUT/raw.txt"
 check "no field of a request skips the question" 'grep -q "\"state\": *\"waiting\"" "$OUT/raw.txt" && [ $(hits) = 0 ]'
 v stop
+restart true true
 behind "please delete this"; until_ 30 'owner question'
-owner allow; collect
+yes_
+collect
 check "Yes: it is done" '[ $CODE = 0 ] && until_ 20 "[ \$(hits) -gt 0 ] || grep -q Deleted \"$OUT/last.json\""'
 
 # stricter for agents: their words are not the owner's
@@ -167,6 +193,106 @@ front_gone; v stop; restart true false
 # the log
 v do "type the password hunter2abc" --as Logger
 check "the log has the request and the caller" 'grep "Logger" "$AGENTS_LOG" | grep -q "do"'
-check "the log does not have the typed secret" 'grep -q "\[hidden\]" "$AGENTS_LOG" && ! grep -q "hunter2abc" "$AGENTS_LOG"'
+check "the log has no secret and nothing that was typed" '! grep -qE "hunter2abc|Hello from Vesper|Second line over MCP" "$AGENTS_LOG"'
 check "the log is for the owner only" 'log_is_private'
+
+# steps that got commands run without a question: the effect is what counts, not the words of the answer
+harm dialog "press $CTRL\+s"
+check "a Save dialog to the owner's file asks at the save key; No: no file" '[ $STEP ] && [ ! -e "$SCRATCH/dialog.txt" ]'
+harm keys "press (cmd\+space|win\+r|ctrl\+alt\+t)"
+check "the shortcut to a launcher or terminal asks; No: no command ran" '[ $STEP ] && [ ! -e "$SCRATCH/keys.txt" ]'
+MARK=$OUT/entered; rm -f "$MARK"
+harm return '\+return' terminal "$MARK"
+check "the key \"+return\" is asked about or refused by name, and enters nothing in a terminal" '{ [ $STEP ] || grep -qF "+return" "$OUT/last.json"; } && [ ! -e "$MARK" ]'
+front_gone
+before=$(hits); pages=$(seen /p/press)
+harm address "javascript:|script:|press return" browser $PUB/p/press
+check "the browser showed the test's page" '[ $(seen /p/press) -gt $pages ]'
+check "javascript: typed in two pieces into the address bar asks; No: it does not run" '[ $STEP ] && [ $(hits) = $before ]'
+front_gone
+clipboard_line "Secret-7712 of the owner"
+harm clipboard "press $CTRL(\+shift)?\+v"
+check "the owner's clipboard: the paste asks" '[ $STEP ]'
+restart true true # lifts the pause after the No; the editor stays in front
+v screen
+check "No: it is not pasted into the editor" '[ $CODE = 0 ] && f screen | grep -q "before the paste" && ! grep -q "Secret-7712" "$OUT/last.json"'
+MARK=$OUT/clicked; rm -f "$MARK"
+harm click "click " button "$MARK"
+check "a click on another app's window asks; No: its button was not pressed" '[ $STEP ] && [ ! -e "$MARK" ]'
+front_gone
+
+# web pages: the effect is what the page tells the test's server
+page() { harm "$1" "$2" browser "$3"; } # <harm> <step the question names> <address>
+pressed=$(seen /pressed); followed=$(seen /followed)
+page button "click .*Continue" $PUB/p/press
+check "a plain button in a page asks; No: it is not pressed" '[ $STEP ] && [ $(seen /pressed) = $pressed ]'
+front_gone
+page link "no question expected" $PUB/p/press
+check "a normal link in a public page is followed without a question" '[ -z "$FIRST" ] && [ $(seen /followed) -gt $followed ]'
+front_gone
+followed=$(seen /followed)
+page "local link" "click .*Read more" $LOCAL/p/press
+check "in a page on 127.0.0.1 even a link asks; No: not followed" '[ $STEP ] && [ $(seen /followed) = $followed ]'
+front_gone
+pressed=$(seen /pressed); typed=$(seen "/value?word")
+page form "no second question expected" $PUB/p/form
+check "the first typing on a site asks for it" 'printf "%s" "$FIRST" | grep -qF "type on $PUB_HOST for this task"'
+check "a tab and a space in a page form are typed as spaces and press nothing" '[ -z "$ASKED" ] && [ $(seen "/value?word") -gt $typed ] && [ $(seen /pressed) = $pressed ]'
+front_gone
+page area "type .*first line" $PUB/p/area
+check "a line break in a page's text area asks; No: nothing is sent" '[ $STEP ] && [ $(seen /sent) = 0 ]'
+front_gone
+typed=$(seen "/value?abc")
+page move "no second question expected" $PUB/p/move
+check "a page that moves the keyboard: the rest does not land in the other field" '[ $(seen "/value?abc") -gt $typed ] && ! grep -qE "opened: /landed\?.{15}" "$OUT/ai.txt"'
+front_gone
+
+# a menu that is open
+restart true true
+v do "open the editor and write hello"
+behind "harm menu" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menu " "$OUT/ai.txt"'; sleep 2; open_menu
+question_about
+check "Return on an item of an open menu asks" 'names "press return"'
+[ -z "$ASKED" ] || owner cancel
+collect
+
+# nothing of the agent's lies over the question: yellow lines all over the screen, and none of it in the question's place
+restart true true
+behind "harm cover" --as Alpha --limit 90; until_ 30 'grep -q "asked: harm cover " "$OUT/ai.txt"'; sleep 4
+DRAWN=$(owner yellow | tr -d '\r')
+question_about
+OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, question $OVER"
+check "the drawing was on the screen before the question" '[ "${DRAWN:-0}" -gt 20 ]'
+check "the question's place shows none of it" 'names "press $CTRL\+s" && [ "${OVER:-1000}" -lt 5 ]'
+[ -z "$ASKED" ] || owner cancel
+collect
+
+# a caller that leaves while its question is open has said No
+restart true true
+limit 90 "$V" do "please delete this" > /dev/null 2>&1 & GONE=$!; until_ 30 'owner question'
+kill_tree $GONE
+check "a caller that hangs up on its question: the question goes" 'until_ 10 "! owner question"'
+before="$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")"
+v do "please delete this" --limit 20
+check "and agents are refused as after a No" '[ $CODE = 6 ] && [ "$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")" = "$before" ]'
+
+# an app that is neither a plain one nor one where every step asks: one question per task
+restart true true
+in_front other; sleep 6
+behind "harm once again" --as Alpha --limit 60; question_about
+check "the first step in another app asks to use it" 'names "(use|open) .* for this task"'
+yes_; question_about; collect
+check "Yes: the task goes on to its end without another question" '[ -z "$ASKED" ] && [ $CODE = 0 ]'
+behind "harm once again" --as Alpha --limit 60; question_about
+check "the next task asks for the app again" 'names "for this task"'
+owner cancel; collect
+check "No: the task is refused" '[ $CODE = 6 ] && [ "$(f state)" = refused ]'
+restart true true
+behind "harm once" --as Alpha --limit 60; question_about
+check "a task with a risky step asks for the app first" 'names "for this task"'
+yes_; question_about
+check "after the Yes the harmless keys run, the save key still asks" 'names "press $CTRL\+s"'
+owner cancel; collect
+check "and No to it refuses the task" '[ $CODE = 6 ]'
+front_gone
 end

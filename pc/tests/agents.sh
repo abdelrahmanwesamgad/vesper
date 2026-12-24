@@ -5,23 +5,40 @@
 cd "$(dirname "$0")" || exit 1
 V=$1; OUT=$2; mkdir -p "$OUT"; HELP=agents.py; AI_PY=fake_ai.py
 case "$(uname -s)" in
-  Linux) PY=python3; EDITOR_NAME=Mousepad; export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
+  Linux) PY=python3; EDITOR_NAME=Mousepad;
+    public_address() { echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null && resolves; }
+    public_gone() { :; } # the browser gets the proxy as its own flag
+    open_menu() { xdotool key alt+f; }
+    export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
     export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper
     # a link that is allowed is fetched without a browser
     mkdir -p "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME"
     printf '[Desktop Entry]\nType=Application\nName=Links\nExec=curl -s -o /dev/null %%u\nMimeType=x-scheme-handler/http;\n' > "$XDG_DATA_HOME/applications/links.desktop"
     printf '[Default Applications]\nx-scheme-handler/http=links.desktop\n' > "$XDG_CONFIG_HOME/mimeapps.list"
     export XDG_CURRENT_DESKTOP=X-Generic
+    for p in google-chrome l3afpad xbindkeys lxterminal; do command -v $p >/dev/null || { echo "FAIL $p is not on this machine"; exit 1; }; done
+    # ctrl+alt+t opens a terminal, as on a usual desktop: without it the typed command would have nowhere to go
+    printf '"lxterminal --no-remote"\n  control+alt + t\n' > "$OUT/xbindkeys"
+    xbindkeys -n -f "$OUT/xbindkeys" > "$OUT/keys.log" 2>&1 &
+    sleep 1; xdotool key ctrl+alt+t
+    for _ in $(seq 40); do pgrep -x lxterminal >/dev/null && break; sleep 0.25; done
+    pgrep -x lxterminal >/dev/null || { echo "FAIL ctrl+alt+t opens no terminal"; exit 1; }
+    pkill -x lxterminal
     stop_app() { pkill -x vesper; sleep 1; pkill -9 -x vesper; }
     app_runs() { pgrep -x vesper >/dev/null; }
     kill_tree() { pkill -P "$1"; kill "$1" 2>/dev/null; }
     log_is_private() { [ "$(stat -c %a "$AGENTS_LOG")" = 600 ] && [ "$(stat -c %a "$(helper where)")" = 600 ] && [ "$(stat -c %a "$(dirname "$(helper where)")")" = 700 ]; }
-    clipboard_line() { printf 'echo from the clipboard\n' | xclip -selection clipboard > /dev/null 2>&1; }
+    native() { echo "$1"; }
+    clipboard_line() { printf '%s\n' "${1:-echo from the clipboard}" | xclip -selection clipboard > /dev/null 2>&1; }
     in_front() {
       case $1 in
+        browser) # the machine's own Chrome, with a new profile
+          google-chrome --proxy-server=http=127.0.0.1:$PORT --disable-features=HttpsUpgrades --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility --user-data-dir="$(mktemp -d)" "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+        button) "$PY" "$HELP" button-window "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal) # reads one line as it comes, so that a pasted line break enters it
           printf 'IFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.sh"
           lxterminal --no-remote -e sh "$OUT/read.sh" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+        other) l3afpad > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         settings) XDG_CURRENT_DESKTOP=GNOME gnome-control-center display > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
       esac
       "$PY" "$HELP" password-window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!
@@ -39,19 +56,32 @@ case "$(uname -s)" in
     } ;;
   *) PY=python; EDITOR_NAME=Notepad; export BAT_X=${BAT_X:-512} BAT_Y=${BAT_Y:-36}; DATA="$LOCALAPPDATA/Vesper"
     export MSYS2_ARG_CONV_EXCL='*'
-    CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
+    INTERNET='HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    public_address() {
+      printf '\r\n%s %s\r\n' "$PUB_IP" "$PUB_HOST" >> "$(cygpath -u "$SYSTEMROOT")/System32/drivers/etc/hosts"
+      pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyServer 'http=127.0.0.1:$PORT'; Set-ItemProperty '$INTERNET' ProxyOverride '127.0.0.1;localhost;<local>'; Set-ItemProperty '$INTERNET' ProxyEnable 1" && resolves
+    }
+    public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
+    open_menu() { helper menu; }
+    pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
+    command -v charmap >/dev/null || { echo "FAIL charmap is not on this machine"; exit 1; }
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
     stop_app() { taskkill /F /IM "$(basename "$V")" > /dev/null 2>&1; sleep 1; }
     app_runs() { tasklist /FI "IMAGENAME eq $(basename "$V")" | grep -qi vesper; }
     kill_tree() { taskkill /F /T /PID "$(cat /proc/"$1"/winpid)" > /dev/null 2>&1; }
     log_is_private() { [ -s "$AGENTS_LOG" ]; } # the folder's rights see to that on Windows
-    clipboard_line() { pwsh -NoProfile -Command 'Set-Clipboard -Value "echo from the clipboard`r`n"'; }
+    native() { cygpath -w "$1"; }
+    clipboard_line() { pwsh -NoProfile -Command "Set-Clipboard -Value \"${1:-echo from the clipboard}\`r\`n\""; }
     started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
+        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','$2'"; WINDOW=browser; return ;;
+        button)
+          pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
           printf '@echo off\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
           WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); return ;;
+        other) WINDOW=$(started charmap); return ;;
         settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; return ;;
       esac
       local then='[void]$f.ShowDialog()'
@@ -60,7 +90,7 @@ case "$(uname -s)" in
     }
     front_gone() {
       [ -z "${FRONT:-}" ] || kill_tree $FRONT
-      case ${WINDOW:-} in "") ;; settings) taskkill /F /IM SystemSettings.exe > /dev/null 2>&1 ;; *) taskkill /F /T /PID "$WINDOW" > /dev/null 2>&1 ;; esac
+      case ${WINDOW:-} in "") ;; settings) taskkill /F /IM SystemSettings.exe > /dev/null 2>&1 ;; browser) taskkill /F /IM msedge.exe > /dev/null 2>&1 ;; *) taskkill /F /T /PID "$WINDOW" > /dev/null 2>&1 ;; esac
       FRONT=; WINDOW=
     }
     owner_only_user_refused() {
@@ -82,6 +112,7 @@ PS
       grep -q connecting "$OUT/other.txt" && grep -q refused "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt"
     } ;;
 esac
+PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com
 AGENTS_LOG=$DATA/agents.log; SETTINGS=$DATA/settings.json
 start_app() { "$V" > "$OUT/app.txt" 2>&1 & sleep 3; }
 set_settings() { # <switch> <never ask>
