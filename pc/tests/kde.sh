@@ -90,6 +90,9 @@ kwin /Layouts KeyboardLayouts.setLayout 2 > /dev/null
 step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"a ^ b, `c` < d"}'; step '{"kind":"key","text":"ctrl+s"}'; sleep 2; cp "$OUT/note.txt" "$OUT/note-3.txt"
 kwin /Layouts KeyboardLayouts.getLayout > "$OUT/german.txt"; kwin /Layouts KeyboardLayouts.setLayout 0 > /dev/null
 check "a sign that a German keyboard does not have leaves that keyboard on" 'grep -qxF "a ^ b, \`c\` < d" "$OUT/note-3.txt" && grep -q "uint32 2" "$OUT/german.txt"'
+# Qt shows nobody the menu of a text field: Vesper takes it for open all the time, and what agents type asks
+menu_is() { step "{\"kind\":\"key\",\"text\":\"$1\"}"; sleep 1; "$T" menu > "$OUT/menu.txt" 2>&1; echo "after $1: $(cat "$OUT/menu.txt")" >> "$OUT/look.txt"; grep -qx "menu open: $2" "$OUT/menu.txt"; }
+check "never takes an open menu for a closed one" 'menu_is shift+f10 true && menu_is esc true'
 printf 'what was there' | wl-copy
 konsole -e bash -c "cat > '$OUT/typed.txt'" > "$OUT/konsole.txt" 2>&1 & sleep 5; look konsole
 screen terminal

@@ -143,6 +143,31 @@ fn sees_an_open_menu() {
     press("esc").unwrap();
 }
 
+/// What Wayland has instead of the windows of X11. These apps show the same of themselves on both.
+#[test]
+#[ignore]
+fn an_app_tells_of_its_open_menu() {
+    let told = || ask(2000, async |conn| menu_shown(conn, &front_top(conn).await?).await);
+    open("Calculator");
+    press("esc").unwrap();
+    assert!(wait_until(3000, || told() == Some(false)), "GTK 4 says that none is open: {:?}", told());
+    press("f10").unwrap();
+    assert!(wait_until(3000, || told() == Some(true)), "GTK 4: {:?}", told());
+    press("esc").unwrap();
+    assert!(wait_until(3000, || told() == Some(false)), "GTK 4, closed again: {:?}", told());
+    open("Mousepad");
+    assert_eq!(told(), None, "GTK 3 is not believed");
+    press("alt+f").unwrap();
+    assert!(wait_until(3000, || told() == Some(true)), "GTK 3: {:?}", told());
+    press("esc").unwrap();
+    press("esc").unwrap();
+    // the menu of the text field, as the note at menu_shown says
+    press("shift+f10").unwrap();
+    sleep(ms(700));
+    println!("GTK 3 of the menu of its text field: {:?}", told());
+    press("esc").unwrap();
+}
+
 #[test]
 #[ignore]
 fn clicks_a_button_in_gtk4() {

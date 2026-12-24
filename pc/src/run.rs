@@ -1207,7 +1207,11 @@ impl Job<'_> {
             Err(note) => (false, note),
         };
         self.history.push(one_line(&if ok { note.clone() } else { format!("FAILED: {note}") }));
-        self.stage.status(&if agent && ok && a.kind == "type" { format!("typed {} characters", a.text.chars().count()) } else { note.clone() });
+        self.stage.status(&match (agent, ok) {
+            (true, true) if a.kind == "type" => format!("typed {} characters", a.text.chars().count()),
+            (true, false) => outward(&note),
+            _ => note.clone(),
+        });
         if !ok {
             r.failed = Some(note); // the rest of the batch was planned for a screen that did not happen
         }
@@ -1579,7 +1583,7 @@ impl Job<'_> {
                 if !said_more() {
                     failures += 1; // a correction is no failure
                 }
-                let why = failed.split("; there is:").next().unwrap_or("").to_string();
+                let why = if agent { outward(&failed) } else { failed.split("; there is:").next().unwrap_or("").to_string() };
                 if failures >= 2 {
                     return Err(format!("I couldn't do that: {why}."));
                 }
@@ -1612,6 +1616,30 @@ fn run_with(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Sta
     let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
     let say = |reply: String| crate::instant::in_language(command, &reply);
     job.run(command, planners).map(say).map_err(say)
+}
+
+/// Why a step failed, for the program that asked: Vesper's own words only. The reasons for the AI hold names from the menu, the
+/// page and the field, and a failed step was never asked about.
+fn outward(why: &str) -> String {
+    const REASONS: [(&str, &str); 12] = [
+        ("nothing typed: the keyboard is on ", "nothing typed: the keyboard is not in a text field"),
+        ("but the app has not answered yet", "the app has not answered yet, it may have opened a dialog"),
+        ("could not choose ", "that menu item could not be chosen"),
+        ("the menu changed, it is ", "the menu changed"),
+        ("is greyed out now", "that menu item is greyed out now"),
+        ("is no menu that can be looked into", "that menu cannot be looked into"),
+        ("is a menu", "that is a menu, not an item of one"),
+        ("no link named ", "there is no such link on this page"),
+        ("could not click ", "it could not be clicked"),
+        ("could not select ", "it could not be selected"),
+        (" covers ", "something else covers it"),
+        ("no “", "there is no such menu item"),
+    ];
+    match REASONS.iter().find(|(inside, _)| why.contains(inside)) {
+        Some((_, said)) => (*said).into(),
+        None if why.contains('“') => "it was not possible".into(),
+        None => why.into(),
+    }
 }
 
 /// The answer for the user, "…" for talk that was not meant for Vesper, "" when `gate` was dropped. Err: it did not work, and why.
@@ -2377,14 +2405,54 @@ mod tests {
         assert_eq!(probe(true, false, "Edit > Undo"), (vec![], vec![]), "nothing is pressed or asked");
         assert_eq!(probe(false, false, "Edit > P"), (vec![], vec!["menu Edit > Paste…".into()]), "the owner's");
         // "Done." does not hide it
-        for (agent, ends) in [(true, "Done. One step did not work: "), (false, "Done.")] {
+        for (agent, ends) in [(true, "Done. One step did not work: there is no such menu item."), (false, "Done.")] {
             let ai = fake("A", move |n, act| if n == 0 { give(act, &menu("Edit > Undo"), true, "Done.") } else { give(act, &[], true, "Done.") });
             let said = go("x", &ai, &Test { agent, ..Default::default() });
-            assert!(said.starts_with(ends) && (agent == said.contains("Undo")) && !said.contains("there is:"), "{said}");
+            assert_eq!(said, ends);
         }
         // another item has the place when it is pressed
         assert_eq!(os::menu("Edit > P", os::Menu::Exactly).unwrap_err(), "the menu changed, it is “Edit > Paste…” now");
         assert_eq!(os::menu("Edit > Paste…", os::Menu::Exactly).unwrap(), "menu Edit > Paste…");
+    }
+
+    #[test]
+    fn why_it_failed_holds_nothing_of_the_screen() {
+        let _one = computer(&["PRIVATE” is a menu"]);
+        // every kind of reason with a name in it that Vesper read, some of them written by a page
+        for name in ["PRIVATE", "PRIVATE” PRIVATE", "PRIVATE is on no screen", "“PRIVATE", "a covers PRIVATE; there is: PRIVATE"] {
+            for why in [
+                format!("nothing typed: the keyboard is on the Button “{name}”, not in a text field"),
+                format!("no “x” in {name}; there is: {name}, {name}"),
+                format!("“{name}” is a menu with: {name}"),
+                format!("“{name}” is greyed out now"),
+                format!("“{name}” is no menu that can be looked into"),
+                format!("could not choose {name}"),
+                format!("chose {name}, but the app has not answered yet: it may have opened a dialog, look at SCREEN before going on"),
+                format!("the menu changed, it is “{name}” now"),
+                format!("could not click {name}: nothing says where it is, make the window as large as the screen first"),
+                format!("could not select {name}"),
+                format!("“{name}” covers {name}"),
+                format!("something new with “{name}”"),
+            ] {
+                let said = outward(&why);
+                assert!(!said.is_empty() && !said.contains("PRIVATE"), "{why}: {said}");
+            }
+        }
+        assert_eq!(outward(ANOTHER_WINDOW), ANOTHER_WINDOW);
+        // in the answer, once and after a second failure, and in the steps
+        *lock(&os::MENU) = Some(["Edit > Paste…", "Edit > PRIVATE", "Tools > Word Count"]);
+        lock(&SHOWS).as_mut().unwrap().2 = Focus { role: "Button".into(), label: "PRIVATE".into(), ..Default::default() };
+        for step in [Action::new("menu", "Edit > Undo"), Action::new("type", "hello")] {
+            for fails in [1, 2] {
+                let step = step.clone();
+                let ai = fake("A", move |n, act| if n < fails { give(act, std::slice::from_ref(&step), true, "") } else { give(act, &[], true, "Done.") });
+                let stage = Test { agent: true, ..Default::default() };
+                let said = go("x", &ai, &stage);
+                assert!(said.contains(if fails == 1 { "One step did not work: " } else { "I couldn't do that: " }), "{said}");
+                assert!(![said, lock(&stage.lines).join("|")].iter().any(|s| s.contains("PRIVATE")), "{:?}", lock(&stage.lines));
+                assert!(lock(&ai.prompts)[1].contains("PRIVATE"), "the AI still gets the names");
+            }
+        }
     }
 
     #[test]
