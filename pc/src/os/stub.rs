@@ -16,6 +16,7 @@ pub static PAGES: Mutex<Vec<Part>> = Mutex::new(vec![]);
 pub static COPIES: Mutex<u64> = Mutex::new(0);
 /// Where what is met leads; which field has the keyboard; what is selected.
 pub static LINK: Mutex<Option<String>> = Mutex::new(None);
+pub static FRAME: Mutex<Option<String>> = Mutex::new(None);
 pub static HOLDER: Mutex<u64> = Mutex::new(1);
 pub static SELECTED: Mutex<Option<String>> = Mutex::new(Some(String::new()));
 /// The keyboard moves to another field with the first piece that is typed.
@@ -101,7 +102,7 @@ pub fn target(of: Spot) -> Target {
     // each look takes the next one, the last one stays
     let page = next(&mut pages);
     let part = if label.starts_with("Address") { Part::Around } else { page };
-    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site" }
+    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frame: FRAME.lock().unwrap().clone() }
 }
 /// The very field that has the keyboard, to be compared later. None: nothing tells.
 pub type Holder = u64;
@@ -174,6 +175,19 @@ pub fn open_app(app: &App) -> Result<String, String> {
 /// Only http and https.
 pub fn open_url(url: &str) -> Result<String, String> {
     did(format!("open_url {url}"))
+}
+/// The program of the browser that opens links, if it can be started with an address.
+pub static BROWSER: Mutex<Option<&str>> = Mutex::new(Some("/usr/bin/firefox"));
+pub fn browser_for_links() -> Option<String> {
+    BROWSER.lock().unwrap().map(Into::into)
+}
+/// In this browser and no other.
+pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
+    did(format!("open_url {url} in {program}"))
+}
+/// A menu is open that has not taken the keyboard.
+pub fn menu_open() -> bool {
+    false
 }
 /// "Downloads", "Documents", "Desktop", "Home", "Applications", or a settings page such as "Wi-Fi settings".
 /// None: no such place.

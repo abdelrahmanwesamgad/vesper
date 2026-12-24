@@ -97,12 +97,15 @@ pub struct Target {
     pub link: Option<String>,
     /// a field that says it is for a search
     pub search: bool,
+    /// the page of the innermost frame, if it lies in one
+    pub frame: Option<String>,
 }
 /// From the addresses of the pages around something, the inner one first: the outermost counts, a page can hold others.
 /// Vivaldi draws its own window as a page, which is none.
-pub fn part_of_pages(pages: &[String]) -> Part {
-    let own = |p: &&String| p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/");
-    pages.iter().rev().find(|p| !own(p)).map_or(Part::Around, |p| Part::Page(p.clone()))
+pub fn part_of_pages(pages: &[String]) -> (Part, Option<String>) {
+    let pages: Vec<&String> = pages.iter().filter(|p| !p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/")).collect();
+    let frame = if pages.len() > 1 { Some(pages[0].clone()) } else { None };
+    (pages.last().map_or(Part::Around, |p| Part::Page((*p).clone())), frame)
 }
 
 /// The addresses of a name, none after a second. Tests look nothing up: "private.…" is at home, "silent.…" never answers.

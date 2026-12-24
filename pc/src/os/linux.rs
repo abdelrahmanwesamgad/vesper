@@ -1312,7 +1312,8 @@ pub fn target(of: Spot) -> Target {
         let words = proxy::<AccessibleProxy>(conn, &node).await?.get_attributes().await.unwrap_or_default();
         let says = |name: &str, what: &str| words.get(name).is_some_and(|v| v.split_whitespace().any(|w| w == what));
         let mut to = Target { role: own.role, search: own.writing && (says("xml-roles", "searchbox") || says("text-input-type", "search")), ..Default::default() };
-        let (mut pages, mut pressed) = (vec![], false);
+        // the middle of a link can be a button of its own
+        let (mut pages, mut pressed) = (vec![], own_link(conn, &node).await && holds_button(conn, &node).await);
         for _ in 0..200 {
             let p: AccessibleProxy = proxy(conn, &node).await?;
             match p.get_role().await.ok()? {
@@ -1327,7 +1328,7 @@ pub fn target(of: Spot) -> Target {
                 }
                 Role::Button | Role::ToggleButton | Role::PushButtonMenu | Role::MenuItem | Role::CheckBox | Role::RadioButton | Role::ComboBox => pressed = true,
                 Role::Frame | Role::Window | Role::Dialog => {
-                    to.part = part_of_pages(&pages);
+                    (to.part, to.frame) = part_of_pages(&pages);
                     return Some(to);
                 }
                 _ => {}
@@ -1337,6 +1338,34 @@ pub fn target(of: Spot) -> Target {
         None
     });
     found.unwrap_or_default()
+}
+async fn own_link(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
+    info(conn, node).await.role == Some(Role::Link)
+}
+/// Three levels deep; more than 60 parts count as one.
+async fn holds_button(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
+    let (mut level, mut seen) = (vec![node.clone()], 0);
+    for _ in 0..3 {
+        let mut next = vec![];
+        for n in &level {
+            next.extend(children(conn, n, false).await);
+        }
+        seen += next.len();
+        if seen > 60 {
+            return true;
+        }
+        for n in &next {
+            if matches!(info(conn, n).await.role, Some(Role::Button | Role::ToggleButton | Role::PushButtonMenu | Role::CheckBox)) {
+                return true;
+            }
+        }
+        level = next;
+    }
+    false
+}
+/// A menu is open that has not taken the keyboard: nothing tells here, an open menu has it.
+pub fn menu_open() -> bool {
+    false
 }
 /// The very field that has the keyboard, to be compared later. None: nothing tells.
 pub type Holder = ObjectRefOwned;
@@ -2676,6 +2705,29 @@ pub fn open_url(url: &str) -> Result<String, String> {
         return Err("xdg-open is missing (sudo apt install xdg-utils)".into());
     }
     Ok(format!("opened {url}"))
+}
+
+/// The program of the browser that opens links, if it can be started with an address: not one in a box of Flatpak.
+pub fn browser_for_links() -> Option<String> {
+    let chosen = std::fs::read_to_string(config().join("mimeapps.list")).ok().and_then(|list| default_for_links(&list).map(str::to_owned));
+    let stem = chosen.or_else(|| {
+        let out = Command::new("xdg-settings").args(["get", "default-web-browser"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        Some(String::from_utf8(out.stdout).ok()?.trim().strip_suffix(".desktop")?.to_owned())
+    })?;
+    let e = entries().iter().find(|e| e.stem == stem)?;
+    // a snap is started through "env NAME=… /snap/bin/firefox"
+    let program = e.exec.iter().find(|w| w.starts_with("/snap/bin/")).cloned().unwrap_or_else(|| opens_program(&App { id: e.path.clone(), name: e.name.clone() }));
+    (!program.is_empty() && !program.ends_with("/env") && !program.ends_with("/flatpak")).then_some(program)
+}
+/// In this browser and no other.
+pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
+    if !web_address(url) {
+        return Err("bad url".into());
+    }
+    let snap = program.strip_prefix("/snap/").filter(|p| !p.starts_with("bin/")).and_then(|p| p.split('/').next()).map(|name| format!("/snap/bin/{name}"));
+    let program = snap.as_deref().unwrap_or(program);
+    let args: &[&str] = if chromium(program) { &[READABLE, url] } else { &[url] };
+    if launch(program, args) { Ok(format!("opened {url}")) } else { Err(format!("could not open {url}")) }
 }
 
 fn web_address(url: &str) -> bool {

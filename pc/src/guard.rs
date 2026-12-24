@@ -53,7 +53,7 @@ const POWERFUL_PARTS: &[&str] = &["terminal", "powershell", "visual studio", "vi
     "remote desktop", "vnc", "virtualbox", "vmware", "qemu", "docker", "wallet", "etcher", "launcher", "run dialog", "xdg-desktop-portal"];
 
 /// "/usr/bin/gedit" and "C:\Windows\notepad.exe" as "gedit" and "notepad".
-fn stem(program: &str) -> String {
+pub fn stem(program: &str) -> String {
     let file = program.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
     file.strip_suffix(".exe").unwrap_or(&file).into()
 }
@@ -113,8 +113,14 @@ pub struct Meets {
     /// The host of the page, and of the address this step leads to, is out on the internet.
     pub page_out: bool,
     pub goal_out: bool,
-    /// Something is selected that this task did not write, or nothing tells.
+    /// Something is selected that this task did not write into this field, or nothing tells.
     pub foreign: bool,
+    /// What a delete key or undo reaches there is of this task alone.
+    pub only_own: bool,
+    /// A menu is open.
+    pub menu: bool,
+    /// The task opened this window.
+    pub opened: bool,
     /// The whole text of the field that has the keyboard.
     pub value: Option<String>,
     /// The clipboard holds what this task copied.
@@ -129,12 +135,17 @@ impl Meets {
     /// The same with the site, for the question.
     pub fn place_and_site(&self) -> String {
         let site = match &self.target.part {
-            Part::Page(address) => host_of(address).filter(|h| !h.is_empty()).unwrap_or_else(|| first(address, 60)),
+            Part::Page(address) => named_by(address),
             _ => String::new(),
         };
-        let all = [first(self.place(), 60), first(&site, 100)];
+        let frame = self.target.frame.as_deref().map(named_by).filter(|f| *f != site).unwrap_or_default();
+        let all = [first(self.place(), 60), first(&site, 100), first(&frame, 100)];
         all.iter().filter(|p| !p.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
     }
+}
+
+fn named_by(address: &str) -> String {
+    host_of(address).filter(|h| !h.is_empty()).unwrap_or_else(|| first(address, 60))
 }
 
 /// Every action that does something in a window. Opening, drawing, waiting, reading and the volume do not.
@@ -343,12 +354,46 @@ fn edits(a: &Action) -> bool {
         _ => false,
     }
 }
+/// Takes text away: the last sign, the selection, or whatever was done last.
+fn removes(a: &Action) -> bool {
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(undo|redo|cut|delete|clear|erase|remove)\b"));
+    match a.kind.as_str() {
+        "menu" => NAMES.is_match(&a.text),
+        "key" => match parse_key(&a.text) {
+            Some(("backspace" | "delete" | "del", _)) => true,
+            Some((key, held)) => held & CTRL != 0 && matches!(key, "x" | "y" | "z"),
+            None => false,
+        },
+        _ => false,
+    }
+}
+fn closes(a: &Action) -> bool {
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(close|quit|exit)\b"));
+    match a.kind.as_str() {
+        "menu" => NAMES.is_match(&a.text),
+        "key" => matches!(parse_key(&a.text), Some(("w", held)) if held & CTRL != 0),
+        _ => false,
+    }
+}
+/// The command for a new document, whose title is often selected.
+pub fn makes_new(a: &Action) -> bool {
+    static NEW: LazyLock<Regex> = LazyLock::new(|| regex(r"^File > New\b"));
+    match a.kind.as_str() {
+        "menu" => NEW.is_match(&a.text),
+        "key" => parse_key(&a.text) == Some(("n", CTRL)),
+        _ => false,
+    }
+}
+/// A link that a page uses as a button: it leads nowhere.
+fn is_button(link: &str, page: &str) -> bool {
+    link.ends_with('#') || link.contains("#!") || Some(link) == page.split('#').next()
+}
 /// Whether it puts something else, or nothing, in the place of what is selected.
 fn replaces(a: &Action, focus: &Focus) -> bool {
-    static REMOVES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(cut|delete|clear|paste|replace|erase|remove)\b"));
+    static HARMLESS: LazyLock<Regex> = LazyLock::new(|| regex(r"^(Edit > (Copy|Select All|Find\b.*)|(View|Window|File) > .*)$"));
     match a.kind.as_str() {
         "type" => true,
-        "menu" => REMOVES.is_match(&a.text),
+        "menu" => !HARMLESS.is_match(&a.text),
         "key" => match parse_key(&a.text) {
             Some(("tab", held)) if held & CTRL == 0 => focus.role == "TextArea",
             Some((key, held)) if held & CTRL != 0 => matches!(key, "x" | "v" | "backspace" | "delete" | "del" | "return"),
@@ -365,7 +410,7 @@ pub fn is_own(selected: &str, wrote: &str) -> bool {
 /// The host for the question of the first change on a site, outside a search field.
 pub fn first_change(a: &Action, m: &Meets) -> Option<String> {
     match &m.target.part {
-        Part::Page(address) if !m.target.search && edits(a) => host_of(address).filter(|h| !h.is_empty()),
+        Part::Page(address) if !m.target.search && edits(a) => host_of(m.target.frame.as_ref().unwrap_or(address)).filter(|h| !h.is_empty()),
         _ => None,
     }
 }
@@ -398,7 +443,7 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     let harmless = match &m.target.part {
         _ if !browser => true,
         Part::Around => true,
-        Part::Page(address) => m.page_out && harmless_page(address),
+        Part::Page(address) => m.page_out && harmless_page(address) && m.target.frame.as_deref().is_none_or(harmless_page),
         Part::Unknown => false,
     };
     if !harmless && !matches!(key, Some(("l" | "t", CTRL))) {
@@ -410,7 +455,10 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     let files = risk::is_file_manager(&m.front.app) || risk::is_file_manager(&stem(&m.front.program));
     let click = kind.starts_with("click");
     let around = m.target.part == Part::Around;
-    if m.foreign && !around && replaces(a, &m.focus) {
+    if !around && ((m.foreign && replaces(a, &m.focus)) || (!m.only_own && removes(a))) {
+        return ask();
+    }
+    if closes(a) && !m.opened {
         return ask();
     }
     if kind == "menu" {
@@ -421,16 +469,17 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     if (breaks || matches!(key, Some(("return", _)))) && m.focus.writing && trust(&m.front) == Trust::Once {
         return ask();
     }
+    // a menu that is open takes letters too
+    let menu = m.menu || m.focus.role.starts_with("Menu");
     if kind == "type" {
         // a line break outside a text area is Return, a tab leaves it
         let odd = breaks && (m.focus.role != "TextArea" || browser) || (a.text.contains('\t') && m.focus.role != "TextArea");
-        return if odd || (in_page && !m.focus.writing) { ask() } else { None };
+        return if odd || menu || (in_page && !m.focus.writing) { ask() } else { None };
     }
     if !click && !free_key(&a.text, browser, files, m.own_copy) {
         return ask();
     }
-    // a menu that is open takes letters too
-    if !click && m.focus.role.starts_with("Menu") && !matches!(key, Some(("esc" | "left" | "right" | "up" | "down", _))) {
+    if !click && menu && !matches!(key, Some(("esc" | "left" | "right" | "up" | "down", _))) {
         return ask();
     }
     let enter = matches!(key, Some(("return" | "space", _)));
@@ -446,8 +495,12 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
                 return None;
             }
             if presses {
+                let page = match (&m.target.frame, &m.target.part) {
+                    (Some(address), _) | (None, Part::Page(address)) => address,
+                    _ => "",
+                };
                 return match &m.target.link {
-                    Some(to) if !to.is_empty() && risk::step_risk(&Action::new("click", ""), label, &m.front, &m.focus).is_none() => leads(to, m.goal_out).then(|| format!("open {}", first(to, 300))),
+                    Some(to) if !to.is_empty() && !is_button(to, page) && risk::step_risk(&Action::new("click", ""), label, &m.front, &m.focus).is_none() => leads(to, m.goal_out).then(|| format!("open {}", first(to, 300))),
                     _ => ask(),
                 };
             }
@@ -623,6 +676,10 @@ mod tests {
         }
         assert!(!ask("key", "ctrl+c", Meets { foreign: true, ..at(editor(), &text) }) && !ask("key", "left", chosen) && !ask("type", "x", Meets { foreign: true, target: part(Part::Around), ..at(chrome(), &one) }));
         assert!(is_own("b\n  c", "a b c d") && !is_own("b d", "a b c d"));
+        for (words, asks) in [("Edit > Transformations > Make Upper Case", true), ("Format > Font", true), ("Edit > Paste", true), ("Edit > Copy", false), ("Edit > Find", false), ("View > Zoom", false)] {
+            assert_eq!(ask("menu", words, Meets { foreign: true, own_copy: true, ..at(editor(), &text) }), asks, "{words}");
+        }
+        assert!(ask("type", "x", Meets { menu: true, ..at(editor(), &text) }) && ask("type", "x", at(editor(), &on("Menu", ""))));
         // in an app that is asked about once Return can send; in a menu it chooses
         let chat = || front("Tool", "/usr/bin/tool");
         assert!(ask("key", "return", at(chat(), &text)) && ask("type", "a\nb", at(chat(), &text)) && !ask("type", "a", at(chat(), &text)) && !ask("key", "return", at(editor(), &text)));
@@ -655,6 +712,8 @@ mod tests {
         for key in ["up", "down", "left", "pagedown", "home", "end", "esc", "tab", "shift+tab", "f5", "ctrl+r", "alt+left", "alt+right", "ctrl+tab", "ctrl+3", "ctrl+t", "ctrl+l"] {
             assert!(!ask("key", key, page(&body)), "{key}");
         }
+        // in a page with a focus that nothing tells
+        assert!(ask("key", "a", page(&Focus::default())) && ask("type", "a", page(&Focus::default())) && !ask("key", "down", page(&Focus::default())));
         assert!(ask("type", "a\nb", page(&text)) && !ask("type", "a b", page(&text)));
         // the site
         let change = |kind: &str, words: &str, m: &Meets| first_change(&Action::new(kind, words), m);

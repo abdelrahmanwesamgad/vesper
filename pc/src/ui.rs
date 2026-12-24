@@ -924,10 +924,12 @@ impl run::Stage for Stage {
         }
     }
     fn canvas(&self, f: &mut dyn FnMut(&mut Canvas)) {
+        let mut canvas = lock(&self.canvas); // first, so that nothing comes after the end of the task has cleared it
         if self.agent.is_some() && self.cancel.is_set() {
             return; // the user has gone on without it
         }
-        f(&mut lock(&self.canvas));
+        f(&mut canvas);
+        drop(canvas);
         self.send(Msg::Drawn);
     }
     fn drafting(&self) -> bool {
@@ -2003,12 +2005,21 @@ impl App {
         self.paint_avatar(now, w);
         let mut pointing = false;
         if !alone {
+            let shown = |a: &App| [a.drawing.is_some(), a.arrow.is_some(), a.closing.is_some()];
+            let before = shown(self);
             self.paint_pill(w);
             self.paint_canvas(now, w);
             if self.drawing.is_some() || self.closing.is_some() {
                 self.offer_close(os::pointer(), w);
             }
             pointing = self.paint_pointer(now, w);
+            // what is new lies on top: neither the pill with Stop nor a question may be under it
+            if shown(self) != before {
+                let pill = self.pill.as_ref().filter(|p| p.1.is_some()).map(|p| p.0);
+                for layer in [Some(self.avatar), pill, self.ask_box.map(|a| a.0)].into_iter().flatten() {
+                    w.raise(layer);
+                }
+            }
         }
         if due(self.through, now) {
             self.through = None;
@@ -2721,6 +2732,41 @@ mod tests {
         app.brain.answer(false, now);
         app.frame(now, &mut w);
         assert!(app.ask_box.is_none());
+    }
+
+    /// The pill with Stop, the avatar and the owner's questions stay above what is drawn after them.
+    #[test]
+    fn drawings_lie_under_what_can_be_pressed() {
+        let above = |w: &Windows, one: Layer, other: Layer| {
+            let place = |l: Layer| w.order.iter().position(|o| *o == l.0).unwrap();
+            assert!(place(one) > place(other));
+        };
+        let draw = |app: &mut App, w: &mut Windows, now: &mut Instant| {
+            lock(&app.canvas).draw("0,0 1440,0 1440,860 0,860 0,0", "yellow", 1);
+            let id = app.brain.job.as_ref().unwrap().0;
+            app.tx.send(Msg::Point { id, x: 100.0, y: 100.0, click: false, done: None }).unwrap();
+            for _ in 0..5 {
+                *now += ms(40);
+                app.frame(*now, w);
+            }
+        };
+        let mut w = Windows::default();
+        let (mut app, mut now, _) = hired(&mut w);
+        app.brain.question = None; // the task waits, and its drawings go on
+        draw(&mut app, &mut w, &mut now);
+        let (drawing, pill, arrow) = (app.drawing.as_ref().unwrap().0, app.pill.as_ref().unwrap().0, app.arrow.unwrap().0);
+        for l in [pill, app.avatar] {
+            above(&w, l, drawing);
+            above(&w, l, arrow);
+        }
+        // a question of the owner's own task
+        let mut w = Windows::default();
+        let (mut app, mut now) = asked(&mut w);
+        app.obey(now, &mut w);
+        lock(&app.canvas).clear();
+        app.frame(now, &mut w);
+        draw(&mut app, &mut w, &mut now);
+        above(&w, app.ask_box.unwrap().0, app.drawing.as_ref().unwrap().0);
     }
 
     #[test]

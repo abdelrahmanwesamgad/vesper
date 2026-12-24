@@ -970,10 +970,13 @@ pub fn target(of: Spot) -> Target {
         let role = role_word(kind.0, false, false).unwrap_or("").to_owned();
         let search = kind == UIA_EditControlTypeId && unsafe { e.CurrentAriaRole() }.is_ok_and(|r| r.display().to_string() == "searchbox");
         let mut to = Target { role, search, ..Default::default() };
-        let (mut pages, mut pressed) = (vec![], false);
+        // the middle of a link can be a button of its own
+        let mut pressed = kind == UIA_HyperlinkControlTypeId
+            && [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_CheckBoxControlTypeId].into_iter().any(|kind| of_kind(uia, kind).is_none_or(|k| !all_of(&e, TreeScope_Descendants, &k).is_empty()));
+        let mut pages = vec![];
         for _ in 0..200 {
             if unsafe { e.CurrentNativeWindowHandle() }.is_ok_and(|w| w.0 as isize == h) {
-                to.part = part_of_pages(&pages);
+                (to.part, to.frame) = part_of_pages(&pages);
                 return Some(to);
             }
             let kind = unsafe { e.CurrentControlType() }.ok()?;
@@ -1703,6 +1706,26 @@ fn web_address(url: &str) -> Option<String> {
 pub fn open_url(url: &str) -> Result<String, String> {
     let address = web_address(url).ok_or("bad url")?;
     if shell_open(address) { Ok(format!("opened {url}")) } else { Err(format!("could not open {url}")) }
+}
+
+/// The program of the browser that opens links.
+pub fn browser_for_links() -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut n = path.len() as u32;
+    let found = unsafe { AssocQueryStringW(ASSOCF(ASSOCF_IS_PROTOCOL.0 | ASSOCF_NOTRUNCATE.0), ASSOCSTR_EXECUTABLE, w!("https"), w!("open"), Some(PWSTR(path.as_mut_ptr())), &mut n) };
+    let end = path.iter().position(|c| *c == 0)?;
+    (found.is_ok() && end > 0).then(|| String::from_utf16_lossy(&path[..end]))
+}
+/// In this browser and no other.
+pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
+    let address = web_address(url).ok_or("bad url")?;
+    leave_panel();
+    send(&[mouse(0, 0, 0, MOUSE_EVENT_FLAGS(0))]); // as in shell_open
+    std::process::Command::new(program).arg(address).spawn().map(|_| format!("opened {url}")).map_err(|_| format!("could not open {url}"))
+}
+/// A menu is open that has not taken the keyboard.
+pub fn menu_open() -> bool {
+    popups(foreground()).into_iter().any(|h| class_of(h) == "#32768")
 }
 
 #[derive(Debug, PartialEq)]

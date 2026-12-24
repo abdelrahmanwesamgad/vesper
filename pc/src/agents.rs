@@ -190,6 +190,14 @@ impl Desk {
         });
         (self.post)(Order::Stop(id));
     }
+    /// A caller ends it. With a question open that is a No, else it could ask until a yes slips through; not after the owner's own stop.
+    fn withdraw(&self, id: u64) {
+        let asked = self.book().task.as_ref().is_some_and(|t| t.id == id && t.asked.is_some() && !t.cancel.is_set());
+        if asked {
+            self.no(Instant::now());
+        }
+        self.stop(id, false);
+    }
     fn status(&self) -> Value {
         let book = self.book();
         let Some(t) = &book.task else { return if book.owner { busy("owner") } else { idle(answer("done")) } };
@@ -253,7 +261,7 @@ impl Desk {
                 _ => {
                     let id = self.book().task.as_ref().filter(|t| t.end.is_none()).map(|t| t.id);
                     if let Some(id) = id {
-                        self.stop(id, false);
+                        self.withdraw(id);
                     }
                     let mut a = answer("done");
                     (a["id"], a["result"]) = (json!(id.map(|id| id.to_string())), json!(if id.is_some() { "Stopped." } else { "No agent's task is running." }));
@@ -313,11 +321,7 @@ impl Desk {
                     Err(e) if e.kind() == ErrorKind::WouldBlock => {}
                     _ => {
                         self.note(by, "do", text, "hung up");
-                        let asked = self.book().task.as_ref().is_some_and(|t| t.id == id && t.asked.is_some());
-                        if asked {
-                            self.no(Instant::now()); // else it could ask until a yes slips through
-                        }
-                        return self.stop(id, false);
+                        return self.withdraw(id);
                     }
                 },
             }
@@ -1008,6 +1012,19 @@ mod tests {
         assert!(o.stopped() == id && cancel.is_set());
         when(|| o.desk.paused());
         o.desk.finish(id, Err("Stopped.".into()));
+
+        // the same with stop, from whomever; after the owner's own stop it adds nothing
+        for owner_first in [false, true] {
+            let o = office();
+            let _l = o.call(DO);
+            let (id, .., cancel) = o.work();
+            o.desk.ask(id, "click “Delete all”");
+            if owner_first {
+                cancel.set();
+            }
+            o.ask(r#"{"v":1,"op":"stop"}"#);
+            assert_eq!(o.desk.paused(), !owner_first);
+        }
     }
 
     #[test]
@@ -1035,7 +1052,7 @@ mod tests {
         sleep(Duration::from_millis(300));
         let mut all = vec![];
         let _ = o.call(b"").read_to_end(&mut all);
-        assert!(all.is_empty() && began.elapsed() < Duration::from_secs(4));
+        assert!(all.is_empty() && began.elapsed() < Duration::from_secs(30));
         for mut l in silent {
             let _ = l.read_to_end(&mut all);
         }

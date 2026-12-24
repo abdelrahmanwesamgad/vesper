@@ -626,6 +626,13 @@ impl Windows {
         }
     }
 
+    /// Above all other layers.
+    pub fn raise(&mut self, l: Layer) {
+        if let Some(hwnd) = self.layers.get(l.0).filter(|l| l.visible).and_then(|l| l.hwnd) {
+            let _ = unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
+    }
+
     pub fn hide(&mut self, l: Layer) {
         let Some(layer) = self.layers.get_mut(l.0) else {
             return;
