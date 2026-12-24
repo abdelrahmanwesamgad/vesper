@@ -1389,8 +1389,8 @@ fn menu_window(x: &X) -> Option<bool> {
     let top = x.conn.query_tree(x.root).ok()?.reply().ok()?.children;
     Some(top.into_iter().any(|w| prop(x, w, x.atoms._NET_WM_WINDOW_TYPE).iter().any(|kind| menus.contains(kind)) && shown(w)))
 }
-/// On Wayland only the app itself tells. None: it does not. Qt leaves its context menus out of what it shows, GTK 3 those
-/// that belong to a field, and of the others nobody knows: only GTK 4 is believed when it shows none.
+/// On Wayland only the app itself tells. None: it does not. Qt leaves its context menus out of what it shows.
+/// Mousepad (GTK 3) shows both kinds, but that is one app: only GTK 4 is believed when it shows none.
 async fn menu_shown(conn: &zbus::Connection, top: &Top) -> Option<bool> {
     let app = proxy::<AccessibleProxy>(conn, &top.node).await?.parent().await.ok()?; // a context menu can be beside the window
     let mut level = vec![(app, None)];
