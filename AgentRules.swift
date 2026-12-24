@@ -312,13 +312,21 @@ private func takesForeign(_ e: AXUIElement, _ key: (CGKeyCode, CGEventFlags)?, _
     return false
 }
 
-/// The windows of the app in front, and the tabs of its front one; tabs nil: too many parts to tell.
+/// What such a question to an app gave; nil: no answer, which is not the same as none.
+private func list(_ r: AXError, _ v: CFTypeRef?) -> [AXUIElement]? { r == .success ? v as? [AXUIElement] ?? [] : [.noValue, .attributeUnsupported].contains(r) ? [] : nil }
+/// The windows of the app in front, and the tabs of its front one; nil: the app did not answer, or there are too many parts to tell.
 private struct Places {
-    var window: AXUIElement?, windows: [AXUIElement] = [], tabs: [AXUIElement]? = [], tab: AXUIElement?
-    init() {
-        let app = AXUIElementCreateApplication(keyboardPid())
-        window = attr(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
-        windows = attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    var window: AXUIElement?, windows: [AXUIElement]?, tabs: [AXUIElement]? = [], tab: AXUIElement?
+    init(_ app: AXUIElement = AXUIElementCreateApplication(keyboardPid())) {
+        func ask(_ e: AXUIElement, _ name: String) -> (value: CFTypeRef?, list: [AXUIElement]?) {
+            var v: CFTypeRef?
+            let r = AXUIElementCopyAttributeValue(e, name as CFString, &v)
+            return (v, list(r, v))
+        }
+        let front = ask(app, kAXFocusedWindowAttribute)
+        window = front.value.map { $0 as! AXUIElement }
+        windows = ask(app, kAXWindowsAttribute).list
+        if front.list == nil { tabs = nil }
         var queue = window.map { [$0] } ?? [], next = 0
         let limit = Date().addingTimeInterval(0.3)
         while next < queue.count {
@@ -326,10 +334,14 @@ private struct Places {
             let e = queue[next]
             next += 1
             if role(e) == "AXWebArea" { continue }
-            if attr(e, kAXSubroleAttribute) as? String == "AXTabButton" {
+            let kind = ask(e, kAXSubroleAttribute)
+            if kind.value as? String == "AXTabButton" {
                 tabs!.append(e)
                 if attr(e, kAXValueAttribute) as? Int == 1 { tab = e }
-            } else { queue += attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+            } else {
+                guard kind.list != nil, let parts = ask(e, kAXChildrenAttribute).list else { (tabs, tab) = (nil, nil); return }
+                queue += parts
+            }
         }
     }
     func opened(by task: Agents.Task) -> Bool { contains(task.opened, tab) || (tabs.map { $0.count < 2 } ?? false && contains(task.opened, window)) }
@@ -363,7 +375,7 @@ extension Agents.Task {
             while Date() < until { // twice the same, and not one that was there before
                 usleep(50_000)
                 let now = Places()
-                var new = now.window.flatMap { contains(places.windows, $0) ? nil : $0 }
+                var new = now.window.flatMap { w in places.windows.map { contains($0, w) } ?? true ? nil : w }
                 if new == nil, let old = places.tabs, let tab = now.tab, !contains(old, tab) {
                     // Safari shows no tabs while there is only one: then the second of the two is the new one
                     if !old.isEmpty || (now.tabs?.count == 2 && CFEqual(now.tabs![1], tab)) { new = tab }
@@ -866,6 +878,10 @@ func agentRulesSelftest() {
         _ = doer.doing(act(kind, "x"), Meets(), nil) { _ in (ok, "") }
         precondition(doer.made == nil, kind)
     } }
+    // an app that gives no answer has not said that it has no windows and no tabs; one that has none has said so
+    let silent = Places(AXUIElementCreateApplication(-1))
+    precondition(silent.windows == nil && silent.tabs == nil && !silent.opened(by: doer))
+    precondition(list(.cannotComplete, nil) == nil && list(.apiDisabled, nil) == nil && list(.noValue, nil)?.isEmpty == true && list(.attributeUnsupported, nil)?.isEmpty == true && list(.success, [somewhere] as CFArray)?.count == 1)
     precondition(pieces(["tidy up"], "x tidy up", without: NSRange(location: 8, length: 1), typed: "") == ["tidy u"] && pieces(["Mlk"], "Mlk", without: NSRange(location: 1, length: 1), typed: "il") == ["Milk"] && pieces(["Milk"], his as NSString, without: NSRange(location: 0, length: 0), typed: "Oh ") == ["Milk", "Oh "])
     // where nothing can be written there is nothing of the task's own
     for key in ["cmd+x", "cmd+z", "cmd+shift+z", "delete", "del"] { for app in ["Notes", "Finder"] { precondition(asks("key", key, at(app, Focus(role: "AXList"))) && asks("menu", "", at(app, Focus(role: "AXList")) { $0.item = key }, "choose Edit > X") && !asks("key", key, at("Notes")) && asks("key", key, at("Notes") { $0.foreign = true }), key) } }
