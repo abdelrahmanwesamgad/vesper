@@ -239,11 +239,6 @@ fn resolve_app<'a>(said: &str, apps: &'a [String], ending: bool) -> Option<&'a s
     if let Some(found) = pick_app(canonical, apps, ending) {
         return Some(found);
     }
-    // "Музыку" is what you open, "Музыка" is its name
-    let name = low.strip_suffix('у').map(|n| format!("{n}а")).or_else(|| low.strip_suffix('ю').map(|n| format!("{n}я")));
-    if let Some(found) = name.and_then(|n| pick_app(&n, apps, ending)) {
-        return Some(found);
-    }
     for &cand in alias_candidates(canonical, ending) {
         if let Some(found) = pick_app(cand, apps, true) {
             return Some(found);
@@ -255,7 +250,7 @@ fn resolve_app<'a>(said: &str, apps: &'a [String], ending: bool) -> Option<&'a s
 /// An action to do now and what to say after it. `front`: the app in front, `apps`: names of all installed apps.
 pub fn instant(command: &str, front: &str, apps: &[String]) -> Option<(Action, String)> {
     in_words(command, front, apps).or_else(|| {
-        let (action, say) = in_words(&in_english(command)?, front, apps)?;
+        let (action, say) = in_english(command).iter().find_map(|c| in_words(c, front, apps))?;
         Some((action, if is_arabic(command) { "تم.".into() } else { say }))
     })
 }
@@ -272,7 +267,7 @@ fn said_for() -> HashMap<String, Vec<String>> {
 
 /// "Alles auswählen, bitte" is "select all": ../texts/said.json has what people say for the commands below. Only the whole
 /// sentence counts, and words that may also mean "cancel" are not in there.
-fn in_english(command: &str) -> Option<String> {
+fn in_english(command: &str) -> Vec<String> {
     static SAID: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     let said = SAID.get_or_init(said_for);
     let words = |of: &str| said.get(of).into_iter().flatten().map(String::as_str);
@@ -287,7 +282,21 @@ fn in_english(command: &str) -> Option<String> {
     let sound = |s: &str| crate::texts::plain(&s.replace(' ', "")).replace("tap", "tab").replace("dap", "tab");
     let heard = sound(&low);
     let whole = said.iter().find(|(of, all)| !["please", "open"].contains(&of.as_str()) && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
-    whole.or_else(|| words("open").filter_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).min_by_key(|what| what.len()).map(|what| format!("open {what}")))
+    if let Some(whole) = whole {
+        return vec![whole];
+    }
+    let first = words("open").filter_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).min_by_key(|what| what.len());
+    first.or_else(|| [" aç", " açın", " açar mısın", " başlat"].iter().find_map(|v| low.strip_suffix(v))).map(names).unwrap_or_default()
+}
+
+/// "open" with the name as it was said, and without its ending: you open "музыку" and "Safari'yi", but they are called "Музыка" and "Safari".
+fn names(said: &str) -> Vec<String> {
+    static ENDINGS: OnceLock<Vec<(Regex, &str)>> = OnceLock::new();
+    let endings = ENDINGS.get_or_init(|| {
+        [("у$", "а"), ("ю$", "я"), ("'[a-zığüşöç]+$", ""), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", "")].into_iter().map(|(end, name)| (Regex::new(end).expect("a fixed pattern"), name)).collect()
+    });
+    let others = endings.iter().filter(|(end, _)| end.is_match(said)).map(|(end, name)| end.replace(said, *name).into_owned());
+    std::iter::once(said.to_owned()).chain(others).map(|name| format!("open {name}")).collect()
 }
 
 fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, String)> {
@@ -666,8 +675,8 @@ mod tests {
         for go in ["Could you go and open the Notepad", "can you go back to notepad", "open note-pad"] {
             assert_eq!(instant(go, "", &apps(&["Notepad"])).unwrap().0.text, "Notepad", "{go}");
         }
-        for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка")] {
-            assert_eq!(instant(go, "", &apps(&["Notizen", "Calendrier", "Safari", "Calculadora", "Музыка"])).unwrap().0.text, app, "{go}");
+        for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка"), ("Takvimi aç", "Takvim"), ("müziği aç", "Müzik"), ("Safari'yi aç", "Safari"), ("Safariyi açar mısın", "Safari")] {
+            assert_eq!(instant(go, "", &apps(&["Notizen", "Calendrier", "Safari", "Calculadora", "Музыка", "Takvim", "Müzik"])).unwrap().0.text, app, "{go}");
         }
         assert!(["go back to youtube", "go back to home", "go back to the list"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
         assert!(instant("open my", "", &win).is_none() && instant("open my car", "", &win).is_none());

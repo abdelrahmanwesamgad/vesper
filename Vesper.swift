@@ -1533,8 +1533,6 @@ func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
     let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
     return ending && ends.count == 1 && name != "settings" ? ends.first : nil
 }
-/// "Музыку" is what you open, "Музыка" is its name.
-func russianName(_ name: String) -> String { name.hasSuffix("у") ? name.dropLast() + "а" : name.hasSuffix("ю") ? name.dropLast() + "я" : name }
 let appFolders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
 private var ownNames: [String: [String: String]] = [:] // per language; reading them takes about 30 ms
 /// "Notizen" is Notes in German: every app carries its names. nil if none has this one.
@@ -1555,7 +1553,7 @@ func ownApp(_ said: String, _ language: String) -> String? {
         }
         ownNames[language] = names
     }
-    return ownNames[language]?[bare(said)] ?? ownNames[language]?[bare(russianName(said))]
+    return ownNames[language]?[bare(said)] 
 }
 /// "Hey Vesper, can you open Safari please?" is "open Safari".
 func withoutManners(_ command: String) -> String {
@@ -1570,7 +1568,7 @@ func withoutManners(_ command: String) -> String {
 }
 func instant(_ command: String, front: String = NSWorkspace.shared.frontmostApplication?.localizedName ?? "") -> (Action, String)? {
     if let done = inWords(command, front) { return done }
-    guard let english = inEnglish(command), let (action, say) = inWords(english, front) else { return nil }
+    guard let (action, say) = inEnglish(command).lazy.compactMap({ inWords($0, front) }).first else { return nil }
     return (action, isArabic(command) ? "تم." : say)
 }
 /// texts/said.json: for each language what people say for a command; and all languages together.
@@ -1578,7 +1576,7 @@ let saidIn: [String: [String: [String]]] = Bundle.main.url(forResource: "said", 
 let saidFor = saidIn.values.reduce(into: [String: [String]]()) { all, one in all.merge(one) { $0 + $1 } }
 /// "Alles auswählen, bitte" is "select all": texts/said.json has what people say for the commands below. Only the whole
 /// sentence counts, and words that may also mean "cancel" are not in there.
-func inEnglish(_ command: String) -> String? {
+func inEnglish(_ command: String) -> [String] {
     var low = withoutManners(String(command.unicodeScalars.filter { !$0.properties.isBidiControl })).lowercased().replacingOccurrences(of: "’", with: "'")
     let gap = CharacterSet(charactersIn: " ,")
     for please in saidFor["please"] ?? [] {
@@ -1588,8 +1586,15 @@ func inEnglish(_ command: String) -> String? {
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
     func sound(_ s: String) -> String { Texts.plain(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
     let heard = sound(low)
-    if let whole = saidFor.first(where: { !["please", "open"].contains($0.key) && $0.value.contains { sound($0) == heard } }) { return whole.key }
-    return saidFor["open"]?.filter { low.hasPrefix($0 + " ") }.max { $0.count < $1.count }.map { "open" + low.dropFirst($0.count) }
+    if let whole = saidFor.first(where: { !["please", "open"].contains($0.key) && $0.value.contains { sound($0) == heard } }) { return [whole.key] }
+    return saidFor["open"]?.filter { low.hasPrefix($0 + " ") }.max { $0.count < $1.count }.map { names(String(low.dropFirst($0.count + 1))) }
+        ?? low.range(of: " (aç|açın|açar mısın|başlat)$", options: .regularExpression).map { names(String(low[..<$0.lowerBound])) } ?? []
+}
+/// "open" with the name as it was said, and without its ending: you open "музыку" and "Safari'yi", but they are called "Музыка" and "Safari".
+private func names(_ said: String) -> [String] {
+    let endings = [("у$", "а"), ("ю$", "я"), ("'[a-zığüşöç]+$", ""), ("ğ[ıiuü]$", "k"), ("[ıiuü]$", ""), ("[yn][ıiuü]$", "")]
+    let others = endings.map { said.replacingOccurrences(of: $0.0, with: $0.1, options: .regularExpression) }.filter { $0 != said }
+    return ([said] + others).map { "open " + $0 }
 }
 private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
@@ -2987,7 +2992,7 @@ func selftest() {
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(stepRisk(pick, "choose Format > Wrap to Page", "TextEdit", "") == nil && stepRisk(pick, "choose File > Move to Trash", "Finder", "") != nil && stepRisk(pick, "choose Apple > Restart…", "Finder", "") != nil)
-    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && ownApp("notizen", "de") == "Notes" && ownApp("festplattendienstprogramm", "de") == "Disk Utility" && ownApp("музыку", "ru") == "Music" && ownApp("calendário", "pt") == "Calendar" && ownApp("ajustes", "pt") == nil && ownApp("notizen", "en") == nil && instant("افتح الطقس")!.0.text == "Weather" && instant("Öffne die Safari")!.0.text == "Safari" && instant("abre o safari")!.0.text == "Safari" && instant("Could you go and open the Safari")!.0.text == "Safari" && instant("can you go back to safari")!.0.text == "Safari" && instant("go back to youtube") == nil && instant("go back to home") == nil && pickApp("anti-gravity", ["Antigravity"]) == "Antigravity" && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
+    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && ownApp("notizen", "de") == "Notes" && ownApp("festplattendienstprogramm", "de") == "Disk Utility" && ownApp("музыка", "ru") == "Music" && inEnglish("открой музыку").contains("open музыка") && inEnglish("Takvimi aç").contains("open takvim") && inEnglish("müziği aç").contains("open müzik") && instant("Safari'yi aç")!.0.text == "Safari" && instant("Safariyi açar mısın")!.0.text == "Safari" && instant("ışığı aç") == nil && ownApp("hesap makinesi", "tr") == "Calculator" && ownApp("calendário", "pt") == "Calendar" && ownApp("ajustes", "pt") == nil && ownApp("notizen", "en") == nil && instant("افتح الطقس")!.0.text == "Weather" && instant("Öffne die Safari")!.0.text == "Safari" && instant("abre o safari")!.0.text == "Safari" && instant("Could you go and open the Safari")!.0.text == "Safari" && instant("can you go back to safari")!.0.text == "Safari" && instant("go back to youtube") == nil && instant("go back to home") == nil && pickApp("anti-gravity", ["Antigravity"]) == "Antigravity" && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
     for item in ["choose Safari > Clear History…", "choose File > Share > Messages", "choose Edit > AutoFill > Passwords…", "choose File > Print", "choose TextEdit > Services > Run"] {
         precondition(stepRisk(pick, item, "Safari", "") != nil, item)
     }
