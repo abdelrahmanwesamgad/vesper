@@ -1853,9 +1853,11 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 BRIDGE.with(|b| {
                     let mut br = b.borrow_mut();
                     if br.bar_open && !br.bar_opening {
-                        let new = br.bar_new.is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(1));
-                        // only after this message is it told which window has come
-                        if !new || owner_switches() || unsafe { PostMessageW(Some(hwnd), WM_APP_BAR_LOST, WPARAM(0), LPARAM(0)) }.is_err() {
+                        if owner_switches() {
+                            br.bar_new = None;
+                        }
+                        // only after this message is it told which window has come; and the loop wakes only for a posted one
+                        if unsafe { PostMessageW(Some(hwnd), WM_APP_BAR_LOST, WPARAM(0), LPARAM(0)) }.is_err() {
                             br.lose_bar();
                         }
                     }
@@ -1867,13 +1869,13 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let front = unsafe { GetForegroundWindow() };
             let (open, edit, new) = BRIDGE.with(|b| {
                 let mut br = b.borrow_mut();
-                (br.bar_open, br.bar_edit, br.bar_new.take())
+                (br.bar_open, br.bar_edit, br.bar_new.take().filter(|(at, _)| at.elapsed() < Duration::from_secs(1)))
             });
             if !open || front == hwnd {
                 return LRESULT(0);
             }
             // Windows was still closing the start menu and gave the keyboard to the window before; any other one was opened by somebody
-            if front.is_invalid() || new.is_some_and(|(_, before)| before == front.0 as isize) {
+            if new.is_some_and(|(_, before)| front.is_invalid() || before == front.0 as isize) {
                 unsafe {
                     nudge_foreground_lock();
                     let _ = SetForegroundWindow(hwnd);
