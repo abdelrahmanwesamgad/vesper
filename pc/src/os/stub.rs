@@ -217,8 +217,9 @@ pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
 }
 /// A menu is open that has not taken the keyboard.
 pub fn menu_open() -> bool {
-    false
+    *OPEN_MENU.lock().unwrap()
 }
+pub static OPEN_MENU: Mutex<bool> = Mutex::new(false);
 /// "Downloads", "Documents", "Desktop", "Home", "Applications", or a settings page such as "Wi-Fi settings".
 /// None: no such place.
 pub fn open_place(name: &str) -> Option<Result<String, String>> {
