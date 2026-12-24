@@ -3,6 +3,7 @@
 # The speech model comes from the release, as for everyone. On Linux the recordings also reach the running app through a pretend microphone.
 cd "$(dirname "$0")" || exit 1
 V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0
+T=${VESPER_TRIAL:-$V} # `do`, `step` and `picture` past the running app: a build with --features trial
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 if [ "$(uname -s)" = Linux ]; then
   DATA=${XDG_DATA_HOME:-$HOME/.local/share}/vesper
@@ -70,7 +71,7 @@ if [ "$(uname -s)" = Linux ]; then
   # this robot voice is missed about once in 12 times: then it calls again, as a person would
   grep -q "called by name" "$DATA/vesper.log" || { echo "called a second time"; paplay --device=room "$OUT/name.wav"; sleep 8; }
   import -window root "$OUT/calculator.png"; kill $ROOM
-  "$V" screen > "$OUT/screen.txt" 2>&1
+  "$T" screen > "$OUT/screen.txt" 2>&1
   check "opens the calculator when it hears that through the microphone" 'grep -q "Calculator" "$OUT/screen.txt"'
   head -3 "$OUT/screen.txt"; tail -4 "$DATA/vesper.log"
 else

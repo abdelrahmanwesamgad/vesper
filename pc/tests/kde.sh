@@ -19,6 +19,7 @@ if [ -z "${VESPER_INSIDE:-}" ]; then
 fi
 exec 2>&1
 V=$1; OUT=$2; BAD=0; DATA=$XDG_DATA_HOME/vesper; mkdir -p "$DATA" "$XDG_DATA_HOME/applications" ~/Pictures # KDE takes no picture without that folder
+T=${VESPER_TRIAL:-$V} # `do`, `step` and `picture` past the running app: a build with --features trial
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 sed "s|^Exec=.*|Exec=$V|" ../package/vesper.desktop > "$XDG_DATA_HOME/applications/vesper.desktop"
 echo '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"none","never_ask":true}' > "$DATA/settings.json"
@@ -30,8 +31,8 @@ python3 fake_ai.py 8765 KWrite > "$OUT/ai.txt" 2>&1 &
 sleep 8; (kscreen-doctor -o; xprop -root RESOURCE_MANAGER _NET_WORKAREA) > "$OUT/monitors.txt" 2>&1
 SEEN=0
 look() { SEEN=$((SEEN + 1)); echo "$SEEN: $*" >> "$OUT/look.txt"; python3 kde-shot.py "$OUT/seen-$SEEN.jpg" >> "$OUT/look.txt" 2>&1; } # a picture for the person who reads the results
-step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look "$@"; }
-screen() { "$V" screen > "$OUT/$1.txt" 2>&1; }
+step() { echo "$ $*" >> "$OUT/steps.txt"; "$T" step "$@" >> "$OUT/steps.txt" 2>&1; look "$@"; }
+screen() { "$T" screen > "$OUT/$1.txt" 2>&1; }
 # These do not know KWin's clipboard protocol and open a window that takes the focus for a moment. About 1 of 30 times Qt 6.10
 # then does not notice that its window has the focus again, and drops every key until the next such moment.
 steady() { for _ in $(seq 10); do sleep 0.3; python3 kde-focus.py > /dev/null 2>&1 && return; command wl-paste -l > /dev/null 2>&1; done; }
@@ -52,15 +53,15 @@ tell() { step '{"kind":"click_xy","x":640,"y":36}'; sleep 1; step "{\"kind\":\"t
 printf 'x' > "$OUT/note.txt"; kwrite "$OUT/note.txt" > "$OUT/kwrite.txt" 2>&1 & sleep 5 # it was there before Vesper
 if [ -n "${LATER:-}" ]; then
   python3 person.py "$OUT/talk" > "$OUT/person-later.txt" 2>&1 &
-  "$V" step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"after a new login"}' '{"kind":"key","text":"ctrl+s"}' > "$OUT/later.txt" 2>&1; sleep 2
+  "$T" step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"after a new login"}' '{"kind":"key","text":"ctrl+s"}' > "$OUT/later.txt" 2>&1; sleep 2
   check "after a new login it works without a question" '[ "$(cat "$OUT/note.txt")" = "after a new login" ] && ! grep "presses" "$OUT/person-later.txt"'
   cat "$OUT/later.txt" "$OUT/person-later.txt"; kill $(jobs -p) 2> /dev/null; pkill -x kwrite
   exit $BAD
 fi
-"$V" step '{"kind":"key","text":"escape"}' > "$OUT/asks.txt" 2>&1
+"$T" step '{"kind":"key","text":"escape"}' > "$OUT/asks.txt" 2>&1
 check "tells which button to press" 'grep -q "Press “Approve”" "$OUT/asks.txt"'
 touch "$OUT/talk.no"; python3 person.py "$OUT/talk" > "$OUT/person.txt" 2>&1 &
-"$V" do "go through the arrows" > "$OUT/no.txt" 2>&1
+"$T" do "go through the arrows" > "$OUT/no.txt" 2>&1
 check "a no is said in words, and there is no second question in the same command" 'grep -q "the answer was no" "$OUT/no.txt" && [ "$(grep -c "presses Deny" "$OUT/person.txt")" = 1 ]'
 rm "$OUT/talk.no"
 "$V" > "$OUT/app.txt" 2>&1 & APP=$!
@@ -101,7 +102,7 @@ check "gives the clipboard back after the terminal" 'grep -qxF "what was there" 
 step '{"kind":"open_app","text":"KCalc"}'; sleep 3; look; screen calc
 check "opens an app, and knows that it is in front" 'grep -q "^front app: KCalc" "$OUT/calc.txt"'
 check "reads its buttons" 'grep -qE "Button \"Seven\"" "$OUT/calc.txt"'
-"$V" do "seven plus five" > "$OUT/sum.txt" 2>&1; sleep 1; look; screen sum-after
+"$T" do "seven plus five" > "$OUT/sum.txt" 2>&1; sleep 1; look; screen sum-after
 check "presses buttons: 7 + 5 = 12" 'grep -qE "\"12\"" "$OUT/sum-after.txt"'
 step '{"kind":"window","text":"maximize"}'; sleep 1; window KCalc > "$OUT/max.txt"
 check "makes a window as large as the screen" 'grep -q ".maximizeHorizontal.: <[^>]*[1-3]>" "$OUT/max.txt" && grep -q ".maximizeVertical.: <[^>]*[1-3]>" "$OUT/max.txt"'
@@ -130,12 +131,12 @@ kwin /WindowsRunner krunner1.Match KCalc > "$OUT/windows.txt"
 check "brings an app that is open to the front, not a second one" 'grep -q "^front app: KCalc" "$OUT/raised.txt" && [ "$(pgrep -cx kcalc)" = 1 ]'
 step '{"kind":"open_app","text":"KWrite"}'; sleep 2; screen raised2
 check "and another one" 'grep -q "^front app: KWrite" "$OUT/raised2.txt" && [ "$(pgrep -cx kwrite)" = 1 ]'
-"$V" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1
+"$T" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1
 check "takes a picture of the screen" 'file -b "$OUT/picture.jpg" | grep -q 1280x800 && same_panel "$OUT/picture.jpg" "$OUT/seen-$SEEN.jpg"'
-"$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
+"$T" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 printf '[General]\ncount=1\nrules=1\n\n[1]\nDescription=no keyboard for it\nwmclass=kcalc\nwmclassmatch=2\nacceptfocus=false\nacceptfocusrule=2\n' > "$XDG_CONFIG_HOME/kwinrulesrc"; kwin /KWin KWin.reconfigure > /dev/null; sleep 1
-"$V" step '{"kind":"open_app","text":"KCalc"}' > "$OUT/behind.txt" 2>&1; look behind
+"$T" step '{"kind":"open_app","text":"KCalc"}' > "$OUT/behind.txt" 2>&1; look behind
 check "says so when an app does not come to the front" 'grep -q "KCalc did not come to the front" "$OUT/behind.txt"'
 pkill -x kcalc; rm "$XDG_CONFIG_HOME/kwinrulesrc"; kwin /KWin KWin.reconfigure > /dev/null; sleep 1
 

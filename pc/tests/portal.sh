@@ -9,6 +9,7 @@ if [ -z "${VESPER_INSIDE:-}" ]; then
   exec dbus-run-session -- bash "$(pwd)/portal.sh" "$@"
 fi
 V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0
+T=${VESPER_TRIAL:-$V} # `do`, `step` and `picture` past the running app: a build with --features trial
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper; mkdir -p "$DATA"
 mkdir -p "$XDG_DATA_HOME/applications"; sed "s|^Exec=.*|Exec=$V|" ../package/vesper.desktop > "$XDG_DATA_HOME/applications/vesper.desktop"
@@ -36,7 +37,7 @@ end_it() { # what GNOME does when the screen is locked
   for f in inhibit uninhibit; do gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "global.backend.get_remote_access_controller().${f}_remote_access()" >> "$OUT/look.txt" 2>&1; done
 }
 dbus-monitor --session "interface='org.gnome.Mutter.RemoteDesktop.Session'" "type='error'" > "$OUT/bus.txt" 2>&1 &
-step() { echo "$ $*" >> "$OUT/steps.txt"; "$V" step "$@" >> "$OUT/steps.txt" 2>&1; look; }
+step() { echo "$ $*" >> "$OUT/steps.txt"; "$T" step "$@" >> "$OUT/steps.txt" 2>&1; look; }
 start() { "$V" >> "$OUT/app.txt" 2>&1 & APP=$!; }
 logged() { for _ in $(seq 60); do grep -q "$1" "$DATA/vesper.log" && break; sleep 0.5; done; }
 
@@ -52,7 +53,7 @@ if [ -n "$GLOBAL" ]; then
   start; logged "has the shortcut"
 fi
 sleep 1
-"$V" step '{"kind":"key","text":"esc"}' # GNOME starts with its overview, where such shortcuts do not count
+"$T" step '{"kind":"key","text":"esc"}' # GNOME starts with its overview, where such shortcuts do not count
 if [ -n "$GLOBAL" ]; then look
   # without a microphone Vesper says so instead
   touch "$OUT/talk"; for _ in $(seq 20); do grep -q "voice session on\|No microphone was found" "$DATA/vesper.log" && break; sleep 0.5; done; look
@@ -72,7 +73,7 @@ RETURN='{"kind":"key","text":"return"}'; PASTE='{"kind":"key","text":"ctrl+shift
 pkill -STOP xclip; while sleep 0.25; do pkill -CONT xclip; sleep 0.05; pkill -STOP xclip; done & SLOW=$!
 step '{"kind":"type","text":"Hello, World! (2 + 2 = 4)\nsecond line"}' "$RETURN" '{"kind":"scroll","text":"down"}' "$RETURN"
 kill $SLOW; pkill -CONT xclip
-"$V" screen > "$OUT/unread.txt" 2>&1
+"$T" screen > "$OUT/unread.txt" 2>&1
 check "says so when it cannot read the app in front" 'grep -qx "front app: an app that cannot be read" "$OUT/unread.txt"'
 step '{"kind":"type","text":"مرحبا بالعالم، هذا نص أطول من قطعة واحدة 😀 é"}' "$RETURN" "$WAIT" "$WAIT" "$PASTE" "$RETURN" "$WAIT"
 step '{"kind":"key","text":"ctrl+d"}'
@@ -83,14 +84,14 @@ check "types letters that the keyboard does not have" 'grep -qxF "مرحبا ب�
 check "gives the clipboard back" 'grep -qxF "what was there" "$OUT/typed.txt"'
 foot sh -c "cat > '$OUT/frozen.txt'" 2>> "$OUT/foot.txt" & sleep 3
 printf 'from an app that froze' | xclip -selection clipboard -i; sleep 0.5; pkill -STOP xclip
-"$V" step '{"kind":"type","text":"one line\nand another"}' > "$OUT/kept.txt" 2>&1; pkill -CONT xclip; look
+"$T" step '{"kind":"type","text":"one line\nand another"}' > "$OUT/kept.txt" 2>&1; pkill -CONT xclip; look
 check "types nothing when the clipboard cannot be saved" 'grep -q "I typed nothing" "$OUT/kept.txt" && [ ! -s "$OUT/frozen.txt" ]'
 sleep 2; check "the desktop's own services do not crash over that" '! gone'
 pkill foot; sleep 1
 foot sh -c "cat > '$OUT/long.txt'" 2>> "$OUT/foot.txt" & sleep 3
 LETTERS=$(printf 'Typed letter by letter, until somebody says stop. %.0s' 1 2 3 4 5 6 7 8)
-for text in x "$LETTERS"; do T=$(date +%s%N); "$V" step "{\"kind\":\"type\",\"text\":\"$text\"}" >> "$OUT/steps.txt" 2>&1; echo "${#text} letters in $((($(date +%s%N) - T) / 1000000)) ms" >> "$OUT/look.txt"; done
-"$V" step "{\"kind\":\"type\",\"text\":\"$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS\"}" > "$OUT/ended.txt" 2>&1 & TYPES=$!
+for text in x "$LETTERS"; do T=$(date +%s%N); "$T" step "{\"kind\":\"type\",\"text\":\"$text\"}" >> "$OUT/steps.txt" 2>&1; echo "${#text} letters in $((($(date +%s%N) - T) / 1000000)) ms" >> "$OUT/look.txt"; done
+"$T" step "{\"kind\":\"type\",\"text\":\"$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS$LETTERS\"}" > "$OUT/ended.txt" 2>&1 & TYPES=$!
 sleep 1.5; end_it; wait $TYPES; look
 check "stops when the desktop takes the keyboard away" 'grep -q "took the keyboard and the mouse away" "$OUT/ended.txt"'
 # GNOME's portal falls over a key that is on its way while it ends the permission; until the next login the one above it then
@@ -99,32 +100,32 @@ if gone; then echo "note: GNOME's portal has crashed"; portals; fi
 pkill foot; sleep 1
 # the first ones are those that were cut off; without free_shift shift stays down: "LS", and no line break
 foot sh -c "cat > '$OUT/capitals.txt'" 2>> "$OUT/foot.txt" & sleep 3
-python3 cut-off.py; "$V" step '{"kind":"type","text":"A: B|C ls"}' "$RETURN" >> "$OUT/steps.txt" 2>&1; sleep 1; pkill foot; sleep 1
+python3 cut-off.py; "$T" step '{"kind":"type","text":"A: B|C ls"}' "$RETURN" >> "$OUT/steps.txt" 2>&1; sleep 1; pkill foot; sleep 1
 check "types capitals after programs were cut off in the middle of one" 'grep -qxE "A+: B[|]C ls" "$OUT/capitals.txt"'
-xterm & sleep 3; "$V" screen > "$OUT/older.txt" 2>&1
+xterm & sleep 3; "$T" screen > "$OUT/older.txt" 2>&1
 check "knows an X11 app by its name" 'grep -qix "front app: xterm" "$OUT/older.txt"'
 step '{"kind":"key","text":"ctrl+d"}'; sleep 1
 step '{"kind":"open_app","text":"Calculator"}'; sleep 4
 step '{"kind":"window","text":"maximize"}'; sleep 1
-"$V" screen > "$OUT/large.txt" 2>&1
+"$T" screen > "$OUT/large.txt" 2>&1
 check "knows the places in a window that fills the screen" 'grep -qE "Button \"7\" \([0-9]+,[0-9]+\)" "$OUT/large.txt"'
 AT=$(sed -nE 's/.*Button "7" \(([0-9]+),([0-9]+)\).*/"x":\1,"y":\2/p' "$OUT/large.txt" | head -1)
 step "{\"kind\":\"click_xy\",$AT}"; sleep 1
-"$V" screen > "$OUT/clicked.txt" 2>&1
+"$T" screen > "$OUT/clicked.txt" 2>&1
 check "clicks at a place" 'grep -qE "(TextArea|TextField|StaticText)[^\"]*\"7" "$OUT/clicked.txt"'
 step '{"kind":"window","text":"left"}'; sleep 1
-"$V" screen > "$OUT/left.txt" 2>&1
+"$T" screen > "$OUT/left.txt" 2>&1
 check "puts a window on the left, and claims no places then" 'grep -q "Button \"7\"" "$OUT/left.txt" && ! grep -q "Button \"7\" (" "$OUT/left.txt"'
 step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
 step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
-"$V" screen > "$OUT/editor.txt" 2>&1
+"$T" screen > "$OUT/editor.txt" 2>&1
 check "opens an app that the desktop starts, and writes Arabic and a smiley" 'grep -q "^front app: Text Editor" "$OUT/editor.txt" && grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
 windows() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "global.display.list_all_windows().filter(w => w.window_type == 0).length"; }
 WINDOWS=$(windows)
-step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised.txt" 2>&1
+step '{"kind":"open_app","text":"Calculator"}'; "$T" screen > "$OUT/raised.txt" 2>&1
 check "brings an app that is open to the front, not a second one" 'grep -q "^front app: Calculator" "$OUT/raised.txt" && [[ $WINDOWS = *true*2* ]] && [ "$(windows)" = "$WINDOWS" ]'
 foot sleep 60 2>> "$OUT/foot.txt" & sleep 3
-step '{"kind":"open_app","text":"Text Editor"}'; "$V" screen > "$OUT/third.txt" 2>&1; pkill foot; sleep 1
+step '{"kind":"open_app","text":"Text Editor"}'; "$T" screen > "$OUT/third.txt" 2>&1; pkill foot; sleep 1
 check "finds the right one of three" 'grep -q "^front app: Text Editor" "$OUT/third.txt"'
 # with an Arabic keyboard the desktop presses no English letter for anybody
 now() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "Main.panel.statusArea.keyboard._inputSourceManager.currentSource.id"; }
@@ -134,9 +135,9 @@ for on in us ara; do
   echo "$on: $(now), GNOME has written down $(gsettings get org.gnome.desktop.input-sources mru-sources)" | tee -a "$OUT/layout.txt"
   step '{"kind":"open_app","text":"Text Editor"}'; sleep 1
   step '{"kind":"key","text":"ctrl+a"}' '{"kind":"type","text":"'$on' and English, 12 + 3?"}'; sleep 1
-  "$V" screen > "$OUT/editor-$on.txt" 2>&1
+  "$T" screen > "$OUT/editor-$on.txt" 2>&1
   check "of two keyboards $on is on: finds an open app, shortcuts, English letters" 'grep -q "^$on: .*$on\"" "$OUT/layout.txt" && grep -q "^front app: Text Editor" "$OUT/editor-$on.txt" && grep -q "TextArea \"$on and English, 12 + 3?\"" "$OUT/editor-$on.txt"'
-  step '{"kind":"open_app","text":"Calculator"}'; "$V" screen > "$OUT/raised-$on.txt" 2>&1
+  step '{"kind":"open_app","text":"Calculator"}'; "$T" screen > "$OUT/raised-$on.txt" 2>&1
   check "of two keyboards $on is on: finds the other app too" 'grep -q "^front app: Calculator" "$OUT/raised-$on.txt" && [ "$(windows)" = "$WINDOWS" ]'
   foot sh -c "cat > '$OUT/terminal-$on.txt'" 2>> "$OUT/foot.txt" & sleep 3
   step '{"kind":"type","text":"in a terminal: ls -la | wc"}' "$RETURN" "$WAIT" '{"kind":"key","text":"ctrl+d"}'; sleep 1
@@ -151,9 +152,9 @@ for on in fr de; do
 done
 gsettings reset org.gnome.desktop.input-sources sources; gsettings reset org.gnome.desktop.input-sources mru-sources; sleep 1
 step '{"kind":"open_app","text":"Calculator"}'
-"$V" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1
+"$T" picture "$OUT/picture.jpg" > "$OUT/picture.txt" 2>&1
 check "takes a picture of the screen" '[ "$(file -b "$OUT/picture.jpg" | grep -o "1280x800")" = 1280x800 ]'
-"$V" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
+"$T" picture "$OUT/again.jpg" >> "$OUT/picture.txt" 2>&1
 check "leaves no file behind" '! ls ~/Pictures/*.png ~/*.png 2> /dev/null'
 # the way people use it: a click on the bat, a typed command, and a pretend AI answers
 python3 fake_ai.py 8765 "Text Editor" > "$OUT/ai.txt" 2>&1 &
@@ -167,7 +168,7 @@ check "draws after a click on the bat and a typed command" 'grep -q "draw how ra
 end_it; sleep 21 # it does not take back at once what the desktop took away
 step '{"kind":"click_xy","x":640,"y":'"${BAT_Y:-68}"'}'; sleep 1
 step '{"kind":"type","text":"write hello"}'; step '{"kind":"key","text":"return"}'; sleep 14; look
-"$V" screen > "$OUT/hello.txt" 2>&1
+"$T" screen > "$OUT/hello.txt" 2>&1
 check "goes on after the screen was locked" 'grep -q "the desktop ended the permission" "$DATA/vesper.log" && grep -q "^front app: Text Editor" "$OUT/hello.txt" && grep -q "Hello from Vesper, مرحبا 😀" "$OUT/hello.txt"'
 check "the desktop asked only once for each" '[ "$(grep -c "presses Share" "$OUT/person.txt")" = 1 ] && [ "$(grep -c "presses Allow" "$OUT/person.txt")" = 1 ]'
 cat "$OUT/person.txt" "$OUT/look.txt" "$OUT/picture.txt" "$OUT/steps.txt" "$OUT/typed.txt" "$DATA/vesper.log"; head -5 "$OUT"/{foot,unread,kept,ended,older,large,clicked,left,editor,raised,third,editor-us,raised-us,terminal-us,editor-ara,raised-ara,terminal-ara,bars,hello}.txt; grep -i "virtual\|remote\|No keycode" "$OUT/shell.txt" | tail -5

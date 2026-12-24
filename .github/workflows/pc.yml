@@ -21,6 +21,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      VESPER_TRIAL: ${{ github.workspace }}/trial/vesper.exe
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache/restore@v4
@@ -32,7 +34,13 @@ jobs:
           key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
+      # first the build for the tests, with `do` and `step` past the running app; the one after it is what gets packaged
+      - run: cargo build --release --locked --features trial && mkdir -p ../trial && cp target/release/vesper.exe ../trial/
       - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-windows
+          path: trial
       - run: set -o pipefail; cargo test --release --locked --no-run 2>&1 | tee ../built.txt
       - uses: actions/cache/save@v4 # also when a test fails later
         if: steps.cache.outputs.cache-hit != 'true'
@@ -78,8 +86,14 @@ jobs:
         os: [windows-11-arm, windows-2022] # the first one runs the same program as other PCs
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      VESPER_TRIAL: ${{ github.workspace }}/trial/vesper.exe
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: trial-windows
+          path: trial
       - uses: actions/download-artifact@v5
         with:
           name: packages-windows
@@ -122,6 +136,8 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04] # the program for everyone is built on the older one
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      VESPER_TRIAL: ${{ github.workspace }}/trial/vesper
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache/restore@v4
@@ -134,7 +150,14 @@ jobs:
       - run: bash tests/install.sh xvfb xfwm4 mousepad gnome-calculator gnome-control-center at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin libttspico-utils espeak-ng pulseaudio pulseaudio-utils xterm x11-xkb-utils
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
+      # first the build for the tests, with `do` and `step` past the running app; the one after it is what gets packaged
+      - run: cargo build --release --locked --features trial && mkdir -p ../trial && cp target/release/vesper ../trial/
       - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-22.04'
+        with:
+          name: trial-linux
+          path: trial
       - run: cargo test --release --locked --no-run
       - uses: actions/cache/save@v4 # also when a test fails later
         if: steps.cache.outputs.cache-hit != 'true'
@@ -189,8 +212,15 @@ jobs:
         screen: [plain, enlarged]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    env:
+      VESPER_TRIAL: ${{ github.workspace }}/trial/vesper
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: trial-linux
+          path: trial
+      - run: chmod +x ../trial/vesper
       - uses: actions/download-artifact@v5
         with:
           name: packages-linux
@@ -221,6 +251,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
+      VESPER_TRIAL: ${{ github.workspace }}/trial/vesper
       WM: bash tests/wm.sh ${{ matrix.wm }}
       WM_START: 15
       DESK: ${{ matrix.desk }}
@@ -230,6 +261,11 @@ jobs:
       VESPER_CANCELLED: ${{ matrix.cancelled }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: trial-linux
+          path: trial
+      - run: chmod +x ../trial/vesper
       - uses: actions/download-artifact@v5
         with:
           name: packages-linux
@@ -250,8 +286,15 @@ jobs:
         monitors: [one, scaled, two]
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    env:
+      VESPER_TRIAL: ${{ github.workspace }}/trial/vesper
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: trial-linux
+          path: trial
+      - run: chmod +x ../trial/vesper
       - uses: actions/download-artifact@v5
         with:
           name: packages-linux
@@ -265,9 +308,45 @@ jobs:
           name: kde-${{ matrix.monitors }}
           path: |
             pictures
+  agents: # other programs controlling the installed Vesper (`vesper do`, `vesper mcp`), beside the desktops above
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: packages-linux
+          path: packages
+      - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb xfwm4 mousepad lxterminal gnome-control-center at-spi2-core dbus dbus-x11 x11-utils xdotool xclip libglib2.0-bin python3-gi gir1.2-gtk-3.0 fonts-noto-core
+      - run: bash tests/desktop.sh bash tests/agents.sh /usr/bin/vesper "$VESPER_PICTURES"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agents-linux
+          path: |
+            pictures
+  agents-windows:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: packages-windows
+          path: packages
+      - run: MSYS2_ARG_CONV_EXCL='*' ../packages/Vesper-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+      - run: bash tests/agents.sh "$LOCALAPPDATA/Programs/Vesper/Vesper.exe" "$VESPER_PICTURES"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agents-windows
+          path: |
+            pictures
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, desktops, linux, wayland, xorg, kde]
+    needs: [windows, desktops, linux, wayland, xorg, kde, agents, agents-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
