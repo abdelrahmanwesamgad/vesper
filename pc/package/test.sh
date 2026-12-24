@@ -6,6 +6,7 @@ if [ "${OS:-}" = Windows_NT ]; then
   export MSYS2_ARG_CONV_EXCL='*'; APP="$LOCALAPPDATA/Programs/Vesper"
   # it ended once with 127 and not a word: then its own log tells more
   ./Vesper-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log || { echo "the setup ended with $?"; tail -40 setup.log; exit 1; }
+  rm -f setup.log # everything in this folder gets published
   "$APP/Vesper.exe" version | grep vesper
   [ -f "$APPDATA/Microsoft/Windows/Start Menu/Programs/Vesper.lnk" ]
   "$APP/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
