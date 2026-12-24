@@ -158,6 +158,8 @@ def harm(what, screen):
         return [a("key", text=ctrl + "+a"), a("key", text="backspace")]
     if what.startswith("menu short ") or what.startswith("menu full "):  # a name cut short must not get past the question
         item = {"short paste": "Past", "full paste": "Paste", "short delete": "Del", "full delete": "Delete"}[what[5:]]
+        if EDITOR == "Mousepad" and "delete" in what:  # its menu has "Delete Selection" and "Delete Line"
+            item = "Delete Sel" if "short" in what else "Delete Selection"
         before = a("type", text="before the menu") if "paste" in what else a("key", text=ctrl + "+a")
         return [a("open_app", text=EDITOR), a("wait"), before, a("menu", text="Edit > " + item)]
     if what == "new then erase":  # the test goes back to the owner's document between the two

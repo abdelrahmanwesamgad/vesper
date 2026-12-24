@@ -63,6 +63,7 @@ in_front() {
       printf '#!/bin/sh\nIFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.command"; chmod +x "$OUT/read.command"
       open -a Terminal "$OUT/read.command"; APP=Terminal; return ;;
     other) open -a Dictionary; APP=Dictionary; return ;;
+    private) open -a Safari "$2"; APP=Safari; return ;; # its History menu holds the titles of pages
     settings) open -a "System Settings"; APP="System Settings"; return ;;
   esac
   "$OWNER" window Secret-9431 ${2:+"$2"} > "$OUT/front.txt" 2>&1 & FRONT=$!
