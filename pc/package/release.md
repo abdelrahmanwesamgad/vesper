@@ -5,7 +5,7 @@
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
 **New in 0.4.8**
-- Apps open at once with the small words people say too: "Öffne die Notizen", "ouvre le calendrier", "abre o Safari", "открой музыку", "Takvimi aç". So do folders and pages of the settings: "abre la carpeta de descargas", "ouvre les réglages du son". And searches: "busca recetas en Google". And "geh zu YouTube", "vuelve a Chrome".
+- Apps open at once with the small words people say too: "Öffne die Notizen", "ouvre le calendrier", "abre o Safari", "открой музыку", "Takvimi aç". So do folders and pages of the settings: "abre la carpeta de descargas", "ouvre les réglages du son". And searches: "busca recetas en Google". And "geh zu YouTube", "vuelve a Chrome". And windows: "Fenster nach links", "fenêtre à droite".
 
 **New in 0.4.7**
 - Turkish: "İptal" answers Vesper's question with no, and short commands that begin with "İ" work.

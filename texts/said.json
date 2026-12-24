@@ -6,6 +6,8 @@
   "go forward": ["forwards", "forward"]
 },
 "de": {
+  "put this window on the left": ["fenster nach links", "fenster links", "das fenster nach links", "dieses fenster nach links", "schieb das fenster nach links", "schiebe das fenster nach links", "fenster auf die linke seite"],
+  "put this window on the right": ["fenster nach rechts", "fenster rechts", "das fenster nach rechts", "dieses fenster nach rechts", "schieb das fenster nach rechts", "schiebe das fenster nach rechts", "fenster auf die rechte seite"],
   "go to": ["geh zu", "geh auf", "gehe zu", "gehe auf", "geh zum", "geh zur", "gehe zum", "gehe zur"],
   "switch to": ["wechsle zu", "wechsle zum", "wechsle zur", "wechsel zu", "wechsel zum", "wechsel zur", "zurück zu", "zurück zum", "zurück zur"],
   "google": ["suche {} bei google", "suche nach {} bei google", "such {} bei google", "such nach {} bei google", "suche bei google nach {}", "suche {} auf google", "suche auf google nach {}"],
@@ -51,6 +53,8 @@
   "exit full screen": ["vollbild beenden", "vollbild verlassen"]
 },
 "es": {
+  "put this window on the left": ["ventana a la izquierda", "la ventana a la izquierda", "pon la ventana a la izquierda", "pon esta ventana a la izquierda", "mueve la ventana a la izquierda"],
+  "put this window on the right": ["ventana a la derecha", "la ventana a la derecha", "pon la ventana a la derecha", "pon esta ventana a la derecha", "mueve la ventana a la derecha"],
   "go to": ["ve a", "ve al", "ir a"],
   "switch to": ["cambia a", "cambia al", "vuelve a", "vuelve al"],
   "google": ["busca {} en google", "busca en google {}", "buscar {} en google", "buscar en google {}"],
@@ -96,6 +100,8 @@
   "exit full screen": ["salir de pantalla completa", "sal de pantalla completa"]
 },
 "fr": {
+  "put this window on the left": ["fenêtre à gauche", "la fenêtre à gauche", "mets la fenêtre à gauche", "mets cette fenêtre à gauche", "déplace la fenêtre à gauche"],
+  "put this window on the right": ["fenêtre à droite", "la fenêtre à droite", "mets la fenêtre à droite", "mets cette fenêtre à droite", "déplace la fenêtre à droite"],
   "go to": ["va sur", "va à", "va au", "allez sur", "allez à"],
   "switch to": ["passe à", "passe au", "passe sur", "reviens à", "reviens au", "reviens sur", "retourne à", "retourne au", "retourne sur"],
   "google": ["cherche {} sur google", "recherche {} sur google", "cherche sur google {}", "recherche sur google {}"],
@@ -142,6 +148,8 @@
   "exit full screen": ["quittez le plein écran", "quitte le plein écran", "quitter le plein écran"]
 },
 "it": {
+  "put this window on the left": ["finestra a sinistra", "la finestra a sinistra", "metti la finestra a sinistra", "metti questa finestra a sinistra", "sposta la finestra a sinistra"],
+  "put this window on the right": ["finestra a destra", "la finestra a destra", "metti la finestra a destra", "metti questa finestra a destra", "sposta la finestra a destra"],
   "go to": ["vai a", "vai al", "vai su"],
   "switch to": ["passa a", "passa al", "torna a", "torna al", "torna su"],
   "google": ["cerca {} su google", "cerca su google {}"],
@@ -187,6 +195,8 @@
   "exit full screen": ["esci da schermo intero"]
 },
 "pt": {
+  "put this window on the left": ["janela à esquerda", "a janela à esquerda", "coloque a janela à esquerda", "coloca a janela à esquerda", "ponha a janela à esquerda"],
+  "put this window on the right": ["janela à direita", "a janela à direita", "coloque a janela à direita", "coloca a janela à direita", "ponha a janela à direita"],
   "go to": ["vá para", "vá para o", "vá para a", "vai para", "vai para o", "vai para a"],
   "switch to": ["mude para", "mude para o", "mude para a", "muda para", "volte para", "volte para o", "volte para a", "volta para"],
   "google": ["pesquise {} no google", "pesquisa {} no google", "pesquisar {} no google", "procure {} no google", "busque {} no google", "pesquise no google {}", "procure no google {}"],
@@ -231,6 +241,8 @@
   "exit full screen": ["sair da tela cheia", "sai da tela cheia"]
 },
 "ru": {
+  "put this window on the left": ["окно влево", "сдвинь окно влево", "передвинь окно влево", "перемести окно влево", "окно налево"],
+  "put this window on the right": ["окно вправо", "сдвинь окно вправо", "передвинь окно вправо", "перемести окно вправо", "окно направо"],
   "go to": ["перейди в", "перейди на", "зайди в", "зайди на"],
   "switch to": ["переключись на", "вернись в", "вернись на"],
   "google": ["найди {} в гугле", "найди в гугле {}", "найди {} в google", "найди в google {}", "поищи {} в гугле", "поищи в гугле {}", "поищи {} в google", "поищи в google {}", "загугли {}"],
@@ -277,6 +289,8 @@
   "exit full screen": ["выйди из полноэкранного режима"]
 },
 "tr": {
+  "put this window on the left": ["pencereyi sola al", "pencereyi sola taşı", "pencereyi sola koy", "bu pencereyi sola al"],
+  "put this window on the right": ["pencereyi sağa al", "pencereyi sağa taşı", "pencereyi sağa koy", "bu pencereyi sağa al"],
   "google": ["google'da {} ara", "{} google'da ara"],
   "open my downloads folder": ["indirilenler klasörü"],
   "open my documents folder": ["belgeler", "belgeler klasörü"],
@@ -319,6 +333,8 @@
   "exit full screen": ["tam ekrandan çık"]
 },
 "ar": {
+  "put this window on the left": ["حرك النافذة لليسار", "النافذة على اليسار", "حط النافذة على اليسار", "ضع النافذة على اليسار", "حرك النافذة إلى اليسار"],
+  "put this window on the right": ["حرك النافذة لليمين", "النافذة على اليمين", "حط النافذة على اليمين", "ضع النافذة على اليمين", "حرك النافذة إلى اليمين"],
   "go to": ["اذهب إلى", "اذهب الى", "روح على"],
   "switch to": ["انتقل إلى", "انتقل الى", "ارجع إلى", "ارجع الى"],
   "google": ["ابحث عن {} في جوجل", "ابحث في جوجل عن {}", "ابحث عن {} في google", "ابحث في google عن {}", "ابحث عن {} في قوقل", "ابحث في قوقل عن {}"],
