@@ -1033,7 +1033,7 @@ mod tests {
         assert!(guards_privacy("Settings", "Windows Update"));
         assert!(guards_privacy("Settings", "Updates"));
         assert!(guards_privacy("Settings", "Camera"));
-        assert!(guards_privacy("Settings", "المظهر"));
+        assert!(guards_privacy("Settings", "صفحة جديدة"));
         assert!(guards_privacy("Settings", ""));
         assert!(guards_privacy("System Settings", "Privacy — System Settings"));
         assert!(guards_privacy("Windows Security", "Virus & threat protection"));
