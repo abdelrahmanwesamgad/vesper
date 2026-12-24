@@ -213,10 +213,13 @@ fn the_settings_tell_their_page() {
     assert!(page.is_empty() || !asks, "{page}");
 }
 
-/// KDE's settings in the language of the desktop.
+/// KDE's settings in the language of the desktop. Needs systemsettings, plasma-desktop, kscreen and plasma-pa, too much for every run.
 #[test]
 #[ignore]
 fn the_settings_of_kde_tell_their_page() {
+    if !in_path("systemsettings") {
+        return println!("skipped: KDE's settings are not installed");
+    }
     start().unwrap();
     for (name, asks) in [("kcm_users", true), ("kcm_kscreen", false), ("kcm_pulseaudio", false), ("kcm_keyboard", false)] {
         let mut settings = std::process::Command::new("systemsettings").arg(name).spawn().unwrap();
