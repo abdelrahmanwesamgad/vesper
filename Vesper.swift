@@ -3102,6 +3102,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             w.isOpaque = false
             w.hasShadow = false
             w.level = .screenSaver
+            w.alphaValue = asking ? 0 : 1
             w.ignoresMouseEvents = true
             w.isReleasedWhenClosed = false
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -3176,6 +3177,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
     }
 
     /// Called off the main thread; waits for the button or a spoken answer.
+    static let questionLevel = NSWindow.Level.screenSaver + 2 // the drawings are at screenSaver, their ✕ one above
+    private var asking = false
+    /// Also those that come while the question is open.
+    func hideDrawings(_ hidden: Bool) {
+        asking = hidden
+        for w in overlays + [closer] { w.alphaValue = hidden ? 0 : 1 }
+        arrow.window.contentView?.isHidden = hidden
+    }
     func ask(_ what: String, for task: Agents.Task? = nil) -> Bool {
         if !App.mustAsk(task) { log("bypass, not asked: \(what)"); return true }
         var ok = false, shown: NSWindow?
@@ -3183,10 +3192,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             if task?.cancel.isSet == true { return }
             let front = NSWorkspace.shared.frontmostApplication
             let alert = NSAlert()
-            alert.messageText = (task.map { tr("Agent: \($0.caller)") + "\n" } ?? "") + tr("Vesper wants to:") + " " + (task == nil ? tr(String(what.prefix(400))) : what.components(separatedBy: "\n\n").map(tr).joined(separator: "\n\n"))
+            alert.messageText = (task.map { tr("Agent: \($0.shown)") + "\n" } ?? "") + tr("Vesper wants to:") + " " + (task == nil ? tr(String(what.prefix(400))) : what.components(separatedBy: "\n\n").map(tr).joined(separator: "\n\n"))
             alert.addButton(withTitle: tr("Cancel")) // default, so a stray Return cancels
             alert.addButton(withTitle: tr("Allow"))
             NSApp.activate(ignoringOtherApps: true)
+            if task != nil { // nothing the agent drew may lie over it or beside it
+                self.hideDrawings(true)
+                alert.window.level = App.questionLevel
+                RunLoop.main.perform(inModes: [.modalPanel]) { alert.window.level = App.questionLevel } // a modal window gets a level of its own
+            }
+            defer { if task != nil { self.hideDrawings(false) } }
             if task != nil { // it comes up while the user works: a click meant for something else must not allow it
                 let allow = alert.buttons[1]
                 allow.isEnabled = false

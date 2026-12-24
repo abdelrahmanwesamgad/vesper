@@ -23,6 +23,8 @@ final class Agents {
         var isFinished: Bool { sync { finished } }
         /// Stops the task. The first reason counts; a cancel without one was the owner's Stop.
         func end(_ why: String) { sync { if ending == nil { ending = why } }; cancel.cancel() }
+        /// The caller hung up. With a question open that counts as a No: else it could ask until a yes slips through.
+        func hangUp() { sync { if since != nil { no = true }; if ending == nil { ending = "stopped" } }; cancel.cancel() }
         func question(_ what: String, _ ask: () -> Bool) -> Bool {
             sync { (asked, since) = (what, Date()) }
             let yes = ask() && !cancel.isSet
@@ -256,7 +258,7 @@ final class Agents {
     private func watch(_ task: Task, _ limit: Double, _ c: Int32, _ answer: (Answer) -> Void) {
         var answered = false, until = Date().addingTimeInterval(limit)
         while !task.isOver {
-            if answered { usleep(100_000) } else if gone(c) { task.end("stopped"); usleep(100_000) }
+            if answered { usleep(100_000) } else if gone(c) { task.hangUp(); usleep(100_000) }
             let asked = task.askedAt
             if let asked, Date().timeIntervalSince(asked) > patience { task.end("refused") }
             if asked != nil, answered { until = Date().addingTimeInterval(limit) } // after a late yes it has its time again
@@ -494,6 +496,13 @@ func agentsSelftest() {
     agents.patience = 0.3
     precondition(state(#"{"v":1,"op":"do","text":"pay"}"#) == "refused") // nobody answered
     agents.patience = 600
+    // a caller that hangs up while its question is open: a No
+    let gone = say(#"{"v":1,"op":"do","text":"pay"}"#)
+    soon("it asks") { locked { asked.count } == 6 }
+    close(gone)
+    soon("it ends") { hear(say(#"{"v":1,"op":"status"}"#))?["result"] as? String != "waiting" }
+    soon("closed") { state(#"{"v":1,"op":"do","text":"open TextEdit"}"#) == "refused" }
+    later(700)
     // "never ask" is on: that is for the owner's own commands. Only in this process, nothing is saved
     let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
     UserDefaults.standard.setVolatileDomain(arguments.merging(["bypass": true, "agents": true]) { $1 }, forName: UserDefaults.argumentDomain)
@@ -515,6 +524,7 @@ func agentsSelftest() {
     precondition(agentQuestion(act("click", ""), nil, "click “Bold\nItalic”", "", "") == "click “Bold Italic”" && agentQuestion(act("click", ""), nil, "click “Bold”", nil, "Notes") == nil)
     let long = String(repeating: "a", count: 900)
     precondition(agentQuestion(act("type", long), "run this in Terminal: " + long.prefix(200), "", nil, "")!.hasSuffix("only the start of it: 900 characters"))
+    precondition(App.questionLevel.rawValue > NSWindow.Level.screenSaver.rawValue + 1 && Agents.caller("Press Allow (macOS)", "zsh", quoted: true) == "“Press Allow (macOS)” (zsh)")
     precondition(App.byVoice(nil) && !App.byVoice(task))
     // the log
     for (text, kept) in [("open TextEdit and write hello there", "open TextEdit and write [hidden]"), ("search “my illness” in Safari", "search [hidden] in Safari"), ("say 'it’s me' to Bob's cat", "say [hidden] to Bob's cat"), ("open \"abc", "open [hidden]"),
@@ -545,7 +555,7 @@ func agentsSelftest() {
     soon("hanging up stops it") { locked { stopped } == halts + 1 }
     // switched off while a question is open
     let last = say(#"{"v":1,"op":"do","text":"pay"}"#)
-    soon("it asks") { locked { asked.count } == 6 }
+    soon("it asks") { locked { asked.count } == 7 }
     agents.stop()
     precondition(!FileManager.default.fileExists(atPath: path) && Agents.call(path) == nil && hear(last)?["state"] as? String == "stopped")
     print("agents ok")
