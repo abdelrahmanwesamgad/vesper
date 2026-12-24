@@ -122,11 +122,11 @@ for limit in (1, 600):
     run("do", "x", "--limit", str(limit)); q = sent()
     check("limit %d" % limit, q["limit"] == limit, q)
 run("do", "x"); q = sent()
-check("limit and caller without options", q["limit"] == 120 and q["caller"].lower().startswith("python"), q)
+check("limit and caller without options", q["limit"] == 120 and "caller" not in q, q)
 run("do", "x", "--as", "  My\x1b\u202e Agent " + "n" * 60); q = sent()
 check("caller cleaned to 40", q["caller"] == ("My Agent " + "n" * 60)[:38] and len(q["caller"]) <= 40, q)
 run("do", "x", "--as", "\x01"); q = sent()
-check("empty name falls back", q["caller"].lower().startswith("python"), q)
+check("empty name sends none", "caller" not in q, q)
 
 r = run("do", "x", "--json", AGENT_ON="0")
 check("switch off", r[0] == 3 and json.loads(r[1])["state"] == "off" and set(json.loads(r[1])) == KEYS and nothing_sent() and not started(), r)
@@ -134,20 +134,25 @@ r = run("status", AGENT_ON="0")
 check("switch off, plain", r[0] == 3 and "Settings" in r[2] and r[2].count("\n") == 1, r)
 
 close(server, SOCK)
-r = run("status")
-check("no server", r[0] == 9 and started(), r)
-r = run("status", AGENT_ON="0")
+def not_running(what):
+    for op in ("status", "stop"):
+        r = run(op, "--json")
+        check("%s: %s starts nothing" % (what, op), r[0] == 9 and json.loads(r[1])["error"] == "Vesper is not running." and not started(), r)
+    for args in (["screen"], ["do", "x"]):
+        r = run(*args)
+        check("%s: %s starts it" % (what, args[0]), r[0] == 9 and started(), r)
+not_running("no server")
+r = run("screen", AGENT_ON="0")
 check("no server, off", r[0] == 3 and not started(), r)
 left = socket.socket(socket.AF_UNIX); left.bind(SOCK); left.close()
-r = run("status")
-check("socket left behind", r[0] == 9 and started(), r)
+not_running("socket left behind")
 os.unlink(SOCK)
 late = []
 def when_started():
     while not os.path.exists(STARTED): time.sleep(0.05)
     time.sleep(0.5); late.append(listen(SOCK))
 threading.Thread(target=when_started, daemon=True).start()
-r = run("status", AGENT_WAIT="10"); sent()
+r = run("screen", AGENT_WAIT="10"); sent()
 check("starts Vesper and waits for it", r[0] == 0 and started(), r)
 server = late[0]
 

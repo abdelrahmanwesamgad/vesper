@@ -51,17 +51,11 @@ func agentLine(_ json: [String: Any]) -> String {
 
 func agentTextFits(_ text: String) -> Bool { (1...4000).contains(text.unicodeScalars.count) }
 
-/// The given name, cleaned to 40 visible characters; without one, the program that called us.
-func agentName(_ given: String?) -> String {
-    func clean(_ s: String) -> String {
-        let visible = s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
-        return String(String.UnicodeScalarView(visible.prefix(40))).trimmingCharacters(in: .whitespaces)
-    }
-    let name = clean(given ?? "")
-    if !name.isEmpty { return name }
-    var buffer = [CChar](repeating: 0, count: 256)
-    proc_name(getppid(), &buffer, UInt32(buffer.count))
-    return clean(String(cString: buffer))
+/// The given name, cleaned to 40 visible characters. Without one Vesper names the calling program itself.
+func agentName(_ given: String?) -> String? {
+    let visible = (given ?? "").unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+    let name = String(String.UnicodeScalarView(visible.prefix(40))).trimmingCharacters(in: .whitespaces)
+    return name.isEmpty ? nil : name
 }
 
 /// One request. cancel() hangs up from another thread, which stops the task in Vesper.
@@ -77,14 +71,17 @@ final class AgentCall {
         if fd >= 0 { shutdown(fd, SHUT_RDWR) }
     }
 
-    func ask(_ op: String, text: String? = nil, limit: Int = 120, caller: String, home: AgentHome) -> AgentReply {
+    func ask(_ op: String, text: String? = nil, limit: Int = 120, caller: String?, home: AgentHome) -> AgentReply {
         guard home.on() else {
             return AgentReply("off", "Vesper is not open to other programs. Its owner can turn on \"Let other programs control Vesper\" in Vesper's Settings.")
         }
-        var request: [String: Any] = ["v": 1, "op": op, "limit": limit, "caller": caller]
+        var request: [String: Any] = ["v": 1, "op": op, "limit": limit]
         if let text { request["text"] = text }
+        if let caller { request["caller"] = caller }
         var (sock, why) = connectAgent(home.socket)
-        if sock < 0, why == ENOENT || why == ECONNREFUSED { // not running
+        let absent = why == ENOENT || why == ECONNREFUSED
+        if sock < 0, absent, op == "status" || op == "stop" { return AgentReply("unreachable", "Vesper is not running.") }
+        if sock < 0, absent {
             home.start()
             let until = Date().addingTimeInterval(home.wait)
             while sock < 0, Date() < until, !cancelled {
