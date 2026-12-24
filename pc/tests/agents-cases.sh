@@ -75,7 +75,7 @@ restart true false
 
 # a real task, both ways
 v do "open the editor and write hello" --as Alpha
-check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" == Alpha* ]] && f steps | grep -q typed'
+check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" = "Alpha ("*")" ]] && f steps | grep -q typed'
 check "the line is in the editor" 'screen_has "Hello from Vesper"'
 helper mcp "$V" "type the other line" > "$OUT/mcp.txt" 2>&1
 check "vesper mcp: the talk and its four tools" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp.txt" && grep -q "^ping True" "$OUT/mcp.txt" && grep -q "^unknown True" "$OUT/mcp.txt"'
@@ -85,7 +85,7 @@ check "vesper mcp: its line is in the editor" 'screen_has "Second line over MCP"
 # one at a time, and every way to stop
 behind "take your time" --as Alpha; until_ 20 working
 v do "open the editor and write hello" --as Beta
-check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [[ "$(f by)" == Alpha* ]]'
+check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [[ "$(f by)" = "Alpha ("*")" ]]'
 v stop; check "vesper stop" '[ $CODE = 0 ]'
 collect; check "the first caller learns it was stopped" '[ $CODE = 7 ] && [ "$(f state)" = stopped ]'
 restart true false
@@ -104,6 +104,16 @@ restart true false
 limit 90 "$V" do "take your time" > /dev/null 2>&1 & GONE=$!; until_ 20 working
 kill_tree $GONE
 check "a caller that hangs up stops its task" 'until_ 20 "! working"'
+if [ -n "${CONSOLE:-}" ]; then # Windows: the same through vesper.com
+  restart true false
+  limit 90 "$CONSOLE" do "open the editor and write hello" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?
+  check "vesper.com do: done, and it is not taken for the caller" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" != [Vv]esper* ]]'
+  helper mcp "$CONSOLE" "type the other line" > "$OUT/mcp-console.txt" 2>&1
+  check "vesper.com mcp: the talk and vesper_do" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp-console.txt" && grep -q "^isError False" "$OUT/mcp-console.txt"'
+  "$CONSOLE" do "take your time" > /dev/null 2>&1 & GONE=$!
+  until_ 20 working && taskkill /F /PID "$(cat /proc/$GONE/winpid)"; KILLED=$? # only this one, not what it started
+  check "vesper.com hangs up: its task stops" '[ $KILLED = 0 ] && until_ 20 "! working"'
+fi
 restart true false
 owner say "take your time"; sleep 3
 v do "open the editor and write hello"

@@ -116,7 +116,7 @@ pub fn question(what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
 
 fn question_in(language: &str, what: &str, scale: f32) -> (Pixmap, [(f32, f32, f32, f32); 2]) {
     let tr = |text| crate::texts::translate(language, text);
-    let short: String = what.chars().take(400).collect();
+    let short: String = what.chars().take(700).collect();
     let f = &mut *fonts();
     let (w, room) = (420.0, 372.0);
     let lines = wrapped(f, &short, 14.0, Weight::NORMAL, room);

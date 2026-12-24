@@ -248,10 +248,10 @@ const GUARDED_SETTINGS_WORDS: &[&str] = &[
     "backup",
 ];
 
-const CTRL: u8 = 1;
-const SHIFT: u8 = 2;
-const ALT: u8 = 4;
-const SUPER: u8 = 8;
+pub const CTRL: u8 = 1;
+pub const SHIFT: u8 = 2;
+pub const ALT: u8 = 4;
+pub const SUPER: u8 = 8;
 
 fn risky_label_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -548,7 +548,7 @@ pub fn is_browser(app: &str) -> bool {
     named(app, BROWSERS)
 }
 
-fn is_file_manager(app: &str) -> bool {
+pub fn is_file_manager(app: &str) -> bool {
     if named(app, &["internet explorer"]) {
         return false;
     }
@@ -557,7 +557,7 @@ fn is_file_manager(app: &str) -> bool {
     base == "explorer" || named(app, FILE_MANAGERS)
 }
 
-fn is_desktop(front: &Front) -> bool {
+pub fn is_desktop(front: &Front) -> bool {
     let app = front.app.trim().to_lowercase();
     let win = front.window.trim().to_lowercase();
     (app.is_empty() && win.is_empty()) || app == "desktop" || win == "program manager"
@@ -595,14 +595,14 @@ pub fn is_risky_place(front: &Front) -> bool {
     !is_browser(&front.app) && named(&front.window, RISKY_ADMIN_APPS)
 }
 
-fn is_launcher(front: &Front) -> bool {
+pub fn is_launcher(front: &Front) -> bool {
     let app = front.app.trim().to_lowercase();
     let base = app.strip_suffix(".exe").unwrap_or(&app);
     matches!(base, "start" | "start menu" | "search" | "searchhost" | "windows search")
         || named(&front.app, LAUNCHERS)
 }
 
-fn is_settings_app(app: &str) -> bool {
+pub fn is_settings_app(app: &str) -> bool {
     let low = app.trim().to_lowercase();
     let base = low.strip_suffix(".exe").unwrap_or(&low);
     matches!(
@@ -681,23 +681,25 @@ pub fn guards_privacy(app: &str, window: &str) -> bool {
     parts.last().is_none_or(|p| SYSTEM.contains(p)) || !parts.iter().all(|p| PLAIN_SETTINGS.contains(p) || PLAIN_SETTINGS_ABROAD.contains(p))
 }
 
-/// Parses a shortcut like "ctrl+shift+n", "alt+f4", "Return", "Shift + 3".
-fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
-    let mut plain: String = combo
-        .to_lowercase()
-        .chars()
-        .filter(|c| *c != ' ' && *c != '_')
-        .collect();
-    plain = plain.replace("arrow", "");
+/// Models also write "Page Down", "left arrow", "forward_delete", and "ctrl++", which zooms in: + is on the key of =.
+fn plain_key(combo: &str) -> String {
+    let mut plain = combo.to_lowercase().replace([' ', '_'], "").replace("arrow", "");
     if plain.ends_with("++") {
         plain.pop();
         plain.push('=');
     }
-    if plain.is_empty() {
-        return None;
-    }
-    let mut parts: Vec<&str> = plain.split('+').collect();
-    // "+" alone must fail
+    plain
+}
+/// Whether something is missing between the plus signs: "+return", "super++r".
+pub fn has_empty_part(combo: &str) -> bool {
+    plain_key(combo).split('+').any(str::is_empty)
+}
+/// Parses a shortcut like "ctrl+shift+n", "alt+f4", "Return", "Shift + 3".
+/// The checks here and the systems, which press it, both take what this says. Empty parts are left out, "+return" is Return;
+/// guard::readable_key refuses them to agents.
+pub fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
+    let plain = plain_key(combo);
+    let mut parts: Vec<&str> = plain.split('+').filter(|p| !p.is_empty()).collect();
     let last = parts.pop()?;
     let key = match last {
         "a" => "a", "b" => "b", "c" => "c", "d" => "d", "e" => "e", "f" => "f", "g" => "g",
@@ -713,7 +715,8 @@ fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
         "tab" => "tab",
         "space" => "space",
         "backspace" => "backspace",
-        "delete" | "del" | "forwarddelete" => "delete",
+        "delete" => "delete",
+        "del" | "forwarddelete" => "del",
         "esc" | "escape" => "esc",
         "left" => "left", "right" => "right", "up" => "up", "down" => "down",
         "pageup" => "pageup", "pagedown" => "pagedown", "home" => "home", "end" => "end",
@@ -812,7 +815,7 @@ pub fn key_risk(text: &str, front: &Front, focus: &Focus) -> Option<String> {
     if code == "q" && flags & (CTRL | SHIFT) == (CTRL | SHIFT) {
         return Some("log out".into());
     }
-    if matches!(code, "delete" | "backspace") && flags & (CTRL | ALT) == (CTRL | ALT) {
+    if matches!(code, "delete" | "del" | "backspace") && flags & (CTRL | ALT) == (CTRL | ALT) {
         return Some("log out".into());
     }
     if code == "f4" && flags == ALT && is_desktop(front) {
@@ -851,7 +854,7 @@ pub fn key_risk(text: &str, front: &Front, focus: &Focus) -> Option<String> {
         return Some(format!("press “{}”", focus.label));
     }
     let fm = is_file_manager(&front.app);
-    if (code == "delete" && (!writing || (fm && flags & SHIFT != 0)))
+    if (matches!(code, "delete" | "del") && (!writing || (fm && flags & SHIFT != 0)))
         || (code == "backspace" && !writing)
         || (code == "d" && flags & CTRL != 0 && fm)
     {
@@ -872,7 +875,7 @@ fn url_host(url: &str) -> Option<String> {
     if host.is_empty() { None } else { Some(host.to_lowercase()) }
 }
 
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -996,9 +999,28 @@ pub fn step_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option
     }
 }
 
+/// Vesper itself: its icon and menu, its shortcut, its windows. No target for an agent's task.
+pub fn is_vespers(a: &Action, step: &str, front: &Front) -> bool {
+    let itself = |s: &str| s.trim().eq_ignore_ascii_case("vesper");
+    let key = || parse_key(&a.text);
+    match a.kind.as_str() {
+        "open_app" => a.text.to_lowercase().contains("vesper"),
+        "click" | "click_xy" if itself(step.trim_start_matches("click “").trim_end_matches('”')) => true,
+        "key" if key().is_some() && crate::ui::SHORTCUTS.iter().any(|s| parse_key(s) == key()) => true,
+        _ => touches_window(a) && itself(&front.app),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vesper_is_no_target() {
+        let own = |kind: &str, words: &str, app: &str, window: &str| is_vespers(&Action::new(kind, words), &format!("click “{words}”"), &front(app, window));
+        assert!(own("open_app", "Vesper", "Files", "") && own("click", "Vesper", "Panel", "") && own("key", "Control + Alt + Space", "Files", "") && own("key", "return", "Vesper", ""));
+        assert!(!own("click", "Vesper chapel", "Firefox", "Vesper") && !own("key", "space", "Files", "") && !own("type", "Vesper", "Notepad", "") && !own("key", "?", "Files", ""));
+    }
 
     fn front(app: &str, window: &str) -> Front {
         Front { app: app.into(), window: window.into(), ..Default::default() }

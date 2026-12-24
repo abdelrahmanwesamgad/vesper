@@ -62,7 +62,7 @@ x11rb::atom_manager! {
     Atoms: AtomsCookie {
         _NET_ACTIVE_WINDOW, _NET_CLIENT_LIST_STACKING, _NET_WM_NAME, _NET_WM_PID, _NET_WM_STATE, _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_HIDDEN, _NET_WM_STATE_MAXIMIZED_VERT, _NET_WM_STATE_MAXIMIZED_HORZ, _NET_WM_STATE_SKIP_TASKBAR,
-        _NET_MOVERESIZE_WINDOW, _NET_WORKAREA, _NET_CURRENT_DESKTOP, _NET_FRAME_EXTENTS, _GTK_FRAME_EXTENTS, WM_CHANGE_STATE,
+        _NET_WM_WINDOW_TYPE, _NET_WM_WINDOW_TYPE_DIALOG, CLIPBOARD, _NET_MOVERESIZE_WINDOW, _NET_WORKAREA, _NET_CURRENT_DESKTOP, _NET_FRAME_EXTENTS, _GTK_FRAME_EXTENTS, WM_CHANGE_STATE,
     }
 }
 
@@ -230,6 +230,18 @@ struct Win {
     area: Rect,
     frame: Edges,
     shadow: Edges,
+    dialog: bool,
+}
+impl Win {
+    fn front(self) -> Front {
+        let app = front_name(app_name(&self.class, self.pid), &self.class);
+        Front { app, window: self.title, id: self.id as u64, area: self.area, program: program_path(self.pid), dialog: self.dialog }
+    }
+}
+/// Where the program of a process is. "" also for one in a Flatpak that names its number inside of it.
+/// shortcut: the window itself says which process it is, ask the X server (XRes) if programs should lie less easily or Flatpaks ask less.
+fn program_path(pid: u32) -> String {
+    std::fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 fn win(x: &X, id: u32) -> Option<Win> {
@@ -257,6 +269,7 @@ fn win(x: &X, id: u32) -> Option<Win> {
         area: visible(client, frame, shadow),
         frame,
         shadow,
+        dialog: prop(x, id, x.atoms._NET_WM_WINDOW_TYPE).contains(&x.atoms._NET_WM_WINDOW_TYPE_DIALOG) || prop(x, id, AtomEnum::WM_TRANSIENT_FOR.into()).first().is_some_and(|w| *w != 0),
     })
 }
 
@@ -470,6 +483,7 @@ struct Top {
     app_name: String,
     title: String,
     coords: Coords,
+    pid: u32,
 }
 
 /// GNOME and Cinnamon themselves: their screen always says that it is active.
@@ -515,13 +529,13 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
                     }
                 }
                 let (score, frame, title) = best?;
-                (score >= if front.is_some() { 3 } else { 2 }).then_some((score, app.clone(), frame, title))
+                (score >= if front.is_some() { 3 } else { 2 }).then_some((score, app.clone(), frame, title, pid))
             };
             tokio::time::timeout(ms(150), work).await.ok().flatten()
         }
     }))
     .await;
-    let (_, app, node, title) = found.into_iter().flatten().max_by_key(|f| f.0)?;
+    let (_, app, node, title, pid) = found.into_iter().flatten().max_by_key(|f| f.0)?;
     let toolkit: Option<ApplicationProxy> = proxy(conn, &app).await;
     let (kit, version) = match &toolkit {
         Some(p) => (p.toolkit_name().await.unwrap_or_default(), p.version().await.unwrap_or_default()),
@@ -553,7 +567,7 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
         }
     };
     let app_name = info(conn, &app).await.name;
-    Some(Top { node, app_name, title, coords })
+    Some(Top { node, app_name, title, coords, pid })
 }
 
 /// The X window in front with its accessibility frame.
@@ -620,8 +634,7 @@ async fn selected_page(conn: &zbus::Connection, window: &ObjectRefOwned) -> Opti
 }
 pub fn front() -> Front {
     if let Some(x) = x() {
-        let Some(w) = active(x) else { return Front::default() };
-        return Front { app: front_name(app_name(&w.class, w.pid), &w.class), window: w.title, id: w.id as u64, area: w.area };
+        return active(x).map(Win::front).unwrap_or_default();
     }
     let read = ask(500, async |conn| {
         let t = front_top(conn).await?;
@@ -629,13 +642,17 @@ pub fn front() -> Front {
         let mut hash = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&(t.node.name_as_str(), t.node.path_as_str()), &mut hash);
         let id = std::hash::Hasher::finish(&hash).max(1);
+        let dialog = matches!(info(conn, &t.node).await.role, Some(Role::Dialog | Role::Alert | Role::FileChooser));
         let app = front_name(known_name(&t.app_name), &(t.app_name.clone(), t.app_name));
-        Some(Front { app, window: t.title, id, area })
+        Some(Front { app, window: t.title, id, area, program: program_path(t.pid), dialog })
     });
     // X11 apps run on a Wayland desktop too, and their X server knows which of them is in front. A window without a class is
     // the desktop's own: GNOME 50 calls it active while a Wayland app is in front.
     match (server().and_then(active).filter(|w| !w.class.1.is_empty()), read) {
-        (Some(w), read) => Front { app: front_name(said_name(&app_name(&w.class, w.pid)), &w.class), window: w.title, id: w.id as u64, area: read.map(|f| f.area).unwrap_or_default() },
+        (Some(w), read) => {
+            let app = front_name(said_name(&app_name(&w.class, w.pid)), &w.class);
+            Front { app, area: read.map(|f| f.area).unwrap_or_default(), ..w.front() }
+        }
         (None, Some(read)) => read,
         (None, None) => Front { app: UNKNOWN.into(), ..Default::default() },
     }
@@ -1009,6 +1026,17 @@ pub fn focus() -> Focus {
     ask(700, async |conn| Some(to_focus(&focused(conn).await?.1))).unwrap_or_default()
 }
 
+/// The whole text of the field that has the keyboard, never of one for a password.
+pub fn field() -> Option<String> {
+    ask(700, async |conn| {
+        let (node, i, _) = focused(conn).await?;
+        if i.role == Some(Role::PasswordText) || !i.has(Interface::Text) {
+            return None;
+        }
+        Some(text_of(conn, &node, 10_000).await)
+    })
+}
+
 pub fn selected_text() -> String {
     if secrets_in_front() {
         return String::new();
@@ -1165,17 +1193,18 @@ pub fn links() -> Option<Vec<Element>> {
     })
 }
 
+async fn address(conn: &zbus::Connection, page: &ObjectRefOwned) -> Option<String> {
+    let p: DocumentProxy = proxy(conn, page).await?;
+    let url = p.get_attribute_value("DocURL").await.unwrap_or_default();
+    if url.is_empty() { p.get_attribute_value("URI").await.ok() } else { Some(url) } // Chrome has the second
+}
+
 /// The address of the web page in front and whether it has finished loading, if the browser tells.
 pub fn web_page() -> Option<(String, Option<bool>)> {
     ask(400, async |conn| {
         let top = front_top(conn).await?;
         let page = document(conn, &top).await?;
-        let p: DocumentProxy = proxy(conn, &page).await?;
-        let mut url = p.get_attribute_value("DocURL").await.unwrap_or_default();
-        if url.is_empty() {
-            url = p.get_attribute_value("URI").await.ok()?; // Chrome
-        }
-        Some((url, Some(!info(conn, &page).await.is(State::Busy))))
+        Some((address(conn, &page).await?, Some(!info(conn, &page).await.is(State::Busy))))
     })
 }
 
@@ -1204,6 +1233,9 @@ async fn meaning(conn: &zbus::Connection, node: &ObjectRefOwned) -> String {
 }
 
 async fn label_under(conn: &zbus::Connection, x: f64, y: f64) -> Option<String> {
+    Some(meaning(conn, &node_under(conn, x, y).await?).await)
+}
+async fn node_under(conn: &zbus::Connection, x: f64, y: f64) -> Option<ObjectRefOwned> {
     let top = front_top(conn).await?;
     let c = top.coords;
     let kind = if c.window { CoordType::Window } else { CoordType::Screen };
@@ -1218,7 +1250,7 @@ async fn label_under(conn: &zbus::Connection, x: f64, y: f64) -> Option<String> 
         }
         node = next;
     }
-    (node != top.node).then_some(meaning(conn, &node).await)
+    (node != top.node).then_some(node)
 }
 
 /// The words on what is at this place, "" if unknown.
@@ -1232,6 +1264,85 @@ pub fn label_at(at_x: f64, at_y: f64) -> String {
         return String::new();
     }
     ask(700, async |conn| label_under(conn, at_x, at_y).await).unwrap_or_default()
+}
+
+/// The window that a click at this place reaches; a menu counts as the window it belongs to. None: nothing tells, as on Wayland.
+pub fn under(at_x: f64, at_y: f64) -> Option<Front> {
+    let x = x()?;
+    let (own, me) = (active(x)?, std::process::id());
+    let top = x.conn.translate_coordinates(x.root, x.root, at_x as i16, at_y as i16).ok()?.reply().ok()?.child;
+    // the window manager puts a frame around a window
+    let inside = |mut w: u32| {
+        while w != top && w != 0 && w != x.root {
+            w = x.conn.query_tree(w).ok().and_then(|c| c.reply().ok()).map_or(0, |t| t.parent);
+        }
+        w == top
+    };
+    let there = |w: &Win| w.pid != me && w.area.contains(at_x, at_y);
+    let all = clients(x);
+    let found = match all.iter().rev().copied().find(|w| top != 0 && inside(*w)) {
+        Some(w) => win(x, w)?,
+        None => match win(x, top) {
+            // the avatar lets clicks through
+            Some(w) if w.pid == me => all.iter().rev().filter_map(|w| win(x, *w)).find(there)?,
+            Some(w) if w.pid != 0 && w.pid == own.pid => return Some(own.front()),
+            Some(w) if w.pid != 0 => w,
+            _ => return None,
+        },
+    };
+    Some(if found.id == own.id { own } else { found }.front())
+}
+
+/// Where in a browser this is. The address comes from the outermost page around it: a page can hold others.
+pub fn part(of: Spot) -> Part {
+    let found = ask(700, async |conn| {
+        let mut node = match of {
+            Spot::On(e) => e.handle.node.clone(),
+            Spot::At(x, y) => node_under(conn, x, y).await?,
+            Spot::Keyboard => focused(conn).await?.0,
+        };
+        let mut page = None;
+        for _ in 0..60 {
+            let p: AccessibleProxy = proxy(conn, &node).await?;
+            match p.get_role().await.ok()? {
+                Role::DocumentWeb => page = Some(node.clone()),
+                Role::Frame | Role::Window | Role::Dialog => {
+                    return Some(match page {
+                        Some(page) => Part::Page(address(conn, &page).await.unwrap_or_default()),
+                        None => Part::Around,
+                    });
+                }
+                _ => {}
+            }
+            node = p.parent().await.ok()?;
+        }
+        None
+    });
+    found.unwrap_or_default()
+}
+
+/// A number that is another one after every change of the clipboard. None: nothing tells, as on Wayland.
+pub fn copies() -> Option<u64> {
+    static CHANGES: OnceLock<Option<Arc<std::sync::atomic::AtomicU64>>> = OnceLock::new();
+    x()?;
+    let count = CHANGES.get_or_init(|| {
+        use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
+        // a line of its own: the other one does not read events
+        let (conn, screen) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots.get(screen)?.root;
+        conn.xfixes_query_version(5, 0).ok()?.reply().ok()?;
+        conn.xfixes_select_selection_input(root, server()?.atoms.CLIPBOARD, SelectionEventMask::SET_SELECTION_OWNER).ok()?.check().ok()?;
+        let count = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let add = count.clone();
+        std::thread::spawn(move || {
+            while conn.wait_for_event().is_ok() {
+                add.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            add.store(0, std::sync::atomic::Ordering::SeqCst); // it hears nothing any more
+        });
+        Some(count)
+    });
+    count.as_ref().map(|c| c.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| *n > 0)
 }
 
 // ---------------------------------------------------------------- mouse
@@ -1382,20 +1493,15 @@ fn plain_text(s: &str) -> String {
 
 /// "ctrl+shift+t" as modifier keysyms and the key's keysym.
 fn parse_key(combo: &str) -> Option<(Vec<u32>, u32)> {
-    // models also write "Page Down", "left arrow", "forward_delete"
-    let mut plain = combo.to_lowercase().replace([' ', '_'], "").replace("arrow", "");
-    if plain.ends_with("++") {
-        plain.pop();
-        plain.push('='); // ctrl++ zooms in, + is on that key
-    }
-    let mut parts: Vec<&str> = plain.split('+').filter(|p| !p.is_empty()).collect();
-    let key = match parts.pop()? {
-        "return" | "enter" => RETURN,
+    use crate::risk;
+    let (key, held) = risk::parse_key(combo)?;
+    let sym = match key {
+        "return" => RETURN,
         "tab" => TAB,
         "space" => 0x20,
         "delete" | "backspace" => 0xff08,
-        "del" | "forwarddelete" => 0xffff,
-        "esc" | "escape" => ESCAPE,
+        "del" => 0xffff,
+        "esc" => ESCAPE,
         "left" => 0xff51,
         "up" => 0xff52,
         "right" => 0xff53,
@@ -1404,28 +1510,11 @@ fn parse_key(combo: &str) -> Option<(Vec<u32>, u32)> {
         "pagedown" => PAGE_DOWN,
         "home" => 0xff50,
         "end" => 0xff57,
-        "plus" | "equal" | "equals" => '=' as u32,
-        "minus" => '-' as u32,
-        "comma" => ',' as u32,
-        "period" => '.' as u32,
-        "slash" => '/' as u32,
-        k if k.len() == 1 && "abcdefghijklmnopqrstuvwxyz0123456789,./=-[];'\\`".contains(k) => k.bytes().next()? as u32,
-        k => match k.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()) {
-            Some(n @ 1..=12) => 0xffbe + n - 1,
-            _ => return None,
-        },
+        k if k.len() == 1 => k.as_bytes()[0] as u32,
+        k => 0xffbe + k.strip_prefix('f')?.parse::<u32>().ok()? - 1,
     };
-    let mut mods = vec![];
-    for m in parts {
-        mods.push(match m {
-            "cmd" | "command" | "ctrl" | "control" => CONTROL,
-            "shift" => SHIFT,
-            "alt" | "option" | "opt" => ALT,
-            "win" | "super" => SUPER,
-            _ => return None,
-        });
-    }
-    Some((mods, key))
+    let mods = [(risk::CTRL, CONTROL), (risk::SHIFT, SHIFT), (risk::ALT, ALT), (risk::SUPER, SUPER)];
+    Some((mods.iter().filter(|m| held & m.0 != 0).map(|m| m.1).collect(), sym))
 }
 
 fn letters(text: &str) -> String {
@@ -1601,6 +1690,7 @@ fn type_keys(x: &X, text: &str, single_line: bool) -> Result<bool, String> {
     release_modifiers(x);
     let map = Map::read(x)?;
     let place = active_id(x);
+    reaches(|| place.into())?;
     let state = pointer_state(x);
     // the table above describes the first layout
     let (other_layout, caps) = (state & 0x6000 != 0, state & 0x2 != 0);
@@ -1789,6 +1879,7 @@ fn type_through(door: &std::sync::Arc<portal::Door>, text: &str) -> Result<bool,
     // in a terminal every line would run on its own, and some terminals take shift+return for something else
     let (layout, all) = layout_now(door);
     let lost = if kde() { door.pastes() && gets_lost(text, &all, 8) } else { gets_lost(text, &all, 3) };
+    reaches(|| front().id)?;
     let whole = !text.is_ascii() || layout != Layout::Latin || lost;
     if whole || (terminal && text.contains('\n')) {
         let pasted = door.paste(text, if terminal { &[CONTROL, SHIFT] } else { &[CONTROL] }, key_on(&layout, 'v' as u32).0);
@@ -1848,6 +1939,7 @@ pub fn type_text(text: &str) -> Result<String, String> {
         let (node, i, _) = focused(conn).await?;
         Some((node, i.role, i.has(Interface::EditableText), i.is(State::MultiLine)))
     });
+    reaches(|| front().id)?;
     let secret = now.as_ref().is_some_and(|n| n.1 == Some(Role::PasswordText));
     if secret {
         return Err("that is a password field: please type your password yourself".into());
@@ -1893,11 +1985,14 @@ pub fn press(keys: &str) -> Result<String, String> {
     }
     let (mods, sym) = parsed.ok_or_else(|| format!("unknown key {keys}"))?;
     let Some(x) = x() else {
-        press_through(&*need_door()?, &mods, sym)?;
+        let door = need_door()?;
+        reaches(|| front().id)?;
+        press_through(&door, &mods, sym)?;
         sleep(ms(60));
         return pressed();
     };
     wait_for_keyboard(x, 1000);
+    reaches(|| active_id(x).into())?;
     release_modifiers(x);
     let sent = stroke(x, &Map::read(x)?.on(pointer_state(x) >> 13 & 3), &mods, sym, false);
     give_back();
@@ -2185,6 +2280,18 @@ fn app_list(entries: &[Entry]) -> Vec<App> {
 /// Every app a person could start, once per name. Kept in memory after the first call.
 pub fn apps() -> Vec<App> {
     app_list(entries())
+}
+
+/// Where the program of an installed app is, "" if that is not plain: one that the user or a program of theirs has put into the menu,
+/// a Flatpak, or a start line of several programs.
+pub fn opens_program(app: &App) -> String {
+    let Some(e) = entries().iter().find(|e| e.path == app.id && e.path.starts_with("/usr/share/")) else { return String::new() };
+    if e.program.contains('/') {
+        return e.program.clone();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&path).map(|d| d.join(&e.program)).find(|p| p.is_file());
+    found.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The entry an app name stands for, also by its general name or a keyword.

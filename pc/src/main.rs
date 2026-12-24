@@ -1,11 +1,15 @@
 //! Vesper for Windows and Linux: talk to your computer and watch it work.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")] // no black window beside the avatar
 mod action;
+mod agents;
 mod ai;
 mod canvas;
+mod client;
 mod ear;
+mod guard;
 mod hearing;
 mod instant;
+mod mcp;
 mod os;
 mod paint;
 mod risk;
@@ -18,14 +22,17 @@ mod update;
 mod win;
 
 use std::process::ExitCode;
+#[cfg(feature = "trial")]
 use std::sync::Mutex;
 
-/// Commands without any window: lines on the terminal, the drawing only in memory.
+/// For the tests. Commands without any window: lines on the terminal, the drawing only in memory.
+#[cfg(feature = "trial")]
 struct Terminal {
     yes: bool,
     canvas: Mutex<canvas::Canvas>,
 }
 
+#[cfg(feature = "trial")]
 impl Terminal {
     fn new(yes: bool) -> Terminal {
         let d = os::display();
@@ -33,6 +40,7 @@ impl Terminal {
     }
 }
 
+#[cfg(feature = "trial")]
 impl run::Stage for Terminal {
     fn status(&self, what: &str) {
         println!("{what}");
@@ -51,6 +59,7 @@ impl run::Stage for Terminal {
 }
 
 /// In a Wayland session only a part of it works: that is said, but no reason to stop.
+#[cfg(feature = "trial")]
 fn start() -> Result<(), String> {
     if let Err(why) = os::start() {
         os::allowed()?;
@@ -64,16 +73,19 @@ fn command(args: &[String]) -> Result<String, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         ["version"] => Ok(format!("vesper {}", env!("CARGO_PKG_VERSION"))),
+        #[cfg(feature = "trial")]
         ["screen"] => {
             start()?;
             Ok(os::read_screen().text)
         }
         // the screen as the AI gets it
+        #[cfg(feature = "trial")]
         ["picture", file] => {
             start()?;
             let picture = os::screenshot(&os::display()).ok_or("there is no picture of this screen")?;
             std::fs::write(file, picture).map(|_| String::new()).map_err(|e| e.to_string())
         }
+        #[cfg(feature = "trial")]
         ["step", ref all @ ..] if !all.is_empty() => {
             let read = |json: &&str| serde_json::from_str(json).ok().and_then(|v| action::Action::from_json(&v));
             let actions = all.iter().map(read).collect::<Option<Vec<_>>>().ok_or("not an action: {\"kind\":\"key\",\"text\":\"ctrl+n\"}")?;
@@ -81,10 +93,11 @@ fn command(args: &[String]) -> Result<String, String> {
             let done: Result<Vec<_>, _> = actions.iter().map(|a| run::step(a, &Terminal::new(false))).collect();
             done.map(|notes| notes.join("\n"))
         }
+        #[cfg(feature = "trial")]
         ["do", said] | ["do", said, "--yes"] | ["do", "--yes", said] if said != "--yes" => {
             start()?;
             let stage = Terminal::new(words.contains(&"--yes"));
-            let reply = run::try_run(said, &run::Cancel::default(), None, &stage);
+            let reply = run::run(said, &run::Cancel::default(), None, &stage);
             println!("{}", reply.as_ref().unwrap_or_else(|e| e));
             println!("drawn: {}", stage.canvas.lock().unwrap_or_else(|e| e.into_inner()).in_words());
             reply.map(|_| String::new()).map_err(|_| String::new())
@@ -94,7 +107,7 @@ fn command(args: &[String]) -> Result<String, String> {
             let hints: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).flat_map(|a| a.split(',')).map(|h| h.trim().to_string()).collect();
             ear::hear_file(file, &hints, rest.contains(&"--doze"), rest.contains(&"--real"))
         }
-        _ => Err("usage: vesper [listen] | version | screen | step '<action as JSON>' | do \"<command>\" [--yes] | hear <file.wav> [names,...] [--doze] [--real]".into()),
+        _ => Err("usage: vesper [listen] | version | do \"<command>\" | screen | status | stop | mcp | hear <file.wav> [names,...] [--doze] [--real]".into()),
     }
 }
 
@@ -107,6 +120,27 @@ fn main() -> ExitCode {
         os::settle();
         update::start_again();
         return ExitCode::from(code as u8);
+    }
+    // For other programs, answered by the running Vesper. A trial build keeps its own `do` and `screen` for the tests.
+    match args[0].as_str() {
+        // no console: its input and output are the pipes of whoever started it
+        "mcp" if args.len() == 1 => {
+            mcp::command();
+            return ExitCode::SUCCESS;
+        }
+        "mcp" => {
+            #[cfg(windows)]
+            os::terminal();
+            eprintln!("usage: vesper mcp");
+            return ExitCode::from(2);
+        }
+        "do" | "screen" if cfg!(feature = "trial") => {}
+        "do" | "screen" | "status" | "stop" => {
+            #[cfg(windows)]
+            os::terminal();
+            return client::command(&args);
+        }
+        _ => {}
     }
     #[cfg(windows)]
     os::terminal();

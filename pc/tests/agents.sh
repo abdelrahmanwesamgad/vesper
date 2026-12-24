@@ -65,6 +65,7 @@ case "$(uname -s)" in
     open_menu() { helper menu; }
     pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
     command -v charmap >/dev/null || { echo "FAIL charmap is not on this machine"; exit 1; }
+    CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
     stop_app() { taskkill /F /IM "$(basename "$V")" > /dev/null 2>&1; sleep 1; }
     app_runs() { tasklist /FI "IMAGENAME eq $(basename "$V")" | grep -qi vesper; }

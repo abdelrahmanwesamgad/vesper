@@ -7,6 +7,13 @@ pub type Handle = ();
 pub static DID: Mutex<Vec<String>> = Mutex::new(vec![]);
 /// What the front window shows; tests set it.
 pub static SHOWS: Mutex<Option<(Front, Screen, Focus)>> = Mutex::new(None);
+/// The window under every click, if it is not the front one; the text of the field with the keyboard, which gets what is typed;
+/// how often the clipboard changed.
+pub static UNDER: Mutex<Option<Front>> = Mutex::new(None);
+pub static FIELD: Mutex<Option<String>> = Mutex::new(None);
+/// What a browser tells about its page, look by look.
+pub static PAGES: Mutex<Vec<Part>> = Mutex::new(vec![]);
+pub static COPIES: Mutex<u64> = Mutex::new(0);
 
 fn did(what: String) -> Result<String, String> {
     DID.lock().unwrap().push(what.clone());
@@ -72,6 +79,34 @@ pub fn web_page() -> Option<(String, Option<bool>)> {
 pub fn label_at(_x: f64, _y: f64) -> String {
     String::new()
 }
+/// The window that a click at this place reaches; a menu counts as the window it belongs to. None: nothing tells.
+pub fn under(_x: f64, _y: f64) -> Option<Front> {
+    Some(UNDER.lock().unwrap().clone().unwrap_or_else(front))
+}
+/// The page or not, of what has the keyboard, is clicked or lies at a place.
+pub fn part(of: Spot) -> Part {
+    let label = match of {
+        Spot::On(e) => e.label.clone(),
+        Spot::At(..) => return PAGES.lock().unwrap().last().cloned().unwrap_or_default(),
+        Spot::Keyboard => focus().label,
+    };
+    let mut pages = PAGES.lock().unwrap();
+    // each look takes the next one, the last one stays
+    let page = if pages.len() > 1 { pages.remove(0) } else { pages.first().cloned().unwrap_or_default() };
+    if label.starts_with("Address") { Part::Around } else { page }
+}
+/// The whole text of the field that has the keyboard, never of one for a password.
+pub fn field() -> Option<String> {
+    FIELD.lock().unwrap().clone()
+}
+/// A number that is another one after every change of the clipboard. None: nothing tells.
+pub fn copies() -> Option<u64> {
+    Some(*COPIES.lock().unwrap())
+}
+/// Where the program of an installed app is, "" if that is not plain.
+pub fn opens_program(app: &App) -> String {
+    format!("/usr/bin/{}", app.id.to_lowercase().replace(' ', "-"))
+}
 /// Through accessibility if the control offers that, else a real click in its middle. Scrolls it into view first.
 pub fn click(e: &Element) -> Result<String, String> {
     did(format!("click {}", e.label))
@@ -81,10 +116,18 @@ pub fn click_at(x: f64, y: f64) -> Result<String, String> {
 }
 /// Any Unicode text into what has the keyboard; line breaks are Return only in a field with several lines.
 pub fn type_text(text: &str) -> Result<String, String> {
+    reaches(|| front().id)?;
+    if let Some(field) = FIELD.lock().unwrap().as_mut() {
+        field.push_str(text);
+    }
     did(format!("type {text}"))
 }
 /// "ctrl+shift+t", "return", "volumeup", "mute": the names in the rules. Unknown ones are an error that names them.
 pub fn press(keys: &str) -> Result<String, String> {
+    reaches(|| front().id)?;
+    if keys == "ctrl+c" {
+        *COPIES.lock().unwrap() += 1;
+    }
     did(format!("press {keys}"))
 }
 /// One screenful of the front window.
@@ -93,7 +136,7 @@ pub fn scroll(down: bool) -> Result<String, String> {
 }
 /// Every app a person could start, once per name. Kept in memory after the first call.
 pub fn apps() -> Vec<App> {
-    ["Notepad", "Calculator", "Google Chrome"].map(|n| App { name: n.into(), id: n.into() }).to_vec()
+    ["Notepad", "Calculator", "Google Chrome", "Terminal", "Tool"].map(|n| App { name: n.into(), id: n.into() }).to_vec()
 }
 /// Names of the apps that have a window open.
 pub fn open_apps() -> Vec<String> {
