@@ -567,6 +567,7 @@ fn bar_takes_the_keyboard_back_once() {
                 thread::sleep(Duration::from_millis(200));
                 if alt {
                     send_inputs(&[vk_input(0x12, false, 0), vk_input(0x12, true, 0)]);
+                    thread::sleep(Duration::from_millis(30)); // no hand is faster
                 }
                 println!("{:?} the window before to the front: {}", began.elapsed(), leave());
                 thread::sleep(Duration::from_millis(200));
