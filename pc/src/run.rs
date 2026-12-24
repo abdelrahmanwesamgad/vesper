@@ -2322,7 +2322,7 @@ mod tests {
         assert_eq!(asked[0], "choose File > Export as PDF… in Notepad");
         assert!(run(true, false, "File > None").2.contains("there is: Export as PDF…, Print…"));
         // the last files stand right in the File menu
-        for file in ["PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "C:\\PRIVATE", "12: PRIVATE", "7. PRIVATE", "7_PRIVATE", "PRIVATE Bank.docx (2)"] {
+        for file in ["PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "C:\\PRIVATE", "12: PRIVATE", "7. PRIVATE", "7_PRIVATE", " 8 PRIVATE", "⑨ PRIVATE", "PRIVATE Bank.docx (2)"] {
             let paths = [format!("File > {file}"), "File > Print…".into(), "Edit > Undo".into(), "Help > About".into()].map(|p| &*p.leak());
             *lock(&os::MENU) = Some(paths.to_vec());
             for part in ["None", &file[..file.len() - 2]] {

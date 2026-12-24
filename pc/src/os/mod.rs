@@ -225,7 +225,7 @@ fn private(path: &[String]) -> bool {
 }
 /// A name as menus list the last files by: with an ending, a folder or a number in front.
 fn like_a_file(name: &str) -> bool {
-    static FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[/\\]|\.\w|^[&_]?\d+[^\p{L}\p{N}]").expect("a fixed pattern"));
+    static FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[/\\]|\.\w|^[&_\s]*\p{N}+[^\p{L}\p{N}]").expect("a fixed pattern"));
     FILE.is_match(name)
 }
 fn names_of(titles: &[String]) -> String {
