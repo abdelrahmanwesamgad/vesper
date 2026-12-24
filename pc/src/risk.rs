@@ -126,6 +126,22 @@ const LAUNCHERS: &[&str] = &[
     "spotlight",
 ];
 
+/// Windows' names of the harmless pages in the other languages of the menus. A name that is missing here is asked about.
+#[rustfmt::skip]
+const PLAIN_SETTINGS_ABROAD: &[&str] = &[
+    "النظام", "العرض", "الصوت", "الإشعارات", "الألوان", "الخلفية", "لوحة المفاتيح", "الماوس", // Arabic
+    "bildschirm", "anzeige", "benachrichtigungen", "personalisierung", "farben", "hintergrund", "tastatur", "maus", "akku", // German
+    "sistema", "pantalla", "sonido", "notificaciones", "personalización", "colores", "fondo", "teclado", "batería", // Spanish
+    "système", "affichage", "son", "personnalisation", "couleurs", "arrière-plan", "clavier", "souris", "batterie", // French
+    "schermo", "audio", "notifiche", "personalizzazione", "colori", "sfondo", "tastiera", "batteria", // Italian
+    "systeem", "beeldscherm", "geluid", "meldingen", "persoonlijke instellingen", "kleuren", "achtergrond", "toetsenbord", "muis", "accu", // Dutch
+    "ekran", "dźwięk", "powiadomienia", "personalizacja", "kolory", "tło", "klawiatura", "mysz", "bateria", // Polish
+    "tela", "ecrã", "som", "notificações", "personalização", "cores", "tela de fundo", "teclado", "bateria", // Portuguese
+    "система", "дисплей", "звук", "уведомления", "персонализация", "цвета", "фон", "клавиатура", "мышь", // Russian
+    "sistem", "ses", "bildirimler", "kişiselleştirme", "renkler", "arka plan", "klavye", "fare", "pil", // Turkish
+    "сповіщення", "персоналізація", "кольори", "тло", "клавіатура", "миша", // Ukrainian
+];
+
 /// Settings pages that cannot grant permissions, change accounts/security, reset or install updates.
 const PLAIN_SETTINGS: &[&str] = &[
     "settings",
@@ -600,8 +616,11 @@ pub fn guards_privacy(app: &str, window: &str) -> bool {
         return true;
     }
     // "System > Display", the way Windows shows it
-    page = page.rsplit(" > ").next().unwrap_or(page);
-    !PLAIN_SETTINGS.contains(&page)
+    // every part must be harmless: "Allgemein" is, but not in "Datenschutz > Allgemein"
+    // and "System" alone may be the page with the users
+    const SYSTEM: &[&str] = &["system", "النظام", "sistema", "système", "systeem", "система", "sistem"];
+    let parts: Vec<&str> = page.split(" > ").collect();
+    parts.last().is_none_or(|p| SYSTEM.contains(p)) || !parts.iter().all(|p| PLAIN_SETTINGS.contains(p) || PLAIN_SETTINGS_ABROAD.contains(p))
 }
 
 /// Parses a shortcut like "ctrl+shift+n", "alt+f4", "Return", "Shift + 3".
@@ -979,6 +998,12 @@ mod tests {
             assert!(guards_privacy("Settings", page), "{page}");
         }
         assert!(!guards_privacy("Settings", "System > Display") && !guards_privacy("Settings", "Personalization > Colors"));
+        for page in ["System > Bildschirm", "Personalisierung > Farben", "Система > Дисплей", "Sistema > Pantalla", "النظام > الصوت"] {
+            assert!(!guards_privacy("Settings", page), "{page}");
+        }
+        for page in ["Datenschutz > Bildschirm", "Конфиденциальность > Звук", "System > Wiederherstellung", "Privacy > General", "Konten > System", "System > ", "System", "Система"] {
+            assert!(guards_privacy("Settings", page), "{page}");
+        }
         assert!(guards_privacy("Settings", "Einstellungen"));
         assert!(is_risky_place(&Front { app: "File Explorer".into(), window: "Ausführen".into(), ..Default::default() }));
         assert!(guards_privacy("Settings", "Privacy & Security"));

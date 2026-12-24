@@ -395,10 +395,18 @@ func place(_ text: String) -> (url: URL?, key: String)? {
     return keys[name].map { (nil, $0) }
 }
 
-/// System Settings can hand out permissions; only these pages are free of that. Other languages: always ask.
+/// System Settings can hand out permissions; only these pages are free of that.
 let plainSettings: Set<String> = ["System Settings", "Appearance", "Displays", "Sound", "Wallpaper", "Screen Saver", "Desktop & Dock", "Keyboard",
                                   "Mouse", "Trackpad", "Notifications", "Wi-Fi", "Wi‑Fi", "Bluetooth", "Battery", "General", "About", "Focus"]
-func guardsPrivacy(app: String, window: String) -> Bool { app == "System Settings" && !plainSettings.contains(window) }
+/// The same pages in the Mac's own language: every page of the settings carries its names. One that is not found is asked about.
+let plainSettingsHere = Set(["Wi-Fi", "Bluetooth", "DisplaysExt", "Sound", "KeyboardSettings", "TrackpadExtension", "MouseExtension", "Appearance", "Wallpaper",
+                             "DesktopSettings", "NotificationsSettings", "FocusSettingsExtension", "GeneralSettings"].compactMap { pageName($0) })
+func pageName(_ page: String, _ languages: [String] = Locale.preferredLanguages) -> String? {
+    let names = NSDictionary(contentsOfFile: "/System/Library/ExtensionKit/Extensions/\(page).appex/Contents/Resources/InfoPlist.loctable") as? [String: Any] ?? [:]
+    let known = names.keys.filter { names[$0] is [String: String] }
+    return Bundle.preferredLocalizations(from: known, forPreferences: languages).first.flatMap { (names[$0] as? [String: String])?["CFBundleDisplayName"] }
+}
+func guardsPrivacy(app: String, window: String) -> Bool { app == "System Settings" && !plainSettings.contains(window) && !plainSettingsHere.contains(window) }
 
 /// In a chat or mail app Return sends, with no "Send" button being clicked.
 func keySends(_ key: String, app: String, window: String) -> Bool {
@@ -3043,6 +3051,7 @@ func selftest() {
     precondition(parseKey("Return")!.0 == 36)
     precondition(Codex.explain(["codexErrorInfo": "usageLimitExceeded", "message": "x"]).final && !Codex.explain(["message": "stream lost"]).final)
     precondition(isTerminal(plainName("com.apple.Terminal", "Терминал")) && plainName("com.apple.Notes", "Заметки") == "Заметки" && keySends("return", app: plainName("com.apple.MobileSMS", "Nachrichten"), window: ""))
+    precondition(pageName("Appearance", ["de-DE"]) == "Erscheinungsbild" && pageName("Sound", ["ar-SA", "en-SA"]) == "الصوت" && pageName("no such page") == nil)
     precondition(guardsPrivacy(app: "System Settings", window: "Privacy & Security") && !guardsPrivacy(app: "System Settings", window: "Appearance"))
     precondition(keySends(" Return ", app: "WhatsApp", window: "") && keySends("cmd + enter", app: "Mail", window: "") && !keySends("shift+return", app: "Slack", window: ""))
     precondition(parseKey("Backspace")!.0 == 51 && parseKey("cmd + Left Arrow")! == (123, .maskCommand) && parseKey("page_down")!.0 == 121)
