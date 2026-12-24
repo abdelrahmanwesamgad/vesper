@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.17**
+- Linux: the settings of Budgie, and the windows of MATE and LXQt for users, passwords, startup, screen lock and default apps, are known as settings: Vesper asks before every step there.
+
 **New in 0.4.16**
 - Linux Mint and Xfce: Vesper asks before every step in Cinnamon's settings (privacy, users) and in Xfce's session, default apps, screen lock and settings editor windows. Before, it did not know them as settings.
 - Linux: Vesper no longer asks before every step on harmless pages of GNOME's settings (displays, sound, keyboard ...) when the desktop is in Arabic, Dutch, French, German, Italian, Polish, Portuguese, Russian, Spanish, Turkish or Ukrainian. On Ubuntu 22.04 it still asks on every page.

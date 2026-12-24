@@ -617,12 +617,24 @@ fn is_settings_app(app: &str) -> bool {
             | "xfce4-settings-manager"
             | "cinnamon settings"
             | "windows security"
-            // Xfce opens each page as a program of its own; these are the ones to be careful with
+            // like GNOME's before 46: the window does not say which page is open, so every one asks
+            | "budgie-control-center"
+            // Xfce, MATE and LXQt open each page as a program of its own; these are the ones to be careful with
             | "xfce4-settings-editor"
             | "xfce4-session-settings"
             | "xfce4-mime-settings"
             | "xfce4-screensaver-preferences"
             | "users-admin"
+            | "mate-control-center"
+            | "mate-about-me"
+            | "mate-user-admin"
+            | "mate-session-properties"
+            | "mate-screensaver-preferences"
+            | "mate-default-applications-properties"
+            | "lxqt-config"
+            | "lxqt-admin-user"
+            | "lxqt-config-session"
+            | "lxqt-config-file-associations"
     ) || base.starts_with("cinnamon-settings") // "cinnamon-settings privacy", "cinnamon-settings.py", "cinnamon-settings-users"
 }
 
@@ -1060,7 +1072,8 @@ mod tests {
         assert!(guards_privacy("Settings", "Windows Update"));
         assert!(guards_privacy("Settings", "Updates"));
         assert!(guards_privacy("Settings", "Camera"));
-        for (app, page) in [("Cinnamon-settings privacy", "Datenschutz"), ("Cinnamon-settings.py", "System Settings"), ("Xfce4-session-settings", "Session and Startup")] {
+        for (app, page) in [("Cinnamon-settings privacy", "Datenschutz"), ("Cinnamon-settings.py", "System Settings"), ("Xfce4-session-settings", "Session and Startup"),
+            ("budgie-control-center", "Budgie Control Center"), ("mate-about-me", "About Unknown"), ("lxqt-admin-user", "User and Group Settings")] {
             assert!(guards_privacy(app, page), "{app}");
         }
         assert!(!guards_privacy("Cinnamon-settings display", "Bildschirm") && !guards_privacy("Xfce4-display-settings", "Display"));

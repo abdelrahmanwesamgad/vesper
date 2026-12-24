@@ -214,7 +214,7 @@ fn the_settings_tell_their_page() {
 }
 
 /// The settings of other desktops, in the language of the desktop. For KDE's this needs systemsettings, plasma-desktop, kscreen and
-/// plasma-pa, for Cinnamon's cinnamon: too much for every run.
+/// plasma-pa, and the settings of the others: too much for every run.
 #[test]
 #[ignore]
 fn the_settings_of_other_desktops_tell_their_page() {
@@ -230,6 +230,17 @@ fn the_settings_of_other_desktops_tell_their_page() {
         ("cinnamon-settings", "sound", false),
         ("xfce4-session-settings", "", true),
         ("xfce4-display-settings", "", false),
+        ("budgie-control-center", "user-accounts", true),
+        ("mate-about-me", "", true),
+        ("mate-user-admin", "", true),
+        ("mate-session-properties", "", true),
+        ("mate-screensaver-preferences", "", true),
+        ("mate-default-applications-properties", "", true),
+        ("mate-display-properties", "", false),
+        ("lxqt-admin-user", "", true),
+        ("lxqt-config-session", "", true),
+        ("lxqt-config-file-associations", "", true),
+        ("lxqt-config-monitor", "", false),
     ];
     for (program, name, asks) in all {
         if !in_path(program) {
