@@ -135,11 +135,11 @@ fn clicks_a_button_in_gtk3() {
 #[ignore]
 fn sees_an_open_menu() {
     open("Mousepad");
-    assert!(!menu_open());
+    assert_eq!(menu_open(), Some(false));
     press("alt+f").unwrap();
-    assert!(wait_until(3000, menu_open), "an open menu is not seen");
+    assert!(wait_until(3000, || menu_open() == Some(true)), "an open menu is not seen");
     press("esc").unwrap();
-    assert!(wait_until(3000, || !menu_open()), "the menu is closed");
+    assert!(wait_until(3000, || menu_open() == Some(false)), "the menu is closed");
     press("esc").unwrap();
 }
 

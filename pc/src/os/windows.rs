@@ -1809,24 +1809,24 @@ pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
     std::process::Command::new(program).arg(address).spawn().map(|_| format!("opened {url}")).map_err(|_| format!("could not open {url}"))
 }
 /// A menu is open, also one that has not taken the keyboard. Yes if the app does not tell.
-pub fn menu_open() -> bool {
+pub fn menu_open() -> Option<bool> {
     // the menus of Windows itself, also when only their bar has the keys
     let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
     let told = unsafe { GetGUIThreadInfo(0, &mut g) };
     if told.is_ok() && [GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE].into_iter().any(|mode| g.flags.contains(mode)) {
-        return true;
+        return Some(true);
     }
     // every other kind draws them in a small window of its own: WinUI, WPF, the browsers
     let (h, apps) = (foreground(), app_windows());
     let small: Vec<isize> = top_windows().into_iter().filter(|w| *w != h && pid_of(*w) == pid_of(h) && !apps.contains(w)).collect();
     if small.is_empty() {
-        return false;
+        return Some(false);
     }
     let found = ask(Duration::from_millis(700), move |uia| {
         let menu = of_kind(uia, UIA_MenuControlTypeId)?;
         Some(small.into_iter().any(|w| unsafe { uia.ElementFromHandle(hwnd(w)).and_then(|e| e.FindFirst(TreeScope_Subtree, &menu)) }.is_ok()))
     });
-    found.flatten().unwrap_or(true)
+    Some(found.flatten().unwrap_or(true))
 }
 
 #[derive(Debug, PartialEq)]

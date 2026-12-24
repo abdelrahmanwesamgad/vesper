@@ -82,7 +82,7 @@ fn command(args: &[String]) -> Result<String, String> {
         #[cfg(feature = "trial")]
         ["menu"] => {
             start()?;
-            Ok(format!("menu open: {}", os::menu_open()))
+            Ok(format!("menu open: {}", os::menu_open().map_or("nothing tells".into(), |open| open.to_string())))
         }
         // the screen as the AI gets it
         #[cfg(feature = "trial")]

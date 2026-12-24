@@ -1375,13 +1375,12 @@ async fn holds_button(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
     }
     false
 }
-/// A menu is open. It gets the keys, and not every app says that it has the keyboard. Yes if nothing tells.
-pub fn menu_open() -> bool {
-    let told = match x() {
-        Some(x) => menu_window(x),
+/// A menu is open. It gets the keys, and not every app says that it has the keyboard. None: nothing tells, only on Wayland.
+pub fn menu_open() -> Option<bool> {
+    match x() {
+        Some(x) => Some(menu_window(x).unwrap_or(true)),
         None => ask(700, async |conn| menu_shown(conn, &front_top(conn).await?).await),
-    };
-    told.unwrap_or(true)
+    }
 }
 /// On X11 a menu is a window of its own that says what it is.
 fn menu_window(x: &X) -> Option<bool> {
