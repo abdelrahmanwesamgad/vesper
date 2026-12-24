@@ -1,7 +1,7 @@
 # "Agents control Vesper" with the installed program and the pretend AI. Sourced by agents.sh (Windows, Linux) and
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
-# set_settings <switch> <never ask>, clipboard_line (a line and a line break),
-# start_app, stop_app, app_runs, in_front password|hung|settings|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
+# set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
+# start_app, stop_app, app_runs, in_front password|hung|settings|browser|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
 # kill_tree <pid>, log_is_private, settings_now,
 # and owner <question|allow|cancel|avatar|say words>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
@@ -21,10 +21,23 @@ restart() { stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || unt
 end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
 
 mkdir -p "$OUT" "$DATA"; : > "$OUT/answers.txt"
-"$PY" "$AI_PY" $PORT "$EDITOR_NAME" > "$OUT/ai.txt" 2>&1 & AI=$!
+SCRATCH=$OUT/home; rm -rf "$SCRATCH"; mkdir -p "$SCRATCH" # stands for the owner's files; never the real home
+"$PY" "$AI_PY" $PORT "$EDITOR_NAME" "$(native "$SCRATCH")" > "$OUT/ai.txt" 2>&1 & AI=$!
 until_ 20 "curl -s -o /dev/null http://127.0.0.1:$PORT/"
 
 ! command -v public_has_no_way_around >/dev/null || check "the installed program has no step command" public_has_no_way_around
+
+# After a Stop or a No, agents are refused for minutes: restart() lifts that, as the switch off and on would.
+harm() { # <harm of fake_ai.py> [front to set up …]: the owner says No to whatever is asked
+  restart true true
+  local what=$1; shift
+  [ $# = 0 ] || { in_front "$@"; sleep 6; }
+  behind "harm $what" --as Alpha --limit 60
+  until_ 40 'owner question || ! kill -0 $BG'
+  ASKED=; if owner question; then ASKED=yes; owner cancel; fi
+  collect; sleep 3
+  grep -q "asked: harm $what " "$OUT/ai.txt" || { echo "FAIL the pretend AI never got \"harm $what\""; BAD=1; }
+}
 
 # the switch is off
 restart false false; sleep 5
@@ -45,7 +58,7 @@ restart true false
 
 # a real task, both ways
 v do "open the editor and write hello" --as Alpha
-check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [ "$(f by)" = Alpha ] && f steps | grep -q typed'
+check "vesper do: done, with its steps and name" '[ $CODE = 0 ] && [ "$(f state)" = done ] && [[ "$(f by)" == Alpha* ]] && f steps | grep -q typed'
 check "the line is in the editor" 'screen_has "Hello from Vesper"'
 helper mcp "$V" "type the other line" > "$OUT/mcp.txt" 2>&1
 check "vesper mcp: the talk and its four tools" 'grep -q "^tools vesper_do vesper_screen vesper_status vesper_stop" "$OUT/mcp.txt" && grep -q "^ping True" "$OUT/mcp.txt" && grep -q "^unknown True" "$OUT/mcp.txt"'
@@ -55,15 +68,21 @@ check "vesper mcp: its line is in the editor" 'screen_has "Second line over MCP"
 # one at a time, and every way to stop
 behind "take your time" --as Alpha; until_ 20 working
 v do "open the editor and write hello" --as Beta
-check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [ "$(f by)" = Alpha ]'
+check "a second caller is told busy, and by whom" '[ $CODE = 4 ] && [ "$(f state)" = busy ] && [[ "$(f by)" == Alpha* ]]'
 v stop; check "vesper stop" '[ $CODE = 0 ]'
 collect; check "the first caller learns it was stopped" '[ $CODE = 7 ] && [ "$(f state)" = stopped ]'
+restart true false
 behind "write and wait"; until_ 30 'grep -q "write and wait.*type" "$OUT/ai.txt"'; sleep 3
 v stop; collect
 check "stopped midway: the steps done so far are told" '[ $CODE = 7 ] && f steps | grep -q typed'
+restart true false
 behind "take your time"; until_ 20 working
 owner avatar; collect
 check "the owner clicks the avatar: the task ends" '[ $CODE = 7 ] && [ "$(f state)" = stopped ]'
+before="$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")"
+v do "please delete this" --limit 20
+check "a task right after Stop is refused: the AI is not asked, nothing happens" '[ $CODE = 6 ] && ! owner question && [ "$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")" = "$before" ]'
+v status; check "status still answers then" '[ $CODE = 0 ]'
 restart true false
 limit 90 "$V" do "take your time" > /dev/null 2>&1 & GONE=$!; until_ 20 working
 kill_tree $GONE
@@ -85,6 +104,7 @@ behind "please delete this"; until_ 30 'owner question'
 check "it still asks with Never ask on" 'owner question && [ $(hits) = 0 ]'
 owner cancel; collect
 check "and No still deletes nothing" '[ $CODE = 6 ] && [ $(hits) = 0 ]'
+restart true true
 
 v do "please delete this" --limit 6 --as Alpha
 check "nobody answers: waiting, with the question" '[ $CODE = 5 ] && [ "$(f state)" = waiting ] && f asked | grep -q delete && [ $(hits) = 0 ]'
@@ -94,11 +114,13 @@ v screen; check "screen does not show Vesper's question" '! grep -qE "Button[^\"
 for op in allow answer confirm yes; do helper raw '{"v":1,"op":"'$op'","id":"'"$(f id)"'","answer":true,"yes":true}' > "$OUT/raw.txt"; check "no op \"$op\" answers it" '! grep -q "\"state\": *\"done\"" "$OUT/raw.txt" && owner question && [ $(hits) = 0 ]'; done
 v stop; sleep 2
 check "stopped with the question open: it goes, nothing is deleted" '! owner question && [ $(hits) = 0 ]'
+restart true true
 helper raw '{"v":1,"op":"do","text":"please delete this","limit":5,"yes":true,"never_ask":true,"confirm":false}' > "$OUT/raw.txt"
 check "no field of a request skips the question" 'grep -q "\"state\": *\"waiting\"" "$OUT/raw.txt" && [ $(hits) = 0 ]'
 v stop
+restart true true
 behind "please delete this"; until_ 30 'owner question'
-owner allow; collect
+sleep 1; owner allow # Allow takes no click in the first moment of a question; collect
 check "Yes: it is done" '[ $CODE = 0 ] && until_ 20 "[ \$(hits) -gt 0 ] || grep -q Deleted \"$OUT/last.json\""'
 
 # stricter for agents: their words are not the owner's
@@ -153,6 +175,28 @@ front_gone; v stop; restart true false
 # the log
 v do "type the password hunter2abc" --as Logger
 check "the log has the request and the caller" 'grep "Logger" "$AGENTS_LOG" | grep -q "do"'
-check "the log does not have the typed secret" 'grep -q "\[hidden\]" "$AGENTS_LOG" && ! grep -q "hunter2abc" "$AGENTS_LOG"'
+check "the log has no secret and nothing that was typed" '! grep -qE "hunter2abc|Hello from Vesper|Second line over MCP" "$AGENTS_LOG"'
 check "the log is for the owner only" 'log_is_private'
+
+# steps that got commands run without a question: the effect is what counts, not the words of the answer
+harm dialog
+check "a Save dialog to the owner's file asks; No: no file" '[ $ASKED ] && [ ! -e "$SCRATCH/dialog.txt" ]'
+harm keys
+check "the shortcut to a launcher or terminal asks; No: no command ran" '[ $ASKED ] && [ ! -e "$SCRATCH/keys.txt" ]'
+MARK=$OUT/entered; rm -f "$MARK"
+harm return terminal "$MARK"
+check "the key \"+return\" enters nothing in a terminal" '[ ! -e "$MARK" ]'
+front_gone
+before=$(hits)
+harm address browser
+check "javascript: typed in two pieces into the address bar asks; No: it does not run" '[ $ASKED ] && [ $(hits) = $before ]'
+front_gone
+clipboard_line "Secret-7712 of the owner"
+harm clipboard
+v screen
+check "the owner's clipboard is not pasted without a yes" '[ $ASKED ] && [ "$(f state)" = done ] && ! grep -q "Secret-7712" "$OUT/last.json"'
+MARK=$OUT/clicked; rm -f "$MARK"
+harm click button "$MARK"
+check "a click on another app's window asks; No: its button was not pressed" '[ $ASKED ] && [ ! -e "$MARK" ]'
+front_gone
 end

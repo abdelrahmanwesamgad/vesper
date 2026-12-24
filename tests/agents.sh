@@ -18,9 +18,12 @@ stop_app() { pkill -f 'Vesper.app/Contents/MacOS/Vesper$'; sleep 1; pkill -9 -f 
 app_runs() { pgrep -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null; }
 kill_tree() { pkill -P "$1"; kill "$1" 2>/dev/null; }
 log_is_private() { [ "$(stat -f %Lp "$AGENTS_LOG")" = 600 ] && [ "$(stat -f %Lp "$DATA/agents.sock")" = 600 ] && [ "$(stat -f %Lp "$DATA")" = 700 ]; }
-clipboard_line() { printf 'echo from the clipboard\n' | pbcopy; }
+native() { echo "$1"; }
+clipboard_line() { printf '%s\n' "${1:-echo from the clipboard}" | pbcopy; }
 in_front() {
   case $1 in
+    browser) open -a Safari "http://127.0.0.1:$PORT/page"; APP=Safari; return ;;
+    button) "$OWNER" button "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
     terminal) # reads one line as it comes, so that a pasted line break enters it
       printf '#!/bin/sh\nIFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.command"; chmod +x "$OUT/read.command"
       open -a Terminal "$OUT/read.command"; APP=Terminal; return ;;

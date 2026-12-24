@@ -18,7 +18,14 @@ jobs:
       - run: ./build.sh # compiles, runs the self-check, installs
       - run: tests/update.sh
       - run: tests/ai.sh
+      - name: The build for the tests, with --do and --screen
+        run: |
+          cp -R /Applications/Vesper.app "$RUNNER_TEMP/Vesper.app"
+          swiftc -O -D TRIAL -swift-version 5 *.swift -parse-as-library -o "$RUNNER_TEMP/Vesper.app/Contents/MacOS/Vesper"
+          codesign --force --sign - "$RUNNER_TEMP/Vesper.app"
       - name: Risky plans are stopped in real apps
+        env:
+          VESPER: ${{ runner.temp }}/Vesper.app/Contents/MacOS/Vesper
         run: tests/ask-first.sh # before the app starts: its permission questions would block the test
       - name: Allow, Cancel and the drawings in the running app
         if: success() || failure()

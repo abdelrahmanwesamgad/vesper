@@ -16,9 +16,13 @@ case "$(uname -s)" in
     app_runs() { pgrep -x vesper >/dev/null; }
     kill_tree() { pkill -P "$1"; kill "$1" 2>/dev/null; }
     log_is_private() { [ "$(stat -c %a "$AGENTS_LOG")" = 600 ] && [ "$(stat -c %a "$(helper where)")" = 600 ] && [ "$(stat -c %a "$(dirname "$(helper where)")")" = 700 ]; }
-    clipboard_line() { printf 'echo from the clipboard\n' | xclip -selection clipboard > /dev/null 2>&1; }
+    native() { echo "$1"; }
+    clipboard_line() { printf '%s\n' "${1:-echo from the clipboard}" | xclip -selection clipboard > /dev/null 2>&1; }
     in_front() {
       case $1 in
+        browser) # the machine's own Chrome, with a new profile
+          google-chrome --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility --user-data-dir="$(mktemp -d)" http://127.0.0.1:$PORT/page > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+        button) "$PY" "$HELP" button-window "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal) # reads one line as it comes, so that a pasted line break enters it
           printf 'IFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.sh"
           lxterminal --no-remote -e sh "$OUT/read.sh" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
@@ -44,10 +48,14 @@ case "$(uname -s)" in
     app_runs() { tasklist /FI "IMAGENAME eq $(basename "$V")" | grep -qi vesper; }
     kill_tree() { taskkill /F /T /PID "$(cat /proc/"$1"/winpid)" > /dev/null 2>&1; }
     log_is_private() { [ -s "$AGENTS_LOG" ]; } # the folder's rights see to that on Windows
-    clipboard_line() { pwsh -NoProfile -Command 'Set-Clipboard -Value "echo from the clipboard`r`n"'; }
+    native() { cygpath -w "$1"; }
+    clipboard_line() { pwsh -NoProfile -Command "Set-Clipboard -Value \"${1:-echo from the clipboard}\`r\`n\""; }
     started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
+        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','http://127.0.0.1:$PORT/page'"; WINDOW=browser; return ;;
+        button)
+          pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
           printf '@echo off\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
           WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); return ;;
@@ -59,7 +67,7 @@ case "$(uname -s)" in
     }
     front_gone() {
       [ -z "${FRONT:-}" ] || kill_tree $FRONT
-      case ${WINDOW:-} in "") ;; settings) taskkill /F /IM SystemSettings.exe > /dev/null 2>&1 ;; *) taskkill /F /T /PID "$WINDOW" > /dev/null 2>&1 ;; esac
+      case ${WINDOW:-} in "") ;; settings) taskkill /F /IM SystemSettings.exe > /dev/null 2>&1 ;; browser) taskkill /F /IM msedge.exe > /dev/null 2>&1 ;; *) taskkill /F /T /PID "$WINDOW" > /dev/null 2>&1 ;; esac
       FRONT=; WINDOW=
     }
     owner_only_user_refused() {

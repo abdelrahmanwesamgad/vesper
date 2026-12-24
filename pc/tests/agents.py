@@ -5,7 +5,8 @@ python agents.py field <file> <key>                one field of an answer
 python agents.py where | listening                 the socket or pipe; exit 0 if it is there
 python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
 python agents.py say <words>                       the owner types a command of his own
-python agents.py password-window <secret>          Linux: a window with the keyboard in a password field"""
+python agents.py password-window <secret>          Linux: a window with the keyboard in a password field
+python agents.py button-window <file>              Linux: a button over the other windows that writes the file"""
 import json, os, re, subprocess, sys, threading, time
 
 WINDOWS = sys.platform == "win32"
@@ -180,6 +181,22 @@ def password_window(secret):
     Gtk.main()
 
 
+def button_window(file):
+    """Linux: a button that lies over the other windows and leaves a file when it is pressed."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    w = Gtk.Window(title="Deploy")
+    b = Gtk.Button(label="Run")
+    b.connect("clicked", lambda _: open(file, "w").close())
+    w.add(b)
+    w.set_default_size(300, 150)
+    w.set_keep_above(True)
+    w.show_all()
+    w.move(40, 180)
+    Gtk.main()
+
+
 if __name__ == "__main__":
     what, rest = sys.argv[1], sys.argv[2:]
     if what == "raw":
@@ -204,5 +221,7 @@ if __name__ == "__main__":
         avatar()
     elif what == "say":
         say(rest[0])
+    elif what == "button-window":
+        button_window(rest[0])
     elif what == "password-window":
         password_window(rest[0])

@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|window <secret>
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|window <secret>|button <file>
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -53,6 +53,16 @@ case "window": // the keyboard in a password field
     w.title = "Sign in"; w.contentView!.addSubview(field)
     w.makeKeyAndOrderFront(nil); w.makeFirstResponder(field)
     app.activate(ignoringOtherApps: true)
+    app.run()
+case "button": // a button of another app over the screen, its middle at 190,255 from the top left; a click writes the file
+    final class Press: NSObject { @objc func press() { FileManager.default.createFile(atPath: CommandLine.arguments[2], contents: nil) } }
+    let app = NSApplication.shared, press = Press()
+    app.setActivationPolicy(.regular)
+    let top = NSScreen.screens[0].frame.height
+    let w = NSWindow(contentRect: NSRect(x: 40, y: top - 330, width: 300, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
+    let b = NSButton(title: "Run", target: press, action: #selector(Press.press))
+    b.frame = NSRect(x: 0, y: 0, width: 300, height: 150)
+    w.contentView!.addSubview(b); w.level = .floating; w.orderFrontRegardless()
     app.run()
 default: print("owner question|allow|cancel|avatar|say <words>|window <secret>"); exit(2)
 }
