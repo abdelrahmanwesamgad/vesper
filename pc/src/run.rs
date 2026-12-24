@@ -884,6 +884,8 @@ struct Job<'a> {
     untold: bool,
     /// a step of the task may have opened a menu; how often Esc was pressed since
     menu: Option<u8>,
+    /// it is there by then, and only after that nobody saw one means that there is none
+    settles: Option<Instant>,
     /// where no menu was open: the windows that came with the task, and the apps for which the owner said yes to typing
     quiet: Vec<u64>,
     typing: Vec<(String, String)>,
@@ -1323,7 +1325,13 @@ impl Job<'_> {
         }
         m.opened = guard::closes(a) && self.has_opened(a, &m.front);
         if ["type", "key", "menu"].contains(&a.kind.as_str()) {
-            let told = os::menu_open();
+            let told = loop {
+                let now = Instant::now(); // before the look, so the last one is after the time
+                match os::menu_open() {
+                    Some(false) if self.settles.is_some_and(|t| now < t) && !self.cancel.is_set() => pause(self.cancel, 50),
+                    told => break told,
+                }
+            };
             self.untold = told.is_none();
             if told == Some(false) {
                 self.none_in_front();
@@ -1406,6 +1414,9 @@ impl Job<'_> {
     /// What this step says about a menu where nothing else tells. `there`: the field before something was typed.
     fn after(&mut self, a: &Action, opens: bool, there: Option<&os::Written>) {
         const NESTED: u8 = 6; // a menu bar and five menus in each other
+        if opens {
+            self.settles = Some(Instant::now() + moment(500));
+        }
         if !self.untold && !opens {
             return;
         }
@@ -1725,7 +1736,7 @@ impl Job<'_> {
 type Planners<'a> = &'a dyn Fn(&[String]) -> Option<Arc<dyn Planner>>;
 
 fn run_with(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage, planners: Planners) -> Result<String, String> {
-    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
     let say = |reply: String| crate::instant::in_language(command, &reply);
     job.run(command, planners).map(say).map_err(say)
 }
@@ -1862,6 +1873,7 @@ mod tests {
         lock(&os::FRAMES).clear();
         lock(&os::MENU).take();
         *lock(&os::OPEN_MENU) = Some(false);
+        *lock(&os::LATE) = false;
         lock(&os::OPEN_APPS).clear();
         lock(&os::TABS).take();
         lock(&os::AT).clear();
@@ -2288,6 +2300,27 @@ mod tests {
         assert!(run(true, false, "File > None").2.contains("there is: Export as PDF…, Print…"));
     }
 
+    /// The first look after a click comes before the menu does.
+    #[test]
+    fn a_menu_that_comes_late_is_seen() {
+        let _one = computer(&["Bold"]);
+        let t = |s: &str| Action::new("type", s);
+        let opens = [click(0), Action { x: 500, y: 500, ..Action::new("click_xy", "") }, key("alt+f"), key("f10"), key("shift+f10"), key("alt+down")];
+        for (step, asks) in opens.map(|a| (a, 1)).into_iter().chain([(key("left"), 0), (t("x"), 0)]) {
+            for next in [t(" two"), key("return")] {
+                *lock(&os::OPEN_MENU) = Some(false);
+                let late: Change = Box::new(|| *lock(&os::LATE) = true);
+                let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(t("one"), same()), (step.clone(), same()), (next.clone(), late)]);
+                let of_next = asked.iter().filter(|q| q.starts_with("type “ two") || q.starts_with("press return")).count();
+                assert_eq!(of_next, asks, "{step:?} {next:?}: {asked:?}");
+            }
+        }
+        // no menu: no question
+        *lock(&os::OPEN_MENU) = Some(false);
+        let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(click(0), same()), (t("one"), same()), (t(" two"), same())]);
+        assert!(asked.is_empty(), "{asked:?}");
+    }
+
     /// Fifth review, 4: text has come in only if the field is another one than before.
     #[test]
     fn the_same_letter_again_closes_no_menu() {
@@ -2683,7 +2716,7 @@ mod tests {
 
         // 12: no answer is no answer for good
         let (stage, cancel) = (Test { agent: true, ..Default::default() }, Cancel::default());
-        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
         assert!(!job.out("https://silent.org/") && job.hosts.is_empty());
         assert!(job.out("https://a.org/") && !job.out("https://private.org/") && job.hosts.len() == 2);
     }

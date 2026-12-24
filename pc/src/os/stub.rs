@@ -235,8 +235,15 @@ pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
 }
 /// A menu is open that has not taken the keyboard. None: nothing tells.
 pub fn menu_open() -> Option<bool> {
-    *OPEN_MENU.lock().unwrap()
+    let mut open = OPEN_MENU.lock().unwrap();
+    let now = *open;
+    if std::mem::take(&mut *LATE.lock().unwrap()) {
+        *open = Some(true);
+    }
+    now
 }
+/// The menu comes only after the next look.
+pub static LATE: Mutex<bool> = Mutex::new(false);
 pub static OPEN_MENU: Mutex<Option<bool>> = Mutex::new(Some(false));
 /// "Downloads", "Documents", "Desktop", "Home", "Applications", or a settings page such as "Wi-Fi settings".
 /// None: no such place.

@@ -136,11 +136,16 @@ fn clicks_a_button_in_gtk3() {
 fn sees_an_open_menu() {
     open("Mousepad");
     assert_eq!(menu_open(), Some(false));
-    press("alt+f").unwrap();
-    assert!(wait_until(3000, || menu_open() == Some(true)), "an open menu is not seen");
-    press("esc").unwrap();
-    assert!(wait_until(3000, || menu_open() == Some(false)), "the menu is closed");
-    press("esc").unwrap();
+    for keys in ["alt+f", "shift+f10"].repeat(5) {
+        press(keys).unwrap();
+        let t = std::time::Instant::now();
+        assert!(wait_until(3000, || menu_open() == Some(true)), "an open menu is not seen");
+        println!("the menu of {keys} is seen after {:?}", t.elapsed());
+        assert!(t.elapsed() < ms(500), "as long as run.rs waits for one");
+        press("esc").unwrap();
+        assert!(wait_until(3000, || menu_open() == Some(false)), "the menu is closed");
+        press("esc").unwrap();
+    }
 }
 
 #[test]
