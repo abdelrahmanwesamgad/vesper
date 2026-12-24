@@ -164,7 +164,8 @@ final class Agents {
         var on: Int32 = 1, patient = timeval(tv_sec: 5, tv_usec: 0), uid: uid_t = 0, gid: gid_t = 0
         setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &patient, socklen_t(MemoryLayout<timeval>.size))
-        guard getpeereid(c, &uid, &gid) == 0, uid == geteuid(), sync({ if callers >= 8 { return false }; callers += 1; return true }) else { close(c); return }
+        guard getpeereid(c, &uid, &gid) == 0, uid == geteuid() else { close(c); return }
+        guard sync({ if callers >= 8 { return false }; callers += 1; return true }) else { send(c, Answer(state: "busy", by: sync { current?.caller })); close(c); return } // unread, and it does not wait: the door is held up by nobody
         Thread.detachNewThread { self.serve(c) }
     }
     private func hangUp(_ c: Int32) { close(c); sync { callers -= 1 } }
@@ -494,7 +495,8 @@ func agentsSelftest() {
     agents.silence = 3
     let many = (1...8).map { _ in Agents.call(path)! }
     usleep(200_000)
-    precondition(hear(say(#"{"v":1,"op":"status"}"#)) == nil)
+    let full = AgentHome(socket: path, on: { true }, start: {})
+    for _ in 0..<200 { precondition(state(#"{"v":1,"op":"status"}"#) == "busy" && AgentCall().ask("do", text: "open TextEdit", caller: nil, home: full).state == "busy") }
     many.forEach { close($0) }
     soon("room again") { state(#"{"v":1,"op":"status"}"#) == "done" }
     // callers that die before or while a big answer is sent to them: no crash, and no place stays taken
