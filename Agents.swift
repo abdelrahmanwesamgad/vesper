@@ -71,7 +71,7 @@ final class Agents {
             }
         }
     }
-    struct Answer {
+    struct Answer: Equatable {
         var state = "done", id: String?, steps: [String] = [], result: String?, error: String?, asked: String?, by: String?, screen: String?, untrusted = false
         var line: Data {
             let all: [String: Any?] = ["v": 1, "state": state, "id": id, "steps": steps, "result": result, "error": error, "asked": asked, "by": by, "screen": screen, "untrusted": untrusted]
@@ -99,7 +99,8 @@ final class Agents {
     var clock = { Date() }
 
     private let lock = NSLock()
-    private var source: DispatchSourceRead?, callers = 0, count = 0, current: Task?, last: Task?, closedUntil = Date.distantPast, tookBack = false, lastNo = Date.distantPast
+    /// told: the last answer to "status". One that asks all the time would push everything else out of the log.
+    private var source: DispatchSourceRead?, callers = 0, count = 0, current: Task?, last: Task?, told: Answer?, closedUntil = Date.distantPast, tookBack = false, lastNo = Date.distantPast
     private func sync<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
 
     init(folder: URL, record: URL) { (self.folder, self.record) = (folder, record) }
@@ -209,7 +210,7 @@ final class Agents {
     private func serve(_ c: Int32) {
         guard let line = hear(c) else { hangUp(c); return }
         func answer(_ a: Answer, _ caller: String, _ op: String = "?", _ text: String = "") {
-            note("\(caller) \(op)\(text.isEmpty ? "" : " " + Agents.brief(text)) -> \(a.state)") // first, so that whoever has the answer finds it in the log
+            if op != "status" || sync({ defer { told = a }; return a != told }) { note("\(caller) \(op)\(text.isEmpty ? "" : " " + Agents.brief(text)) -> \(a.state)") } // first, so that whoever has the answer finds it in the log
             send(c, a); hangUp(c)
         }
         let r = line.count > 65_536 ? nil : try? JSONDecoder().decode(Request.self, from: line)
@@ -663,6 +664,10 @@ func agentsSelftest() {
     try! Data((String(repeating: "old\n", count: 125_000) + String(repeating: "new\n", count: 125_000)).utf8).write(to: record)
     precondition(state(#"{"v":1,"op":"status"}"#) == "done")
     let kept = try! String(contentsOf: record, encoding: .utf8)
+    for _ in 0..<20 { _ = state(#"{"v":1,"op":"status"}"#) }
+    precondition(try! String(contentsOf: record, encoding: .utf8) == kept)
+    precondition(state(#"{"v":1,"op":"do","text":"open TextEdit"}"#) == "done" && state(#"{"v":1,"op":"status"}"#) == "done")
+    precondition(try! String(contentsOf: record, encoding: .utf8).dropFirst(kept.count).components(separatedBy: " status -> ").count == 2)
     precondition(kept.hasPrefix("new\n") && kept.utf8.count < 600_000 && kept.hasSuffix(" status -> done\n"))
     // the client of the `vesper` command
     var here = AgentHome()
