@@ -619,10 +619,6 @@ fn is_settings_app(app: &str) -> bool {
             | "windows security"
             // small old windows of Windows, by the names of their programs
             | "netplwiz"
-            | "systempropertiesadvanced"
-            | "systempropertiescomputername"
-            | "systempropertiesprotection"
-            | "systempropertiesremote"
             | "optionalfeatures"
             // like GNOME's before 46: the window does not say which page is open, so every one asks
             | "budgie-control-center"
@@ -642,7 +638,8 @@ fn is_settings_app(app: &str) -> bool {
             | "lxqt-admin-user"
             | "lxqt-config-session"
             | "lxqt-config-file-associations"
-    ) || base.starts_with("cinnamon-settings") // "cinnamon-settings privacy", "cinnamon-settings.py", "cinnamon-settings-users"
+    ) || base.starts_with("systemproperties") // the pages of "System Properties", a program each
+        || base.starts_with("cinnamon-settings") // "cinnamon-settings privacy", "cinnamon-settings.py", "cinnamon-settings-users"
 }
 
 /// Settings pages about privacy, accounts, security, reset, updates (or unknown/non-English titles) are guarded.
@@ -1084,7 +1081,7 @@ mod tests {
             assert!(guards_privacy(app, page), "{app}");
         }
         assert!(!guards_privacy("Cinnamon-settings display", "Bildschirm") && !guards_privacy("Xfce4-display-settings", "Display"));
-        for (app, page) in [("Control Panel", "User Accounts"), ("Control Panel", "Anmeldeinformationsverwaltung"), ("Netplwiz", "User Accounts"), ("Systempropertiesremote", "System Properties")] {
+        for (app, page) in [("Control Panel", "User Accounts"), ("Control Panel", "Anmeldeinformationsverwaltung"), ("Netplwiz", "User Accounts"), ("Systempropertiesremote", "System Properties"), ("Systempropertiesperformance", "Performance Options")] {
             assert!(guards_privacy(app, page), "{app}");
         }
         assert!(!guards_privacy("Control Panel", "Sound") && !guards_privacy("File Explorer", "User Accounts"));
