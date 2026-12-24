@@ -5,7 +5,10 @@
 cd "$(dirname "$0")" || exit 1
 V=$1; OUT=$2; mkdir -p "$OUT"; HELP=agents.py; AI_PY=fake_ai.py
 case "$(uname -s)" in
-  Linux) PY=python3; EDITOR_NAME=Mousepad; export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
+  Linux) PY=python3; EDITOR_NAME=Mousepad;
+    public_address() { sudo -n ip addr add $PUB_IP/32 dev lo; echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null; }
+    open_menu() { xdotool key alt+f; }
+    export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
     export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper
     # a link that is allowed is fetched without a browser
     mkdir -p "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME"
@@ -29,7 +32,7 @@ case "$(uname -s)" in
     in_front() {
       case $1 in
         browser) # the machine's own Chrome, with a new profile
-          google-chrome --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility --user-data-dir="$(mktemp -d)" http://127.0.0.1:$PORT/page > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+          google-chrome --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility --user-data-dir="$(mktemp -d)" "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         button) "$PY" "$HELP" button-window "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal) # reads one line as it comes, so that a pasted line break enters it
           printf 'IFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.sh"
@@ -52,6 +55,11 @@ case "$(uname -s)" in
     } ;;
   *) PY=python; EDITOR_NAME=Notepad; export BAT_X=${BAT_X:-512} BAT_Y=${BAT_Y:-36}; DATA="$LOCALAPPDATA/Vesper"
     export MSYS2_ARG_CONV_EXCL='*'
+    public_address() {
+      netsh interface ipv4 add address "Loopback Pseudo-Interface 1" $PUB_IP 255.255.255.255 skipassource=true
+      printf '\r\n%s %s\r\n' "$PUB_IP" "$PUB_HOST" >> "$(cygpath -u "$SYSTEMROOT")/System32/drivers/etc/hosts"
+    }
+    open_menu() { helper menu; }
     pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
     command -v charmap >/dev/null || { echo "FAIL charmap is not on this machine"; exit 1; }
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
@@ -64,7 +72,7 @@ case "$(uname -s)" in
     started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
-        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','http://127.0.0.1:$PORT/page'"; WINDOW=browser; return ;;
+        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','$2'"; WINDOW=browser; return ;;
         button)
           pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
@@ -101,6 +109,7 @@ PS
       grep -q connecting "$OUT/other.txt" && grep -q refused "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt"
     } ;;
 esac
+PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com
 AGENTS_LOG=$DATA/agents.log; SETTINGS=$DATA/settings.json
 start_app() { "$V" > "$OUT/app.txt" 2>&1 & sleep 3; }
 set_settings() { # <switch> <never ask>
