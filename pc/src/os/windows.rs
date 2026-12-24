@@ -1770,39 +1770,47 @@ pub fn open_app(app: &App) -> Result<String, String> {
     let opened = format!("opened {}", app.name);
     let missed = format!("{} did not come to the front", app.name);
     let wanted = app.clone();
-    let (running, before) = shell(Duration::from_secs(2), move || {
+    let told = shell(Duration::from_secs(2), move || {
         let all = app_windows();
         (all.iter().copied().find(|&h| is_of(&wanted, h)), all)
-    })
-    .unwrap_or_default();
-    if let Some(h) = running {
-        return if to_front(h) { Ok(opened) } else { Err(missed) };
+    });
+    // one that is just closing still comes to the front, and one that has come can lose it again
+    let stays = |h: isize| !wait(150, || foreground() != h);
+    if let Some(h) = told.as_ref().and_then(|t| t.0) {
+        if to_front(h) && stays(h) {
+            return Ok(opened);
+        }
+        if app_windows().contains(&h) {
+            return Err(missed);
+        }
     }
+    let before = told.map(|t| t.1);
     if !shell_open(format!("shell:AppsFolder\\{}", app.id)) {
         return Err(format!("no app named {}", app.name));
     }
     let wanted = app.clone();
     let there = shell(Duration::from_secs(8), move || {
-        let start = Instant::now();
+        let (start, mut came) = (Instant::now(), 0);
         wait(7500, || {
             let h = foreground();
             // a window that was not there before is the new app, whatever it calls itself
-            let new = h != 0 && !before.contains(&h) && start.elapsed() > Duration::from_secs(1) && app_windows().contains(&h);
+            let new = h != 0 && before.as_ref().is_some_and(|b| !b.contains(&h)) && start.elapsed() > Duration::from_secs(1) && app_windows().contains(&h);
             // one that Windows still hides loses the front again
             if h != 0 && !cloaked(h) && (new || is_of(&wanted, h)) {
+                came = h;
                 return true;
             }
-            if let Some(w) = app_windows().into_iter().find(|&w| !before.contains(&w) && is_of(&wanted, w)) {
+            if let Some(w) = app_windows().into_iter().find(|w| before.as_ref().is_none_or(|b| !b.contains(w)) && is_of(&wanted, *w)) {
                 to_front(w);
             }
             false
-        })
+        });
+        came
     });
+    let Some(h) = there.filter(|h| *h != 0) else { return Err(missed) };
     // an app from the store gets its content later than its frame
-    let h = foreground();
     wait(3000, || class_of(h) != FRAME || child_windows(h).iter().any(|&c| class_of(c) == CORE));
-    sleep(Duration::from_millis(150));
-    if there == Some(true) { Ok(opened) } else { Err(missed) }
+    if stays(h) { Ok(opened) } else { Err(missed) }
 }
 
 /// Only http and https, with nothing in it that could end the address early on a command line.

@@ -224,6 +224,43 @@ fn the_parts_of_a_menu_item_are_the_item() {
     assert!(told.iter().all(|(_, role)| role == "MenuItem"));
 }
 
+/// With everything minimised no window is in front: an app opens from there too, and the list of windows still counts.
+#[test]
+#[ignore]
+fn an_app_opens_when_nothing_is_in_front() {
+    open("Mousepad");
+    while active_id(x().unwrap()) != 0 {
+        window("minimize").unwrap();
+        sleep(ms(300));
+    }
+    assert!(windows().is_some_and(|all| !all.is_empty()), "{:?}", windows());
+    open("Calculator");
+    let before = windows().unwrap();
+    assert!(before.contains(&front().id));
+    window("minimize").unwrap();
+    assert!(wait_until(2000, || active_id(x().unwrap()) == 0), "{:?}", front());
+    open("Mousepad"); // back from the taskbar
+}
+
+/// Another window takes the front back at once: then the app is not "opened", and the letters after it go nowhere.
+#[test]
+#[ignore]
+fn an_app_that_loses_the_front_is_not_called_open() {
+    open("Mousepad");
+    let writer = front().id;
+    open("Calculator");
+    let calculator = front().id as u32;
+    let thief = std::thread::spawn(move || {
+        wait_until(5000, || front().id == writer);
+        sleep(ms(50));
+        root_message(x().unwrap(), calculator, x().unwrap().atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]).unwrap();
+    });
+    let said = open_app(&apps().into_iter().find(|a| a.name == "Mousepad").unwrap());
+    thief.join().unwrap();
+    assert!(wait_until(2000, || front().id == u64::from(calculator)), "{:?}", front());
+    assert_eq!(said, Err("Mousepad did not come to the front".into()));
+}
+
 /// Sixth review, 3: a new window is not among those from before.
 #[test]
 #[ignore]

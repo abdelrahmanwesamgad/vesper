@@ -679,8 +679,8 @@ pub fn windows() -> Option<Vec<u64>> {
         });
         all.extend(its?.iter().map(window_id));
     }
-    // a list without the window in front is an old one
-    Some(all).filter(|all| !all.is_empty() && x().is_none_or(|x| all.contains(&active_id(x).into())))
+    // a list without the window in front is an old one; 0: none is in front
+    Some(all).filter(|all| !all.is_empty() && x().is_none_or(|x| active_id(x) == 0 || all.contains(&active_id(x).into())))
 }
 
 // ---------------------------------------------------------------- Plasma
@@ -2815,7 +2815,7 @@ pub fn open_app(app: &App) -> Result<String, String> {
     if in_front() {
         return opened;
     }
-    let before = clients(x);
+    let (before, old) = (clients(x), active_id(x));
     let own = || clients(x).into_iter().rev().find(|id| win(x, *id).is_some_and(|w| owns(e, &w.class)));
     let raise = |id| root_message(x, id, x.atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]);
     match own() {
@@ -2823,7 +2823,7 @@ pub fn open_app(app: &App) -> Result<String, String> {
         None => start_app(e)?,
     }
     // a class that fits no name: a window that is new and has the keyboard is it
-    let new = || !before.contains(&active_id(x)) && active(x).is_some_and(|w| w.pid != std::process::id());
+    let new = || active_id(x) != old && !before.contains(&active_id(x)) && active(x).is_some_and(|w| w.pid != std::process::id());
     let mut there = None;
     let came = wait_until(12_000, || {
         // some window managers leave a new window behind the others
@@ -2840,7 +2840,7 @@ pub fn open_app(app: &App) -> Result<String, String> {
     }
     wait_for_keyboard(x, 3000);
     sleep(ms(150));
-    opened
+    if in_front() || new() { opened } else { behind() } // it can have lost the front again
 }
 
 /// Only http and https.

@@ -13,6 +13,13 @@ fn open(name: &str) {
     sleep(Duration::from_millis(1000));
 }
 
+/// Closes the window in front and waits until it is gone: the next test must not find it.
+fn close() {
+    let h = foreground();
+    press("alt+f4").unwrap();
+    wait(3000, || !app_windows().contains(&h));
+}
+
 fn read() -> Screen {
     let t = Instant::now();
     let mut screen = read_screen();
@@ -78,7 +85,29 @@ fn a_window_that_hangs_has_not_said_that_it_has_no_tabs_or_menus() {
     let window = window.recv().unwrap();
     assert!(tabs_in(window).is_none());
     assert_eq!(menu_in(window), Some(true), "nothing tells, so it counts as an open menu and Vesper asks");
-    press("alt+f4").unwrap();
+    close();
+}
+
+/// Another window takes the front back at once: then the app is not "opened", and the letters after it go nowhere.
+#[test]
+#[ignore]
+fn an_app_that_loses_the_front_is_not_called_open() {
+    open("Notepad");
+    let writer = foreground();
+    open("Calculator");
+    let calculator = foreground();
+    assert_ne!(writer, calculator);
+    let thief = std::thread::spawn(move || {
+        wait(5000, || foreground() == writer);
+        sleep(Duration::from_millis(50));
+        to_front(calculator)
+    });
+    let said = open_app(&app("Notepad"));
+    assert!(thief.join().unwrap() && foreground() == calculator, "{:?}", front());
+    assert_eq!(said, Err("Notepad did not come to the front".into()));
+    close();
+    assert!(to_front(writer));
+    close();
 }
 
 /// Looks for up to 2 s: when menu_open and when a menu window of the classic kind came. None: menu_open never said so.
@@ -120,7 +149,7 @@ fn the_text_in_a_menu_item_is_the_item() {
     }
     press("esc").unwrap();
     press("esc").unwrap();
-    press("alt+f4").unwrap();
+    close();
 }
 
 #[test]
@@ -164,7 +193,7 @@ fn an_open_menu_is_seen_every_time() {
     assert!(slowest < Duration::from_millis(500));
     press("ctrl+a").unwrap();
     press("delete").unwrap();
-    press("alt+f4").unwrap();
+    close();
 }
 
 #[test]
@@ -189,7 +218,7 @@ fn apps_open_over_the_panels_of_windows() {
     // Windows 10 has no win+n and types an n: it would ask whether to save that
     press("ctrl+a").unwrap();
     press("delete").unwrap();
-    press("alt+f4").unwrap();
+    close();
 }
 
 #[test]
@@ -237,7 +266,7 @@ fn notepad_types_tiles_scrolls_and_is_photographed() {
     assert!(picture.len() > 1000 && picture.starts_with(&[0xFF, 0xD8]));
     press("ctrl+a").unwrap();
     press("delete").unwrap();
-    press("alt+f4").unwrap();
+    close();
 }
 
 #[test]
@@ -289,7 +318,7 @@ fn notepad_gets_every_letter() {
     press("ctrl+a").unwrap();
     assert_eq!(selected_text().trim_end(), "on a new page");
     press("delete").unwrap();
-    press("alt+f4").unwrap();
+    close();
 }
 
 #[test]
@@ -313,7 +342,7 @@ fn calculator_is_pressed_by_its_buttons() {
     }
     sleep(Duration::from_millis(500));
     assert!(read().text.contains(if old { "StaticText \"12\"" } else { "Display is 12" }));
-    press("alt+f4").unwrap();
+    close();
 }
 
 #[test]
@@ -365,7 +394,7 @@ fn the_settings_tell_their_page() {
     }
     let display = page("display");
     assert!(!guarded(&display), "{display:?}");
-    press("alt+f4").unwrap();
+    close();
 }
 
 /// The old Control Panel and its small windows.
@@ -391,7 +420,7 @@ fn the_old_settings_are_known() {
         let t = Instant::now();
         let page = front_page();
         println!("{what}: {page:?} in {:?}", t.elapsed());
-        press("alt+f4").unwrap();
+        close();
         wait(3000, || foreground() != page.id as isize);
         assert_eq!(crate::risk::guards_privacy(&page.app, &page.window), asks, "{what}: {page:?}");
     }
@@ -409,7 +438,7 @@ fn windows_security_is_known_in_every_language() {
     assert_eq!(app_name(&exe, None), "Windows Security");
     assert_eq!(crate::risk::plain_name("Windows-Sicherheit".into(), &[&app_name(&exe, None)]), "Windows Security");
     assert!(crate::risk::guards_privacy(&front.app, &front.window));
-    press("alt+f4").unwrap();
+    close();
     wait(5000, || foreground() != front.id as isize); // the next test waits for the start menu, not for this to close
 }
 
