@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.14**
+- A lone short yes or no is understood more often in Dutch, French, German, Italian, Polish, Russian and Ukrainian.
+
 **New in 0.4.13**
 - Answers of two parts count: "yes, do it", "ja, doe maar", "sì, fallo", "да, давай", "no, stop". Before, only one of them alone did.
 - Windows and Linux: "yes, but wait" is no yes any more. A spoken yes counts when you stop after it, half a second at most.

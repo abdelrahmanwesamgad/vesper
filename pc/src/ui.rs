@@ -150,8 +150,23 @@ fn answer_in(text: &str) -> Option<bool> {
         "no" | "cancel" | "stop" | "لا" => Some(false),
         s if said_in("#no", s) => Some(false),
         s if said_in("#yes", s) => Some(true),
-        _ => None,
+        s => misheard(crate::texts::speech(), s),
     }
+}
+
+/// What the recognizer wrote for a lone "nie" or "ja" of several computer voices, and never for the opposite answer.
+fn misheard(speech: &str, said: &str) -> Option<bool> {
+    let (yes, no): (&[&str], &[&str]) = match speech {
+        "de" => (&[], &["ablechen"]),
+        "fr" => (&[], &["eh non", "uh non"]),
+        "it" => (&[], &["anola", "anolla", "anula", "an nulla"]),
+        "nl" => (&["yeah"], &[]),
+        "pl" => (&["так", "ta", "tá"], &["yeah", "ano lui", "a nului"]),
+        "ru" => (&["yeah"], &[]),
+        "uk" => (&["tak"], &["nie", "не", "kosuj", "косуй", "хасуй"]),
+        _ => return None,
+    };
+    if no.contains(&said) { Some(false) } else { yes.contains(&said).then_some(true) }
 }
 
 /// The drawing shows that it is done; else the answer is written out.
@@ -2273,6 +2288,11 @@ mod tests {
             ("ru", "да давай", "давай не надо"), ("uk", "так зроби це", "так ні"), ("fr", "oui vas y", "oui non"), ("de", "ja mach das", "ja mach das nicht"), ("es", "sí hazlo", "sí pero no")] {
             let said = |s: &str, list: &str| only(&crate::texts::plain(s), &crate::texts::said(l, list));
             assert!(said(yes, "#yes") && !said(yes, "#no") && !said(not, "#yes"), "{l}");
+        }
+        assert_eq!((misheard("nl", "yeah"), misheard("pl", "yeah"), misheard("pl", "yeah but"), misheard("en", "nie")), (Some(true), Some(false), None, None));
+        for l in ["de", "fr", "it", "nl", "pl", "ru", "uk"] {
+            let (yes, no) = (crate::texts::said(l, "#yes"), crate::texts::said(l, "#no"));
+            assert!(yes.iter().all(|w| misheard(l, w) != Some(false)) && no.iter().all(|w| misheard(l, w) != Some(true)), "{l}");
         }
         assert_eq!((answer_in("ja"), answer_in("evet"), answer_in("Allow.")), (None, None, Some(true)), "the ear hears English here");
         assert!(drawing_says_it("تم.", true) && !drawing_says_it("Done.", false));
