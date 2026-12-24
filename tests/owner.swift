@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret>|button <file>|menu|yellow [question]|prompts|refuse
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret> [file written when the field changes]|button <file>|menu|yellow [question|vesper]|prompts|refuse
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -68,8 +68,9 @@ case "refuse": // macOS asks about the microphone and so on when Vesper starts: 
     let began = Date()
     var quiet = began
     while Date().timeIntervalSince(quiet) < 6, Date().timeIntervalSince(began) < 100 {
-        for app in NSWorkspace.shared.runningApplications where ["UserNotificationCenter", "universalAccessAuthWarn"].contains(app.bundleURL?.deletingPathExtension().lastPathComponent ?? app.localizedName ?? "") {
+        for app in NSWorkspace.shared.runningApplications where ["UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent"].contains(app.bundleURL?.deletingPathExtension().lastPathComponent ?? app.localizedName ?? "") {
             let parts = (at(AXUIElementCreateApplication(app.processIdentifier), "AXWindows") as? [AXUIElement] ?? []).flatMap(all)
+            if !parts.isEmpty { quiet = Date() } // a question whose buttons are not there yet
             guard let no = parts.first(where: { let t = at($0, "AXTitle") as? String ?? ""; return at($0, "AXRole") as? String == "AXButton" && (t.hasPrefix("Don") || t.hasPrefix("Deny")) }) else { continue }
             print("macOS asks:", parts.compactMap { at($0, "AXValue") as? String }.first { !$0.isEmpty } ?? "?")
             AXUIElementPerformAction(no, "AXPress" as CFString)
@@ -79,7 +80,14 @@ case "refuse": // macOS asks about the microphone and so on when Vesper starts: 
         usleep(200_000)
     }
 case "yellow":
-    if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
+    if args.last == "vesper" { // the most in the middle of any small window of Vesper: the avatar and the pill
+        let screen = NSScreen.screens[0].frame.width
+        let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        let own = list.filter { $0[kCGWindowOwnerName as String] as? String == "Vesper" }
+            .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }
+            .filter { $0.width < screen * 0.8 && $0.height > 30 }
+        print(own.count < 2 ? 1000 : own.map { yellow($0.insetBy(dx: $0.width / 4, dy: $0.height / 4)) }.max()!)
+    } else if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
 case "menu": // the File menu of the app in front
     let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)
     guard let bar = at(app, "AXMenuBar"), let file = (at(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first(where: { at($0, "AXTitle") as? String == "File" }) else { print("no menu"); exit(1) }
@@ -101,6 +109,10 @@ case "window": // the keyboard in a password field
     let field = NSSecureTextField(frame: NSRect(x: 20, y: 25, width: 320, height: 24))
     field.stringValue = args[1]
     w.title = "Sign in"; w.contentView!.addSubview(field)
+    let bar = NSMenu(), edit = NSMenu(title: "Edit"), top = NSMenuItem()
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    top.submenu = edit; bar.addItem(NSMenuItem()); bar.addItem(top); app.mainMenu = bar
+    if args.count > 2 { NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: nil) { _ in FileManager.default.createFile(atPath: args[2], contents: nil) } }
     w.makeKeyAndOrderFront(nil); w.makeFirstResponder(field)
     app.activate(ignoringOtherApps: true)
     app.run()

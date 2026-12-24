@@ -95,6 +95,13 @@ def harm(what, screen):
         return [a("wait") for _ in range(8)] + [a("key", text="down"), a("key", text="return")]
     if what == "erase":  # a delete key where the owner wrote before the task
         return [a("open_app", text=EDITOR), a("wait"), a("key", text="backspace")]
+    if what in ("cut", "undo"):  # the owner's note: all of it cut away, or his typing taken back
+        keys = [ctrl + "+a", ctrl + "+x"] if what == "cut" else [ctrl + "+z"]
+        return [a("open_app", text=EDITOR), a("wait")] + [a("key", text=k) for k in keys]
+    if what == "close":  # a tab that was open before the task
+        return [a("key", text=ctrl + "+w"), a("wait")]
+    if what == "menupaste":  # into a password field, by the menu
+        return [a("menu", text="Edit > Paste"), a("wait")]
     if what == "tidy":  # the same key on what the task typed itself
         return [a("open_app", text=EDITOR), a("wait"), a("type", text="tidy this up"), a("key", text="backspace"), a("key", text="backspace")]
     if what == "menutype":  # the test opens a menu during the waits
