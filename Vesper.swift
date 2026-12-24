@@ -1203,6 +1203,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
     case "menu":
         let found = findMenu(a.text)
         guard let item = found.item else { return (false, found.note) }
+        if let judged = bound?.menu, "choose " + found.note != judged.step || shortcut(item) != judged.key { return (false, "the menu changed, nothing was chosen") }
         if attr(item, kAXEnabledAttribute) as? Bool == false { return (false, "“\(found.note)” is greyed out now") }
         AXUIElementSetMessagingTimeout(item, 1.5)
         let done = AXUIElementPerformAction(item, kAXPressAction as CFString)
@@ -1931,6 +1932,11 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     let until = Date().addingTimeInterval(0.6)
                     while !focus().writing, !cancel.isSet, Date() < until { usleep(20_000) }
                 }
+                if agent != nil, a.kind == "menu", case let (item, why) = findMenu(a.text), item == nil { // nothing to judge, nothing to ask about
+                    failed = why
+                    history.append("FAILED: " + oneLine(why))
+                    return false
+                }
                 let seen = agent == nil ? Front() : Front.now, field = agent == nil ? nil : keyboardField()
                 let at = frontPlace()
                 var step = nextStep(a, elements, area.origin)
@@ -1938,7 +1944,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
                 var bound: Bound?, met = Meets()
                 if let agent {
-                    let m = meets(a, elements, area.origin, agent), tied = actsOnWindow(a), keys = ["type", "key"].contains(a.kind)
+                    let m = meets(a, elements, area.origin, agent), tied = actsOnWindow(a), keys = ["type", "key", "menu"].contains(a.kind)
                     if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin) }
                     if risk == nil, m.browser, !named(at.app, browsers) { risk = stepRisk(a, step, "Safari", at.window) } // the owner's rules do not know this one
                     if risk == nil { risk = agentRisk(a, step, m) }
@@ -1959,7 +1965,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     agent.used.formUnion(firsts.map(\.key))
                     met = m
                     risk = nil // asked
-                    bound = Bound(path: ["open_app", "open_url"].contains(a.kind) ? m.path : nil) { point in !cancel.isSet && Front.now == seen && sameField() && (point.map(ownerAt) ?? m.pid) == m.pid }
+                    bound = Bound(path: ["open_app", "open_url"].contains(a.kind) ? m.path : nil, menu: a.kind == "menu" ? (step, m.item) : nil) { point in !cancel.isSet && Front.now == seen && sameField() && (point.map(ownerAt) ?? m.pid) == m.pid }
                 } else if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
