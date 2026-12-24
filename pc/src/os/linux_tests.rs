@@ -273,6 +273,8 @@ fn chrome_shows_its_pages() {
         let _ = std::process::Command::new("pkill").args(["-f", "/chrome/chrome"]).status();
         assert!(wait_until(10_000, || !front().app.contains("Chrome")), "{:?}", front());
     };
+    std::fs::create_dir_all(config().join("google-chrome")).unwrap();
+    std::fs::write(config().join("google-chrome/First Run"), "").unwrap(); // else its terms come first
     let chrome = apps().into_iter().find(|a| a.name == "Google Chrome").expect("not among the apps");
     println!("{:?}", open_app(&chrome));
     assert!(wait_until(20_000, || !read_screen().elements.is_empty()), "nothing can be read in {:?}", front());

@@ -2234,7 +2234,11 @@ fn known_name(own: &str) -> String {
 fn program(pid: u32) -> String {
     let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     let first = line.split(|b| *b == 0).next().unwrap_or_default();
-    String::from_utf8_lossy(first).rsplit('/').next().unwrap_or_default().to_owned()
+    program_of(&String::from_utf8_lossy(first)).to_owned()
+}
+/// Chrome puts all it was started with into the first word: "/opt/google/chrome/chrome --user-data-dir=/tmp/a".
+fn program_of(first: &str) -> &str {
+    first.split(" --").next().unwrap_or_default().rsplit('/').next().unwrap_or_default()
 }
 
 /// Names of the apps that have a window open.
@@ -2981,6 +2985,12 @@ pub fn data_dir() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_names() {
+        assert_eq!(program_of("/opt/google/chrome/chrome --force-renderer-accessibility --user-data-dir=/tmp/a"), "chrome");
+        assert_eq!((program_of("/opt/My Apps/tool"), program_of("mousepad"), program_of("")), ("tool", "mousepad", ""));
+    }
 
     #[test]
     fn browser_for_links() {
