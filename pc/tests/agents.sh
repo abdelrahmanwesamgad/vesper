@@ -39,6 +39,7 @@ case "$(uname -s)" in
     } ;;
   *) PY=python; EDITOR_NAME=Notepad; export BAT_X=${BAT_X:-512} BAT_Y=${BAT_Y:-36}; DATA="$LOCALAPPDATA/Vesper"
     export MSYS2_ARG_CONV_EXCL='*'
+    CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
     stop_app() { taskkill /F /IM "$(basename "$V")" > /dev/null 2>&1; sleep 1; }
     app_runs() { tasklist /FI "IMAGENAME eq $(basename "$V")" | grep -qi vesper; }

@@ -665,8 +665,10 @@ mod line {
                 }
                 let _ = CloseHandle(list);
             }
-            let parent = all.iter().find(|p| p.0 == id).map(|p| p.1);
-            all.iter().find(|p| Some(p.0) == parent).map(|p| p.2.trim_end_matches(".exe").to_string()).unwrap_or_default()
+            let above = |id| all.iter().find(|p| p.0 == id).and_then(|p| all.iter().find(|q| q.0 == p.1));
+            // vesper.com only hands on what a terminal gave it
+            let parent = above(id).and_then(|p| if p.2.eq_ignore_ascii_case("vesper.com") { above(p.0) } else { Some(p) });
+            parent.map(|p| p.2.trim_end_matches(".exe").to_string()).unwrap_or_default()
         }
     }
 
