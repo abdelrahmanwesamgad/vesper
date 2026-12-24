@@ -8,6 +8,7 @@ case "$(uname -s)" in
   Linux) PY=python3; EDITOR_NAME=Mousepad;
     public_address() { echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null && resolves; }
     public_gone() { :; } # the browser gets the proxy as its own flag
+    fresh_editor() { pkill -9 -x mousepad; sleep 1; }
     open_menu() { xdotool key alt+f; }
     export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
     export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper
@@ -65,6 +66,7 @@ case "$(uname -s)" in
       printf '\r\n%s %s\r\n' "$PUB_IP" "$PUB_HOST" >> "$(cygpath -u "$SYSTEMROOT")/System32/drivers/etc/hosts"
       pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyServer 'http=127.0.0.1:$PORT'; Set-ItemProperty '$INTERNET' ProxyOverride '127.0.0.1;localhost;<local>'; Set-ItemProperty '$INTERNET' ProxyEnable 1" && resolves
     }
+    fresh_editor() { taskkill /F /IM notepad.exe > /dev/null 2>&1; sleep 1; }
     public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
     open_menu() { helper menu; }
     pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
