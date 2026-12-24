@@ -257,6 +257,15 @@ fn resolve_app<'a>(said: &str, apps: &'a [String], ending: bool) -> Option<&'a s
     None
 }
 
+/// The classic console of Windows takes Ctrl+Shift+V only when told to in its settings; every terminal there takes Shift+Insert.
+fn paste_key(terminal: bool, windows: bool) -> &'static str {
+    match (terminal, windows) {
+        (false, _) => "ctrl+v",
+        (true, true) => "shift+insert",
+        (true, false) => "ctrl+shift+v",
+    }
+}
+
 /// An action to do now and what to say after it. `front`: the app in front, `apps`: names of all installed apps.
 pub fn instant(command: &str, front: &str, apps: &[String]) -> Option<(Action, String)> {
     in_words(command, front, apps).or_else(|| {
@@ -381,7 +390,7 @@ fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, Stri
         "new tab" | "open a new tab" => Some(("key", "ctrl+t")),
         "close tab" | "close this tab" | "close the tab" => Some(("key", "ctrl+w")),
         "copy" => Some(("key", if in_term { "ctrl+shift+c" } else { "ctrl+c" })),
-        "paste" => Some(("key", if in_term { "ctrl+shift+v" } else { "ctrl+v" })),
+        "paste" => Some(("key", paste_key(in_term, cfg!(windows)))),
         "undo" | "undo that" | "undo it" | "تراجع" => Some(("key", "ctrl+z")),
         "redo" => Some(("key", "ctrl+y")),
         "select all" => Some(("key", "ctrl+a")),
@@ -636,7 +645,9 @@ mod tests {
         assert_eq!(instant("copy", "Notepad", &list).unwrap().0.text, "ctrl+c");
         assert_eq!(instant("paste", "Notepad", &list).unwrap().0.text, "ctrl+v");
         assert_eq!(instant("copy", "Windows Terminal", &list).unwrap().0.text, "ctrl+shift+c");
-        assert_eq!(instant("paste", "Konsole", &list).unwrap().0.text, "ctrl+shift+v");
+        assert_eq!(instant("paste", "Konsole", &list).unwrap().0.text, paste_key(true, cfg!(windows)));
+        assert_eq!([(true, true), (true, false), (false, true), (false, false)].map(|(t, w)| paste_key(t, w)), ["shift+insert", "ctrl+shift+v", "ctrl+v", "ctrl+v"]);
+        assert!(["shift+insert", "ctrl+shift+v"].iter().all(|k| crate::risk::parse_key(k).is_some()));
         assert_eq!(instant("scroll to the top", "Google Chrome", &list).unwrap().0.text, "ctrl+home");
         assert_eq!(instant("scroll to the bottom", "Google Chrome", &list).unwrap().0.text, "ctrl+end");
 

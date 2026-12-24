@@ -173,6 +173,11 @@ pub fn readable_key(text: &str) -> bool {
     whole || crate::run::sound_key(text).is_some() || sign.is_some_and(|c| c != '+' && !c.is_control() && !c.is_whitespace())
 }
 
+/// Ctrl+V and Ctrl+Shift+V, and Shift+Insert, which nearly every app takes as well.
+fn pastes(key: &str, held: u8) -> bool {
+    (key == "v" && held & CTRL != 0) || (key == "insert" && held & SHIFT != 0)
+}
+
 /// Keys that open, save, print, paste, switch, search and launch nothing.
 fn free_key(text: &str, browser: bool, files: bool, own_copy: bool) -> bool {
     let Some((key, held)) = parse_key(text) else { return true }; // a sign to type, see readable_key
@@ -187,11 +192,11 @@ fn free_key(text: &str, browser: bool, files: bool, own_copy: bool) -> bool {
     if held & ALT != 0 {
         return browser && held == ALT && matches!(key, "left" | "right" | "d");
     }
-    if held & CTRL == 0 {
-        return true;
-    }
-    if key == "v" {
+    if pastes(key, held) {
         return own_copy;
+    }
+    if held & CTRL == 0 {
+        return key != "insert"; // alone it makes the next letters replace others
     }
     if moves || matches!(key, "z" | "g" | "n" | "t" | "=" | "-") {
         return true;
@@ -437,7 +442,7 @@ fn replaces(a: &Action, focus: &Focus) -> bool {
         "key" => match parse_key(&a.text) {
             // in a field of one line it goes to the next one
             Some(("tab", held)) if held & CTRL == 0 => focus.writing && !matches!(focus.role.as_str(), "TextField" | "ComboBox"),
-            Some((key, held)) if held & CTRL != 0 => matches!(key, "x" | "v" | "backspace" | "delete" | "del" | "return"),
+            Some((key, held)) if held & CTRL != 0 => matches!(key, "x" | "v" | "insert" | "backspace" | "delete" | "del" | "return"),
             _ => !moves(&a.text),
         },
         _ => false,
@@ -757,10 +762,10 @@ mod tests {
         for k in ["a", "return", "tab", "shift+tab", "ctrl+c", "ctrl+x", "ctrl+z", "ctrl+shift+z", "ctrl+a", "ctrl+f", "ctrl+n", "ctrl+w", "ctrl+b", "ctrl+left", "ctrl+shift+right", "ctrl++", "ctrl+1", "esc", "delete", "#", "del"] {
             assert!(free(k, false, false, false), "{k}");
         }
-        for k in ["super+r", "super+a", "alt+tab", "alt+space", "alt+f2", "alt+f4", "alt+f", "ctrl+esc", "ctrl+shift+esc", "ctrl+alt+t", "ctrl+alt+delete", "ctrl+space", "f1", "f10", "shift+f10", "ctrl+o", "ctrl+s", "ctrl+shift+s", "ctrl+p", "ctrl+shift+p", "ctrl+v", "ctrl+shift+v", "ctrl+l", "ctrl+r", "ctrl+shift+n x"] {
+        for k in ["super+r", "super+a", "alt+tab", "alt+space", "alt+f2", "alt+f4", "alt+f", "ctrl+esc", "ctrl+shift+esc", "ctrl+alt+t", "ctrl+alt+delete", "ctrl+space", "f1", "f10", "shift+f10", "ctrl+o", "ctrl+s", "ctrl+shift+s", "ctrl+p", "ctrl+shift+p", "ctrl+v", "ctrl+shift+v", "shift+insert", "Shift+Ins", "ctrl+shift+insert", "alt+shift+insert", "insert", "ctrl+insert", "ctrl+l", "ctrl+r", "ctrl+shift+n x"] {
             assert!(!free(k, false, false, false) || parse_key(k).is_none(), "{k}");
         }
-        assert!(free("ctrl+v", false, false, true));
+        assert!(["ctrl+v", "ctrl+shift+v", "shift+insert"].iter().all(|k| free(k, false, false, true)) && !free("insert", false, false, true));
         for k in ["ctrl+l", "ctrl+t", "alt+left", "alt+d", "ctrl+shift+t", "ctrl+tab", "ctrl+r"] {
             assert!(free(k, true, false, false), "{k}");
         }
@@ -771,7 +776,7 @@ mod tests {
         for k in ["ctrl+shift+t", "Return", "Page Down", "ctrl++", "volume up", "mute", "#", "*", "?"] {
             assert!(readable_key(k), "{k}");
         }
-        for k in ["+return", "super++r", "ctrl++v", "ctrl+", "+", "++", "", " ", "\n", "return\n", "super", "alt", "ctrl+shift", "hyper+n", "a+b", "ctrl+a+c", "f13", "insert"] {
+        for k in ["+return", "super++r", "ctrl++v", "ctrl+", "+", "++", "", " ", "\n", "return\n", "super", "alt", "ctrl+shift", "hyper+n", "a+b", "ctrl+a+c", "f13"] {
             assert!(!readable_key(k), "{k:?}");
         }
     }

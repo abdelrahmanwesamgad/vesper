@@ -720,6 +720,7 @@ pub fn parse_key(combo: &str) -> Option<(&'static str, u8)> {
         "esc" | "escape" => "esc",
         "left" => "left", "right" => "right", "up" => "up", "down" => "down",
         "pageup" => "pageup", "pagedown" => "pagedown", "home" => "home", "end" => "end",
+        "insert" | "ins" => "insert",
         "f1" => "f1", "f2" => "f2", "f3" => "f3", "f4" => "f4", "f5" => "f5", "f6" => "f6",
         "f7" => "f7", "f8" => "f8", "f9" => "f9", "f10" => "f10", "f11" => "f11", "f12" => "f12",
         _ => return None,
