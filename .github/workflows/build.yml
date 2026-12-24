@@ -42,8 +42,11 @@ jobs:
             screen.png
             ${{ runner.temp }}/app.png
   agents: # other programs controlling the installed Vesper; a job of its own, so that the run does not get longer
+    needs: build # GitHub drops a job that no Mac was free for in 20 minutes, and about two run at a time: so never more than two wait
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         os: [macos-15, macos-26]
         groups: [harm-core, web-pages-text] # two Macs for each system: GitHub has few to hand out. core comes last: its last case leaves questions of macOS open
