@@ -400,6 +400,7 @@ fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, Stri
     }
 
     let said = rest(&["open the ", "open ", "launch ", "go to ", "switch to ", "افتح "])?;
+    let said = said.get(..3).filter(|my| my.eq_ignore_ascii_case("my ")).map_or(said, |_| &said[3..]); // "open my notes" is the app Notes
     if said.is_empty() {
         return None;
     }
@@ -654,6 +655,9 @@ mod tests {
 
         // places
         assert_eq!(instant("open my downloads folder", "", &win).unwrap().0.kind, "open_place");
+        assert_eq!(instant("Open my Notepad", "", &apps(&["Notepad"])).unwrap().0.text, "Notepad");
+        assert_eq!(instant("open my github", "", &win).unwrap().0.kind, "open_url");
+        assert!(instant("open my", "", &win).is_none() && instant("open my car", "", &win).is_none());
         assert_eq!(instant("Open display settings", "", &win).unwrap().0.kind, "open_place");
         assert_eq!(instant("open updates settings", "", &win).unwrap().0.kind, "open_place");
         assert!(instant("open the settings of my car", "", &win).is_none());

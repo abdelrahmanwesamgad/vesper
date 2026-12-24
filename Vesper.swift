@@ -1608,7 +1608,8 @@ private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     // "open music" is the app, "open my music" and "open the music folder" are not
     if let said = rest(["open the ", "open ", "show me ", "show ", "go to "]), said.lowercased().hasPrefix("my ") || said.lowercased().hasSuffix(" folder") || said.lowercased().hasSuffix(" settings") || (said.lowercased() == "downloads" && !named(front, browsers)),
        place(said) != nil { return act("open_place", said, "Done.") }
-    guard let said = rest(["open the ", "open ", "launch ", "go to ", "switch to ", "افتح "]), !said.isEmpty else { return nil }
+    guard var said = rest(["open the ", "open ", "launch ", "go to ", "switch to ", "افتح "]), !said.isEmpty else { return nil }
+    if said.lowercased().hasPrefix("my "), said.lowercased() != "my music" { said = String(said.dropFirst(3)) } // "open my notes" is the app Notes
     let name = arabicApps[plainArabic(said)] ?? said.lowercased()
     let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
     let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
@@ -2961,7 +2962,7 @@ func selftest() {
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(stepRisk(pick, "choose Format > Wrap to Page", "TextEdit", "") == nil && stepRisk(pick, "choose File > Move to Trash", "Finder", "") != nil && stepRisk(pick, "choose Apple > Restart…", "Finder", "") != nil)
-    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
+    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
     for item in ["choose Safari > Clear History…", "choose File > Share > Messages", "choose Edit > AutoFill > Passwords…", "choose File > Print", "choose TextEdit > Services > Run"] {
         precondition(stepRisk(pick, item, "Safari", "") != nil, item)
     }

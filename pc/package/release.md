@@ -6,6 +6,7 @@
 
 **New in 0.4.7**
 - Turkish: "İptal" answers Vesper's question with no, and short commands that begin with "İ" work.
+- "Open my notes" opens the app at once, without the AI, like "open notes".
 
 **New in 0.4.6**
 - Very short commands in Arabic, German, Spanish, French, Italian, Portuguese and Russian are understood more often: Vesper listens to the end of your sentence before once more, so it knows which language it hears. That second of sound stays in memory only.
