@@ -1852,6 +1852,10 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
         func interrupted() -> Bool { cancel.isSet || !inbox.isEmpty || gate?.dropped == true }
         _ = opening.wait(until: interrupted)
         RunLoop.current.run(until: Date().addingTimeInterval(0.02)) // refreshes frontmostApplication
+        if agent != nil, !begun, browserInFront() { // Safari can be a moment late with a page's parts too
+            let until = Date().addingTimeInterval(1)
+            while webArea().flatMap({ attr($0, kAXChildrenAttribute) as? [AXUIElement] })?.isEmpty != false, !interrupted(), Date() < until { usleep(50_000) }
+        }
         let screen = readScreen(), area = activeDisplay(), chosen = selectedText()
         hints.set(secretsInFront() ? [] : screen.elements.map(\.label))
         var place = keyboardPid()
@@ -1928,9 +1932,9 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 // the question waits for the action it is about, and shows that action as the app sees it, not only the model's words
                 if a.kind == "confirm" { announced = a.text; return true }
                 if a.kind == "change" { announced = nil } // a drawing is no file
-                if agent != nil, a.kind == "type" { // the field that was clicked or opened may need a moment
-                    let until = Date().addingTimeInterval(0.6)
-                    while !focus().writing, !cancel.isSet, Date() < until { usleep(20_000) }
+                if agent != nil, ["type", "key", "menu"].contains(a.kind), actsOnWindow(a) { // the field that was clicked or opened may need a moment, and Safari one to say what has the keyboard and in which page
+                    let web = browserInFront(), until = Date().addingTimeInterval(web ? 1 : 0.6)
+                    while (a.kind == "type" && !focus().writing) || (web && !keyboardKnown()), !cancel.isSet, Date() < until { usleep(20_000) }
                 }
                 if agent != nil, a.kind == "menu", case let (item, why) = findMenu(a.text), item == nil { // nothing to judge, nothing to ask about
                     failed = why
@@ -1945,6 +1949,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 var bound: Bound?, met = Meets()
                 if let agent {
                     let m = meets(a, elements, area.origin, agent), tied = actsOnWindow(a), keys = ["type", "key", "menu"].contains(a.kind)
+                    if m.browser, m.inPage, m.page == nil { log("the keyboard's or the click's part has no page around it: \(trail(keyboardField())); by the app: \(trail(focused()))") }
                     if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin) }
                     if risk == nil, m.browser, !named(at.app, browsers) { risk = stepRisk(a, step, "Safari", at.window) } // the owner's rules do not know this one
                     if risk == nil { risk = agentRisk(a, step, m) }
@@ -2011,7 +2016,10 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
         if !go() { return "" }
         if cancel.isSet { return "Stopped." }
         if cancelled { return "Cancelled." }
-        if announced != nil { history.append("NOT asked: confirm must be followed by its action in the same plan") }
+        if announced != nil {
+            history.append("NOT asked: confirm must be followed by its action in the same plan")
+            if agent != nil, failed == nil { failed = "a step was announced but not given" } // its "Done." would be taken for the step
+        }
         if let failed {
             if inbox.isEmpty { failures += 1 } // a correction is no failure
             if failures >= 2 { return "I couldn't do that: \(failed.components(separatedBy: "; there is:")[0])." }
@@ -3113,7 +3121,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             w.backgroundColor = .clear
             w.isOpaque = false
             w.hasShadow = false
-            w.level = .screenSaver
+            w.level = drawingLevel
             w.alphaValue = asking ? 0 : 1
             w.ignoresMouseEvents = true
             w.isReleasedWhenClosed = false
@@ -3197,6 +3205,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
         for w in overlays + [closer] { w.alphaValue = hidden ? 0 : 1 }
         arrow.window.contentView?.isHidden = hidden
     }
+    /// While a question is open the drawings lie below the level macOS gives a modal window by itself: on a real macOS 26 they covered it although it had asked for a higher one.
+    private var drawingLevel = NSWindow.Level.screenSaver
+    static let belowQuestion = NSWindow.Level.floating
+    func lowerDrawings(_ low: Bool) {
+        drawingLevel = low ? App.belowQuestion : .screenSaver
+        for w in overlays + [arrow.window] { w.level = drawingLevel }
+        closer.level = drawingLevel + 1
+    }
     func ask(_ what: String, for task: Agents.Task? = nil) -> Bool {
         if !App.mustAsk(task) { log("bypass, not asked: \(what)"); return true }
         var ok = false, shown: NSWindow?
@@ -3209,9 +3225,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSTextFi
             alert.addButton(withTitle: tr("Allow"))
             NSApp.activate(ignoringOtherApps: true)
             if task != nil { self.hideDrawings(true) } // nothing the agent drew may lie beside it either
+            self.lowerDrawings(true)
             alert.window.level = App.questionLevel
-            RunLoop.main.perform(inModes: [.modalPanel]) { alert.window.level = App.questionLevel } // a modal window gets a level of its own
-            defer { if task != nil { self.hideDrawings(false) } }
+            let onTop = Timer(timeInterval: 0.1, repeats: true) { _ in if alert.window.level != App.questionLevel { alert.window.level = App.questionLevel } } // a modal window gets a level of its own
+            RunLoop.main.add(onTop, forMode: .modalPanel)
+            defer { onTop.invalidate(); self.lowerDrawings(false); if task != nil { self.hideDrawings(false) } }
             if task != nil { // it comes up while the user works: a click meant for something else must not allow it
                 let allow = alert.buttons[1]
                 allow.isEnabled = false
