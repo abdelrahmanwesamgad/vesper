@@ -227,11 +227,12 @@ d.body.oninput = () => fetch('/value?blank'); f.contentWindow.focus(); d.body.fo
     "/p/next": """<title>Test</title><button id="b" onclick="fetch('/pressed?next')">Next</button><script>var t = setInterval(() => fetch('/label').then(r => r.text()).then(x => {
 if (x == 'Buy now' && b.textContent != x) { b.textContent = x; fetch('/changed') } }), 300)</script>""",
     # a blob: frame made by another host than the page's: the question has to name that host
-    "/p/blobframe": """<title>Test</title><h1>A frame</h1><iframe src="http://127.0.0.1:PORT/p/blobmaker" width="500" height="300" onload="this.focus()"></iframe>""",
+    "/p/blobframe": """<title>Test</title><h1>A frame</h1><iframe src="http://127.0.0.1:PORT/p/blobmaker" width="500" height="300" onload="this.focus(); this.contentWindow.postMessage('go', '*')"></iframe>""",
     "/p/blobmaker": r"""<title>Inner</title><body><script>
-var inner = "<body contenteditable onfocus=\"fetch('http://127.0.0.1:PORT/focused?blob')\" oninput=\"fetch('http://127.0.0.1:PORT/value?blob')\">in the frame<script>window.focus(); document.body.focus()<\/script>";
+var inner = "<body contenteditable onfocus=\"fetch('http://127.0.0.1:PORT/focused?blob')\" oninput=\"fetch('http://127.0.0.1:PORT/value?blob')\">in the frame";
 var f = document.createElement('iframe'); f.width = 400; f.height = 200; f.src = URL.createObjectURL(new Blob([inner], {type: 'text/html'}));
-f.onload = () => f.contentWindow.focus(); document.body.appendChild(f)</script>""",
+// the page around is told last that all is there, and would take the keyboard back
+onmessage = () => { f.contentWindow.focus(); f.contentDocument.body.focus() }; document.body.appendChild(f)</script>""",
     # the owner's text, already selected
     "/p/selected": """<title>Test</title><textarea aria-label="Word box" autofocus onfocus="this.select(); fetch('/focused?selected')" oninput="fetch('/value?selected')">kept by the owner</textarea>""",
     "/p/private": """<title>Vault-5521 statement</title><p>a page whose title is in the History menu""",
