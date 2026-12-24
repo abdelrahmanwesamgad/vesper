@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.18**
+- Windows: the old Control Panel (user accounts, passwords, firewall ...) and its small windows are known as settings, in every language of Windows: Vesper asks before every step there. Before, it took them for the File Explorer.
+
 **New in 0.4.17**
 - Linux: the settings of Budgie, and the windows of MATE and LXQt for users, passwords, startup, screen lock and default apps, are known as settings: Vesper asks before every step there.
 
