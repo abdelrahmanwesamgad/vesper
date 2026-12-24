@@ -90,7 +90,7 @@ Claude Code, Codex and other programs on your computer can give Vesper a task or
 1. In Vesper's Settings, turn on **Let other programs control Vesper**.
 2. Claude Code: `claude mcp add --scope user vesper -- vesper mcp`
 3. Codex: `codex mcp add vesper -- vesper mcp`
-4. Any other MCP program: command `vesper`, argument `mcp`, over stdio.
+4. Antigravity: `agy mcp add vesper vesper mcp`. Any other MCP program: command `vesper`, argument `mcp`, over stdio.
 5. `vesper` not found? Write the whole path: `/Applications/Vesper.app/Contents/MacOS/Vesper` (Mac), `%LOCALAPPDATA%\Programs\Vesper\Vesper.exe` (Windows), `~/.local/bin/vesper` (Linux without the `.deb`).
 
 On Windows the installer adds the `vesper` command; open a new terminal after it, and if you installed before 0.4.25, run the installer once more. A program that gives up on a tool before the task ends stops the task, so give it enough time (Codex: `tool_timeout_sec` in `~/.codex/config.toml`).
