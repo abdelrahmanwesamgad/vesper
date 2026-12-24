@@ -2229,7 +2229,7 @@ fn entry(text: &str, languages: &[String], desktops: &[&str], installed: &dyn Fn
     }
     let get = |k: &str| keys.get(k).copied().unwrap_or("").to_owned();
     let local = |k: &str| languages.iter().find_map(|l| keys.get(format!("{k}[{l}]").as_str())).map_or_else(|| get(k), |v| (*v).to_owned());
-    let listed = |k: &str| get(k).split(';').any(|d| desktops.contains(&d));
+    let listed = |k: &str| get(k).split(';').any(|d| !d.is_empty() && desktops.contains(&d)); // a bare window manager has no name
     let hidden = get("Type") != "Application"
         || get("NoDisplay") == "true"
         || get("Hidden") == "true"
@@ -3431,6 +3431,7 @@ mod tests {
     fn desktop_files() {
         let file = "[Desktop Entry]\nType=Application\nName=Calculator\nName[de]=Rechner\nGenericName=Adding machine\nKeywords=sum;math;\nNotShowIn=KDE;\n[Desktop Action new]\nName=Wrong\n";
         let read = |text: &str, desktop| entry(text, &languages("de_DE.UTF-8"), &[desktop], &|p| p == "there");
+        assert!(read("[Desktop Entry]\nType=Application\nName=A\n", "").is_some(), "a desktop without a name hides nothing");
         let e = read(file, "GNOME").unwrap();
         assert_eq!((e.name.as_str(), e.english.as_str()), ("Rechner", "Calculator"));
         assert!(!e.dbus && read(&file.replace("Keywords", "DBusActivatable=true\nKeywords"), "GNOME").unwrap().dbus);
