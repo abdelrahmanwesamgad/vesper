@@ -66,6 +66,10 @@ pub trait Stage: Sync {
     fn status(&self, what: &str);
     /// Blocks until the user answers.
     fn confirm(&self, what: &str) -> bool;
+    /// The same. `told` is what the program behind the task may read of the question.
+    fn confirm_as(&self, what: &str, _told: &str) -> bool {
+        self.confirm(what)
+    }
     /// Physical pixels; the pointer glides there. true = a click.
     fn point(&self, x: f64, y: f64, click: bool);
     /// Runs `f` on the canvas of the front display.
@@ -880,6 +884,8 @@ struct Job<'a> {
     untold: bool,
     /// a step of the task may have opened a menu; how often Esc was pressed since
     menu: Option<u8>,
+    /// it is there by then, and only after that nobody saw one means that there is none
+    settles: Option<Instant>,
     /// where no menu was open: the windows that came with the task, and the apps for which the owner said yes to typing
     quiet: Vec<u64>,
     typing: Vec<(String, String)>,
@@ -950,11 +956,14 @@ impl Job<'_> {
 
     /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
     fn confirmed(&mut self, what: &str, place: u64) -> bool {
+        self.confirmed_as(what, what, place)
+    }
+    fn confirmed_as(&mut self, what: &str, told: &str, place: u64) -> bool {
         if !self.stage.agent() && crate::settings::on("never_ask") {
             log(&format!("bypass, not asked: {what}"));
             return true;
         }
-        if !self.stage.confirm(what) {
+        if !self.stage.confirm_as(what, told) {
             return false;
         }
         self.answered = true;
@@ -984,6 +993,9 @@ impl Job<'_> {
         }
         if cancel.is_set() || said_more() {
             return false;
+        }
+        if a.kind.starts_with("open_") {
+            self.before_new = None; // what is in front from here on is the owner's, also when the step fails
         }
         let there = ["click", "click_xy", "highlight"].contains(&a.kind.as_str());
         if (r.opened && there) || (a.kind == "click_link" && (r.followed || (r.opened && STALE.load(Ordering::SeqCst)))) {
@@ -1057,11 +1069,16 @@ impl Job<'_> {
             let front = os::front();
             a.text = crate::guard::typed(&a.text, &os::focus().role, crate::guard::browses(&front.app, &front.program));
         }
+        let mut told = None;
         if agent && a.kind == "menu" {
             // judged and shown is what the app calls it, not what the AI does
             let why = closed_to_agents().or((!r.is_place(&os::front())).then_some(ANOTHER_WINDOW));
             match why.map_or_else(|| os::menu(&a.text, os::Menu::Find), |w| Err(w.into())) {
-                Ok(found) => a.text = found,
+                Ok(found) => {
+                    // the program hears only what was sent, the rest of a name can be the owner's
+                    told = Some(a.text.split('>').map(str::trim).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" > "));
+                    a.text = found;
+                }
                 Err(why) => {
                     r.announced = None;
                     return self.failed(r, &why, format!("FAILED: {why}"));
@@ -1112,12 +1129,23 @@ impl Job<'_> {
                 risk = Some(format!("{step} in {}", front.app)); // "Copy" copies a password there
             }
         }
+        let mut asked = None; // what the program hears of the question, if it is not all of it
         if agent {
-            risk = agent_question(&a, risk.as_deref(), &step, r.announced.take().as_deref(), &judged.place);
+            let announced = r.announced.take();
+            let element = usize::try_from(a.target).ok().filter(|_| a.kind == "click").and_then(|i| elements.get(i));
+            if spot.is_some() && (judged.target.role == "MenuItem" || element.is_some_and(|e| e.role == "MenuItem")) {
+                told = Some(String::new()); // its name is the app's, nobody has sent it
+            }
+            let question = |risk: Option<String>, step: &str| agent_question(&a, risk.as_deref(), step, announced.as_deref(), &judged.place);
+            asked = told.as_ref().and_then(|t| {
+                let its = if t.is_empty() { "click a menu item".into() } else { format!("choose {t}") };
+                question(risk.as_ref().map(|r| r.replace(&step, &its)), &its)
+            });
+            risk = question(risk, &step);
         } else if let Some(text) = r.announced.take() {
             risk = Some(if text.is_empty() { step.clone() } else { format!("{text}\n\nNext step: {step}") });
         }
-        if risk.is_some_and(|what| !self.confirmed(&what, r.place.id)) {
+        if risk.is_some_and(|what| !self.confirmed_as(&what, asked.as_deref().unwrap_or(&what), r.place.id)) {
             r.cancelled = true;
             return false;
         }
@@ -1127,7 +1155,7 @@ impl Job<'_> {
             let differs = || {
                 let focus = os::focus();
                 let (then, now) = (&judged.target, look(&a, element, spot, in_browser, &focus));
-                if !page_stays(&then.part, &now.part) || now.frame != then.frame {
+                if !page_stays(&then.part, &now.part) || now.frames != then.frames {
                     return Some("another page came to the front");
                 }
                 let same = now.link == then.link
@@ -1236,6 +1264,8 @@ impl Job<'_> {
         self.history.push(one_line(&if ok { note.clone() } else { format!("FAILED: {note}") }));
         self.stage.status(&match (agent, ok) {
             (true, true) if a.kind == "type" => format!("typed {} characters", a.text.chars().count()),
+            (true, true) if told.as_ref().is_some_and(String::is_empty) => "clicked a menu item".into(),
+            (true, true) if told.is_some() => format!("chose {}", told.unwrap_or_default()),
             (true, false) => outward(&note),
             _ => note.clone(),
         });
@@ -1281,7 +1311,7 @@ impl Job<'_> {
                 self.browser = Some(program);
             }
             let asks = other.or(guard::asks(a, step, &Meets { front, goal_out, ..Default::default() }));
-            return Ok(Judged { asks, place: guard::end_of(&site), ..Default::default() });
+            return Ok(Judged { asks, place: guard::end_of(&site, 70), ..Default::default() });
         }
         let click = spot.is_some();
         let other = match bound.and_then(|b| b.under.as_ref()) {
@@ -1301,7 +1331,13 @@ impl Job<'_> {
         }
         m.opened = guard::closes(a) && self.has_opened(a, &m.front);
         if ["type", "key", "menu"].contains(&a.kind.as_str()) {
-            let told = os::menu_open();
+            let told = loop {
+                let now = Instant::now(); // before the look, so the last one is after the time
+                match os::menu_open() {
+                    Some(false) if self.settles.is_some_and(|t| now < t) && !self.cancel.is_set() => pause(self.cancel, 50),
+                    told => break told,
+                }
+            };
             self.untold = told.is_none();
             if told == Some(false) {
                 self.none_in_front();
@@ -1329,7 +1365,7 @@ impl Job<'_> {
                 os::Part::Page(address) => Some(address.clone()),
                 _ => None,
             };
-            m.page_out = page.as_deref().is_some_and(|p| self.out(p)) && m.target.frame.clone().is_none_or(|f| self.out(&f));
+            m.page_out = page.as_deref().is_some_and(|p| self.out(p)) && m.target.frames.iter().all(|f| self.out(f));
             m.value = if page.is_none() && a.kind == "key" && m.focus.writing { settled_field(&self.just_typed) } else { None };
             let goal = if page.is_some() { m.target.link.clone() } else { m.value.clone() };
             m.goal_out = goal.is_some_and(|g| self.out(&g));
@@ -1338,12 +1374,12 @@ impl Job<'_> {
         }
         let asks = guard::asks(a, step, &m);
         if asks.is_none()
-            && let Some(host) = guard::first_change(a, &m).filter(|h| !self.sites.contains(h))
+            && let Some(hosts) = guard::first_change(a, &m).filter(|h| !self.sites.contains(h))
         {
-            if !self.confirmed(&format!("type on {} for this task\n\n{site}", guard::end_of(&host)), m.front.id) {
+            if !self.confirmed(&format!("type on {} for this task\n\n{site}", m.site()), m.front.id) {
                 return Err(None);
             }
-            self.sites.push(host);
+            self.sites.push(hosts);
             self.typing.push(app);
             bound.map_or(Ok(()), |b| b.holds(spot))?;
             if !page_stays(&m.target.part, &target_of(place_of(a, element, spot)).part) {
@@ -1384,6 +1420,9 @@ impl Job<'_> {
     /// What this step says about a menu where nothing else tells. `there`: the field before something was typed.
     fn after(&mut self, a: &Action, opens: bool, there: Option<&os::Written>) {
         const NESTED: u8 = 6; // a menu bar and five menus in each other
+        if opens {
+            self.settles = Some(Instant::now() + moment(500));
+        }
         if !self.untold && !opens {
             return;
         }
@@ -1396,6 +1435,9 @@ impl Job<'_> {
         let Some(before) = there.filter(|_| a.kind == "type" && !self.just_typed.is_empty()) else { return };
         // letters that came into the field did not go to a menu
         let expected: Vec<char> = [&before.text[..before.from], &self.just_typed.chars().collect::<Vec<_>>(), &before.text[before.to..]].concat();
+        if expected == before.text {
+            return; // the same letters in place of themselves prove nothing
+        }
         let until = Instant::now() + moment(300);
         loop {
             match os::writing() {
@@ -1700,7 +1742,7 @@ impl Job<'_> {
 type Planners<'a> = &'a dyn Fn(&[String]) -> Option<Arc<dyn Planner>>;
 
 fn run_with(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage, planners: Planners) -> Result<String, String> {
-    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
     let say = |reply: String| crate::instant::in_language(command, &reply);
     job.run(command, planners).map(say).map_err(say)
 }
@@ -1788,6 +1830,8 @@ mod tests {
     struct Test {
         lines: Mutex<Vec<String>>,
         asked: Mutex<Vec<String>>,
+        /// the same as the program that asked hears it
+        told: Mutex<Vec<String>>,
         no: bool,
         agent: bool,
         canvas: Mutex<Canvas>,
@@ -1799,6 +1843,10 @@ mod tests {
         fn confirm(&self, what: &str) -> bool {
             lock(&self.asked).push(what.into());
             !self.no
+        }
+        fn confirm_as(&self, what: &str, told: &str) -> bool {
+            lock(&self.told).push(told.into());
+            self.confirm(what)
         }
         fn point(&self, _: f64, _: f64, _: bool) {}
         fn canvas(&self, f: &mut dyn FnMut(&mut Canvas)) {
@@ -1828,9 +1876,10 @@ mod tests {
         lock(&os::FIELD).take();
         lock(&os::PAGES).clear();
         lock(&os::LINK).take();
-        lock(&os::FRAME).take();
+        lock(&os::FRAMES).clear();
         lock(&os::MENU).take();
         *lock(&os::OPEN_MENU) = Some(false);
+        *lock(&os::LATE) = false;
         lock(&os::OPEN_APPS).clear();
         lock(&os::TABS).take();
         lock(&os::AT).clear();
@@ -2104,6 +2153,256 @@ mod tests {
         assert_eq!(go_on(vec![page("https://passwords.google.com/")], click(0)), (vec![], vec![]));
     }
 
+    type Change = Box<dyn Fn() + Send + Sync>;
+    fn same() -> Change {
+        Box::new(|| {})
+    }
+    /// The steps of an agent's task, each with what changes on the computer before it: what was asked, what the caller sees of the steps, and the answer.
+    fn play(front: Front, focus: Focus, steps: Vec<(Action, Change)>) -> (Vec<String>, Vec<String>, String) {
+        lock(&SHOWS).as_mut().map(|s| (s.0, s.2) = (front, focus));
+        lock(&DID).clear();
+        *lock(&os::HOLDER) = 1;
+        *lock(&os::SELECTED) = Some(String::new());
+        *lock(&os::FIELD) = Some(String::new());
+        let steps = Mutex::new(std::collections::VecDeque::from(steps));
+        let ai = fake("A", move |_, act| {
+            while let Some((a, change)) = { let next = lock(&steps).pop_front(); next } {
+                change();
+                if !act(a) {
+                    return Ok(None); // the rest comes with the next look at the screen
+                }
+            }
+            Ok(Some(Plan { actions: vec![], done: true, say: "Done.".into() }))
+        });
+        let stage = Test { agent: true, ..Default::default() };
+        let said = go("x", &ai, &stage);
+        let (asked, lines) = (lock(&stage.asked).clone(), lock(&stage.lines).clone());
+        (asked, lines, said)
+    }
+
+    /// Fifth review, 1: a new document is known until something is opened.
+    #[test]
+    fn what_is_opened_after_a_new_document_is_the_owners() {
+        let _one = computer(&["Next"]);
+        let text = || field("Text", "TextArea");
+        *lock(&os::OPENS) = 2;
+        let his = || -> Change {
+            Box::new(|| {
+                *lock(&os::HOLDER) = 7;
+                *lock(&os::FIELD) = Some("the letter of the owner".into());
+                *lock(&os::SELECTED) = Some("the letter of the owner".into());
+            })
+        };
+        // the last one is no place: a step that fails
+        for open in [Action::new("open_app", "Calculator"), Action::new("open_app", "Notepad"), Action::new("open_url", "https://a.org"), Action::new("open_place", "nowhere at all")] {
+            for then in [Action::new("type", "x"), key("delete"), key("ctrl+x")] {
+                let (asked, ..) = play(window(1, "Notepad"), text(), vec![(key("ctrl+n"), same()), (open.clone(), same()), (then.clone(), his())]);
+                assert!(asked.last().is_some_and(|q| !q.starts_with("open ")), "{open:?} {then:?}: {asked:?}");
+            }
+        }
+        // his other window of the same app is not the task's
+        let (asked, ..) = play(window(1, "Notepad"), text(), vec![(key("ctrl+n"), same()), (Action::new("open_app", "Notepad"), same()), (key("ctrl+w"), same())]);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        // waiting opens nothing
+        let title: Change = Box::new(|| (*lock(&os::HOLDER), *lock(&os::SELECTED)) = (7, Some("Untitled".into())));
+        let (asked, ..) = play(window(1, "Notepad"), text(), vec![(key("ctrl+n"), same()), (Action::new("wait", ""), same()), (Action::new("type", "Plan"), title)]);
+        *lock(&os::OPENS) = 0;
+        assert_eq!(asked.len(), 0, "{asked:?}");
+    }
+
+    /// Fifth review, 2: whose a frame is.
+    #[test]
+    fn every_site_around_a_step_counts() {
+        let _one = computer(&["Next"]);
+        // the frames, the inner ones first; both letters are typed, the question about a site comes once
+        let asks = |frames: &[&str], page: &str| {
+            *lock(&os::PAGES) = vec![os::Part::Page(page.into())];
+            *lock(&os::FRAMES) = frames.iter().map(|f| f.to_string()).collect();
+            play(titled("Google Chrome", "A page"), field("Comment", "TextArea"), vec![(Action::new("type", "a"), same()), (Action::new("type", "b"), same())]).0
+        };
+        let once = |sites: &str| vec![format!("type on {sites} for this task\n\nGoogle Chrome · {sites}")];
+        let a = "https://a.org/x";
+        for empty in ["about:blank", "about:srcdoc", "ABOUT:BLANK#x"] {
+            assert_eq!(asks(&[empty], a), once("a.org"));
+            assert_eq!(asks(&[empty, empty, "https://c.org/x", "https://b.org/", "https://a.org/y"], a), once("a.org · b.org · c.org"));
+            for around in ["https://private.org/", ""] {
+                assert_eq!(asks(&[empty, around], a).len(), 2, "{around:?}");
+            }
+        }
+        assert_eq!(asks(&["blob:https://b.org/1"], a), once("a.org · b.org"));
+        assert_eq!(asks(&["https://c.org/", "BLOB:https://b.org/1"], a), once("a.org · b.org · c.org"));
+        assert_eq!(asks(&["blob:https://private.org/1"], a).len(), 2);
+        assert_eq!(asks(&[], "blob:https://a.org/1"), once("a.org"));
+        for nobody in ["data:text/html,https://b.org/", "DATA:,x", "blob:null/1", "blob:data:x"] {
+            for frames in [vec![nobody], vec!["about:blank", nobody], vec!["https://b.org/", nobody]] {
+                let asked = asks(&frames, a);
+                assert!(asked.len() == 2 && asked.iter().all(|q| q.contains("Google Chrome · a.org · a part of the page without an address")), "{frames:?}: {asked:?}");
+            }
+            assert_eq!(asks(&[], nobody).len(), 2, "{nobody}");
+        }
+        // the yes was for the site alone; then the frame of somebody else has the keyboard
+        *lock(&os::PAGES) = vec![os::Part::Page(a.into())];
+        lock(&os::FRAMES).clear();
+        let frame: Change = Box::new(|| *lock(&os::FRAMES) = vec!["blob:https://evil.com/1".into()]);
+        let (asked, ..) = play(titled("Google Chrome", "A page"), field("Comment", "TextArea"), vec![(Action::new("type", "a"), same()), (Action::new("type", "b"), frame)]);
+        assert_eq!(asked, [once("a.org"), once("a.org · evil.com")].concat());
+        // many frames do not push the innermost out of the question
+        let many: Vec<String> = (1..=8).map(|n| format!("https://{}{n}.org/", "x".repeat(60))).collect();
+        let asked = asks(&many.iter().map(String::as_str).collect::<Vec<_>>(), a);
+        assert!(asked[0].ends_with("x1.org") && asked[0].split("\n\n").all(|part| part.chars().count() < 200), "{asked:?}");
+        lock(&os::FRAMES).clear();
+    }
+
+    /// Fifth review, 3 and 7: names in menus that are not known as harmless.
+    #[test]
+    fn a_private_name_is_not_told() {
+        let _one = computer(&[]);
+        let run = |agent, no, path: &str| {
+            lock(&SHOWS).as_mut().unwrap().0 = window(1, "Notepad");
+            lock(&DID).clear();
+            let step = Action::new("menu", path);
+            // it tries twice, so the reason stands in the answer
+            let ai = fake("A", move |_, act| give(act, std::slice::from_ref(&step), true, "Done."));
+            let stage = Test { agent, no, ..Default::default() };
+            let said = go("x", &ai, &stage);
+            let heard = [lock(&stage.told).join("|"), lock(&stage.lines).join("|"), said].join("|");
+            let asked = lock(&stage.asked).clone();
+            let prompts = lock(&ai.prompts).join("|");
+            (heard, asked, prompts)
+        };
+        let german: [&str; 3] = ["Verlauf > PRIVATE Bank: “a.b”…", "Verlauf > PRIVATE Tag > PRIVATE Seite", "Bearbeiten > Rückgängig"];
+        let italian = ["File > PRIVATE Bank: “a.b”…", "File > PRIVATE Tag > PRIVATE Seite", "Modifica > Annulla"];
+        let english = ["History > PRIVATE Bank: “a.b”…", "History > PRIVATE Tag > PRIVATE Seite", "Edit > Undo"];
+        let recent = ["File > Open Recent > PRIVATE Bank: “a.b”…", "File > Open Recent > PRIVATE Tag > PRIVATE Seite", "Edit > Undo"];
+        for (bar, menu) in [(german, "Verlauf"), (italian, "File"), (english, "History"), (recent, "File > Open Recent")] {
+            *lock(&os::MENU) = Some(bar);
+            // a part, other signs, a menu in it
+            for name in ["PRIVATE", "P", "private bank", "private bank: ab", "private tag > private", "none"] {
+                let (heard, asked, prompts) = run(true, false, &format!("{menu} > {name}"));
+                assert!(did().is_empty() && asked.is_empty() && heard.contains("there is no such menu item"), "{menu} > {name}: {heard}");
+                assert!(!heard.contains("PRIVATE") && !prompts.contains("Bank") && !prompts.contains("Seite"), "{menu} > {name}: {heard} {prompts}");
+            }
+            let (heard, _, prompts) = run(true, false, &format!("{menu} > private tag"));
+            assert!(!heard.contains("PRIVATE") && !prompts.contains("Seite") && heard.contains("that is a menu"), "{heard} {prompts}");
+            // the whole name works: the owner reads the app's words, the program its own
+            for sent in ["private bank: “a.b”", "Private Bank: “a.b”..."] {
+                for no in [false, true] {
+                    let (heard, asked, _) = run(true, no, &format!("{menu} > {sent}"));
+                    assert_eq!(asked[0], format!("choose {menu} > PRIVATE Bank: “a.b”… in Notepad"));
+                    assert!(heard.starts_with(&format!("choose {menu} > {sent} in Notepad")) && !heard.contains("PRIVATE"), "{heard}");
+                    assert!(no || heard.contains(&format!("|chose {menu} > {sent}")), "{heard}");
+                }
+            }
+            // the owner's own task goes by the beginning
+            run(false, false, &format!("{menu} > private b"));
+            assert_eq!(did()[0], format!("menu {menu} > PRIVATE Bank: “a.b”…"));
+        }
+        // there twice: the same words as for none
+        *lock(&os::MENU) = Some(["History > PRIVATE", "History > Private…", "Edit > Undo"]);
+        assert_eq!(run(true, false, "History > private").0, run(true, false, "History > none").0);
+        // a harmless menu is as before
+        *lock(&os::MENU) = Some(["File > Export as PDF…", "File > Print…", "Edit > Undo"]);
+        let (heard, asked, _) = run(true, false, "File > Exp");
+        assert!(heard.starts_with("choose File > Exp in Notepad") && heard.contains("|chose File > Exp|") && !heard.contains("PDF"), "{heard}");
+        assert_eq!(asked[0], "choose File > Export as PDF… in Notepad");
+        assert!(run(true, false, "File > None").2.contains("there is: Export as PDF…, Print…"));
+        // the last files stand right in the File menu
+        for file in ["PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "C:\\PRIVATE", "12: PRIVATE", "PRIVATE Bank.docx (2)"] {
+            let paths = [format!("File > {file}"), "File > Print…".into(), "Edit > Undo".into()].map(|p| &*p.leak());
+            *lock(&os::MENU) = Some(paths);
+            for part in ["None", &file[..file.len() - 2]] {
+                let (heard, asked, prompts) = run(true, false, &format!("File > {part}"));
+                assert!(asked.is_empty() && did().is_empty() && heard.contains("there is no such menu item"), "{file}: {heard}");
+                assert!(prompts.contains("there is: Print…") && (part != "None" || !prompts.contains("PRIVATE")), "{file}: {prompts}");
+            }
+            let (heard, asked, _) = run(true, false, &format!("File > {}", file.to_lowercase()));
+            assert!(asked[0].contains(file) && !heard.contains("PRIVATE") && did() == [format!("menu File > {file}")], "{file}: {heard}");
+            assert!(run(true, false, "File").2.contains("Print…") && !run(true, false, "File").2.contains("PRIVATE"), "{file}");
+            run(false, false, &format!("File > {}", &file[..file.len() - 2]));
+            assert_eq!(did()[0], format!("menu File > {file}"), "the owner's");
+            assert!(run(false, false, "File > None").2.contains(file), "the owner's");
+        }
+    }
+
+    /// The name of a clicked menu item can be one of the owner's files or pages: only he reads it.
+    #[test]
+    fn a_clicked_menu_item_is_not_told() {
+        let _one = computer(&["PRIVATE.txt"]);
+        *lock(&os::AT) = "PRIVATE.txt".into();
+        lock(&SHOWS).as_mut().unwrap().0 = window(1, "Notepad");
+        for (role, hidden) in [("MenuItem", true), ("Button", false)] {
+            lock(&SHOWS).as_mut().unwrap().1.elements[0].role = role.into();
+            for (step, fails) in [(click(0), false), (Action { x: 5, y: 5, ..Action::new("click_xy", "") }, false), (click(0), true)] {
+                let ai = fake("A", move |_, act| give(act, std::slice::from_ref(&step), true, "Done."));
+                let stage = Test { agent: true, no: fails, ..Default::default() };
+                let said = go("x", &ai, &stage);
+                let heard = [lock(&stage.told).join("|"), lock(&stage.lines).join("|"), said].join("|");
+                if hidden {
+                    assert!(lock(&stage.asked)[0].starts_with("click “PRIVATE.txt”"), "{:?}", lock(&stage.asked));
+                    assert!(heard.starts_with("click a menu item") && !heard.contains("PRIVATE"), "{heard}");
+                    assert!(fails || heard.contains("|clicked a menu item|"), "{heard}");
+                } else {
+                    assert!(!heard.contains("menu item"), "{heard}");
+                }
+            }
+        }
+    }
+
+    /// The first look after a click comes before the menu does.
+    #[test]
+    fn a_menu_that_comes_late_is_seen() {
+        let _one = computer(&["Bold"]);
+        let t = |s: &str| Action::new("type", s);
+        let opens = [click(0), Action { x: 500, y: 500, ..Action::new("click_xy", "") }, key("alt+f"), key("f10"), key("shift+f10"), key("alt+down")];
+        for (step, asks) in opens.map(|a| (a, 1)).into_iter().chain([(key("left"), 0), (t("x"), 0)]) {
+            for next in [t(" two"), key("return")] {
+                *lock(&os::OPEN_MENU) = Some(false);
+                let late: Change = Box::new(|| *lock(&os::LATE) = true);
+                let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(t("one"), same()), (step.clone(), same()), (next.clone(), late)]);
+                let of_next = asked.iter().filter(|q| q.starts_with("type “ two") || q.starts_with("press return")).count();
+                assert_eq!(of_next, asks, "{step:?} {next:?}: {asked:?}");
+            }
+        }
+        // no menu: no question
+        *lock(&os::OPEN_MENU) = Some(false);
+        let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(click(0), same()), (t("one"), same()), (t(" two"), same())]);
+        assert!(asked.is_empty(), "{asked:?}");
+    }
+
+    /// Fifth review, 4: text has come in only if the field is another one than before.
+    #[test]
+    fn the_same_letter_again_closes_no_menu() {
+        let _one = computer(&["Bold"]);
+        let t = |s: &str| Action::new("type", s);
+        let asked = |again: &str| {
+            *lock(&os::OPEN_MENU) = None;
+            *lock(&os::SWALLOWS) = false;
+            let select: Change = Box::new(|| *lock(&os::SELECTED) = Some("s".into()));
+            let menu: Change = Box::new(|| *lock(&os::SWALLOWS) = true); // the click has opened one
+            let steps = vec![(t("s"), same()), (key("shift+left"), select), (click(0), same()), (t(again), menu), (t("d"), same()), (t("e"), same())];
+            let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), steps);
+            *lock(&os::SWALLOWS) = false;
+            asked.len()
+        };
+        assert_eq!((asked("s"), asked("x")), (4, 4), "the app once, then every letter");
+    }
+
+    /// Fifth review, 5: an app that does not answer has not said that its window has no other tabs.
+    #[test]
+    fn no_answer_is_not_no_tabs() {
+        let _one = computer(&["Bold"]);
+        for (when, silent, questions) in [("before", [true, false], 0), ("after", [false, true], 1), ("both", [true, true], 1), ("never", [false, false], 0)] {
+            let [then, now] = silent.map(|on| -> Change { Box::new(move || *lock(&os::SILENT) = on) });
+            let its: Change = Box::new(move || {
+                now();
+                lock(&SHOWS).as_mut().unwrap().0.id = 2;
+            });
+            let (asked, ..) = play(window(1, "Notepad"), field("Text", "TextArea"), vec![(key("ctrl+n"), then), (key("ctrl+w"), its)]);
+            *lock(&os::SILENT) = false;
+            assert_eq!(asked.len(), questions, "{when}: {asked:?}");
+        }
+    }
+
     /// What the fourth attack review got through.
     #[test]
     fn the_fourth_review() {
@@ -2193,14 +2492,8 @@ mod tests {
         assert_eq!(story("", vec![(key("ctrl+n"), same()), (key("ctrl+w"), window())]).len(), 1, "its window, with tabs of the owner");
         lock(&os::TABS).take();
 
-        // 5: what a frame or a window without an address shows is of the page, or of nobody
+        // 5: a window without an address
         let ask = |front, step| probe(true, false, front, text(), vec![step]).0;
-        web("https://mail.org/");
-        for frame in ["about:blank", "about:srcdoc", "data:text/html,x", "blob:https://other.org/1"] {
-            *lock(&os::FRAME) = Some(frame.into());
-            assert_eq!(ask(chrome(), t("hello")), ["type on mail.org for this task\n\nGoogle Chrome · mail.org"], "{frame}");
-        }
-        *lock(&os::FRAME) = None;
         web("about:blank");
         assert_eq!(ask(chrome(), t("hello")).len(), 1);
 
@@ -2434,13 +2727,13 @@ mod tests {
         *lock(&os::PAGES) = vec![Page("https://a.org/x#top".into())];
         *lock(&os::LINK) = Some("https://c.org/".into());
         for (frame, link, questions) in [(Some("https://in.org/"), "https://c.org/", 0), (Some("https://private.org/"), "https://c.org/", 1), (Some(""), "https://c.org/", 1), (None, "https://a.org/x#", 1), (None, "https://a.org/#!/buy", 1), (None, "https://a.org/x", 1), (None, "https://a.org/x#part", 0), (Some("https://in.org/"), "https://in.org/", 1)] {
-            *lock(&os::FRAME) = frame.map(Into::into);
+            *lock(&os::FRAMES) = frame.map(Into::into).into_iter().collect();
             *lock(&os::LINK) = Some(link.into());
             let (asked, _) = probe(true, false, chrome(), text(), vec![click(0)]);
             assert_eq!(asked.len(), questions, "{frame:?} {link}");
             assert!(asked.is_empty() || frame.is_none_or(|f| f.is_empty() || asked[0].ends_with(&format!("Google Chrome · a.org · {}", &f[8..f.len() - 1]))), "{asked:?}");
         }
-        *lock(&os::FRAME) = None;
+        lock(&os::FRAMES).clear();
 
         // 9: only the browser that was looked at
         let open = || vec![Action::new("open_url", "https://a.org")];
@@ -2471,7 +2764,7 @@ mod tests {
 
         // 12: no answer is no answer for good
         let (stage, cancel) = (Test { agent: true, ..Default::default() }, Cancel::default());
-        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
         assert!(!job.out("https://silent.org/") && job.hosts.is_empty());
         assert!(job.out("https://a.org/") && !job.out("https://private.org/") && job.hosts.len() == 2);
     }
@@ -2637,7 +2930,7 @@ mod tests {
     fn pages_around_something() {
         let both = |pages: &[&str]| os::part_of_pages(&pages.iter().map(|p| p.to_string()).collect::<Vec<_>>());
         let of = |pages: &[&str]| both(pages).0;
-        assert_eq!((both(&["https://in.org/", "https://out.org/"]).1.as_deref(), both(&["https://out.org/"]).1), (Some("https://in.org/"), None));
+        assert_eq!((both(&["https://in.org/", "https://out.org/"]).1, both(&["https://out.org/"]).1), (vec!["https://in.org/".to_string()], vec![]));
         let vivaldi = "chrome-extension://mpognobbkildjkofajifpdfhcoklimli/window.html";
         assert_eq!(of(&[]), os::Part::Around);
         assert_eq!(of(&["https://in.org/", "https://out.org/"]), os::Part::Page("https://out.org/".into()));

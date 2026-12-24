@@ -72,7 +72,8 @@ case "$(uname -s)" in
     new_editor() { # Notepad brings its tabs back after a kill: what it saved of them goes, on GitHub's machine only
       taskkill /F /IM notepad.exe > /dev/null 2>&1; sleep 1
       [ "${GITHUB_ACTIONS:-}" != true ] || rm -rf "$(cygpath -u "$LOCALAPPDATA")"/Packages/Microsoft.WindowsNotepad_*/LocalState/TabState
-      started notepad > /dev/null; until_ 30 'helper raise "Untitled - Notepad"'
+      started notepad > /dev/null; until_ 30 'helper raise "Untitled - Notepad"' ||
+        { echo "     Notepad did not come: it is started once more"; started notepad > /dev/null; until_ 30 'helper raise "Untitled - Notepad"'; }
     }
     public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
     open_menu() { helper menu; }

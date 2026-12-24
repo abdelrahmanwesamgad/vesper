@@ -818,9 +818,17 @@ fn document(uia: &IUIAutomation, window: isize) -> Option<IUIAutomationElement> 
     unsafe { uia.ElementFromHandle(hwnd(window)).and_then(|r| r.FindFirst(TreeScope_Descendants, &condition)) }.ok()
 }
 fn all_of(e: &IUIAutomationElement, scope: TreeScope, condition: &IUIAutomationCondition) -> Vec<IUIAutomationElement> {
-    let Ok(all) = (unsafe { e.FindAll(scope, condition) }) else { return vec![] };
-    let n = unsafe { all.Length() }.unwrap_or(0);
-    (0..n).filter_map(|i| unsafe { all.GetElement(i) }.ok()).collect()
+    told_all(e, scope, condition).unwrap_or_default()
+}
+/// None: no answer.
+fn told_all(e: &IUIAutomationElement, scope: TreeScope, condition: &IUIAutomationCondition) -> Option<Vec<IUIAutomationElement>> {
+    let all = unsafe { e.FindAll(scope, condition) }.ok()?;
+    let n = unsafe { all.Length() }.ok()?;
+    (0..n).map(|i| unsafe { all.GetElement(i) }.ok()).collect()
+}
+/// Of a program that hangs Windows itself tells the window, without any parts.
+fn answers(window: isize) -> bool {
+    unsafe { SendMessageTimeoutW(hwnd(window), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None) }.0 != 0
 }
 
 fn long_texts(n: &Node, found: &mut Vec<String>) {
@@ -982,11 +990,11 @@ pub fn target(of: Spot) -> Target {
         let mut to = Target { role, search, ..Default::default() };
         // the middle of a link can be a button of its own
         let mut pressed = kind == UIA_HyperlinkControlTypeId
-            && [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_CheckBoxControlTypeId].into_iter().any(|kind| of_kind(uia, kind).is_none_or(|k| !all_of(&e, TreeScope_Descendants, &k).is_empty()));
+            && [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_CheckBoxControlTypeId].into_iter().any(|kind| of_kind(uia, kind).and_then(|k| told_all(&e, TreeScope_Descendants, &k)).is_none_or(|all| !all.is_empty()));
         let mut pages = vec![];
         for _ in 0..200 {
             if unsafe { e.CurrentNativeWindowHandle() }.is_ok_and(|w| w.0 as isize == h) {
-                (to.part, to.frame) = part_of_pages(&pages);
+                (to.part, to.frames) = part_of_pages(&pages);
                 return Some(to);
             }
             let kind = unsafe { e.CurrentControlType() }.ok()?;
@@ -1054,15 +1062,20 @@ pub fn writing() -> Option<Written> {
     .flatten()
 }
 pub type Tab = Handle;
-/// None: too many parts to tell.
+/// None: too many parts to tell, or the app does not answer.
 pub fn tabs() -> Option<Tabs> {
-    let window = foreground();
+    tabs_in(foreground())
+}
+fn tabs_in(window: isize) -> Option<Tabs> {
+    if !answers(window) {
+        return None;
+    }
     ask(Duration::from_millis(900), move |uia| {
         let every = unsafe { uia.CreateTrueCondition() }.ok()?;
         let mut todo = vec![unsafe { uia.ElementFromHandle(hwnd(window)) }.ok()?];
         let (mut found, mut shown, mut seen) = (Tabs::default(), vec![], 0);
         while let Some(e) = todo.pop() {
-            for part in all_of(&e, TreeScope_Children, &every) {
+            for part in told_all(&e, TreeScope_Children, &every)? {
                 seen += 1;
                 if seen > 600 {
                     return None;
@@ -1820,6 +1833,9 @@ pub fn menu_open() -> Option<bool> {
         return Some(true);
     }
     let h = foreground();
+    if !answers(h) {
+        return Some(true);
+    }
     // every other kind draws them in a window of its own, whose owner is the app's or the front one, or inside the front window.
     // The frame of a Store app belongs to another program than what is in it.
     let mut pids = vec![pid_of(h)];
@@ -2116,24 +2132,6 @@ fn menu_title(raw: &str) -> String {
     let name = raw.split('\t').next().unwrap_or("");
     one_line(&name.replace("&&", "\u{0}").replace('&', "").replace('\u{0}', "&")).trim().to_string()
 }
-/// Menus that list the user's own pages, windows, files or contacts: their names stay on this PC.
-fn private(path: &[String]) -> bool {
-    let lists = ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
-    path.iter().any(|name| lists.iter().any(|l| name.starts_with(l)))
-}
-fn names_of(titles: &[String]) -> String {
-    titles.iter().filter(|t| !t.is_empty()).take(40).cloned().collect::<Vec<_>>().join(", ")
-}
-fn no_such(name: &str, taken: &[String], titles: &[String]) -> String {
-    let place = if taken.is_empty() { "the menu bar".into() } else { taken.join(" > ") };
-    let there = if private(taken) { String::new() } else { format!("; there is: {}", names_of(titles)) };
-    format!("no “{name}” in {place}{there}")
-}
-fn is_menu(taken: &[String], titles: &[String]) -> String {
-    let with = if private(taken) { String::new() } else { format!(" with: {}", names_of(titles)) };
-    format!("“{}” is a menu{with}", taken.join(" > "))
-}
-
 /// The old menu bars of Windows itself: read and chosen without opening them.
 fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Result<String, String> {
     let title = |m: HMENU, i: i32| {
@@ -2147,24 +2145,20 @@ fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Resul
         unsafe { SendMessageTimeoutW(hwnd(window), message, WPARAM(m.0 as usize), LPARAM(place as isize), SMTO_ABORTIFHUNG, 500, None) };
     };
     shown(WM_INITMENU, bar, 0);
-    let (mut level, mut chosen, mut taken): (HMENU, Option<(HMENU, i32)>, Vec<String>) = (bar, None, vec![]);
+    let (mut level, mut chosen, mut way): (HMENU, Option<(HMENU, i32)>, MenuPath) = (bar, None, MenuPath::new(how));
     for name in names {
         let titles: Vec<String> = (0..count(level)).map(|i| title(level, i)).collect();
-        if let Some((m, i)) = chosen && unsafe { GetSubMenu(m, i) }.is_invalid() {
-            return Err(no_such(name, &taken, &[]));
-        }
-        let i = best_menu(name, &titles).ok_or_else(|| no_such(name, &taken, &titles))?;
-        taken.push(titles[i].clone());
+        let i = way.take(name, &titles)?;
         chosen = Some((level, i as i32));
         level = unsafe { GetSubMenu(level, i as i32) };
         if !level.is_invalid() {
             shown(WM_INITMENUPOPUP, level, i as i32);
         }
     }
-    let path = taken.join(" > ");
+    let path = way.shown();
     let Some((menu, i)) = chosen else { return Err(format!("could not choose {path}")) };
     if !level.is_invalid() {
-        return Err(is_menu(&taken, &(0..count(level)).map(|i| title(level, i)).collect::<Vec<_>>()));
+        return Err(way.is_menu(&(0..count(level)).map(|i| title(level, i)).collect::<Vec<_>>()));
     }
     if unsafe { GetMenuState(menu, i as u32, MF_BYPOSITION) } & (MF_GRAYED.0 | MF_DISABLED.0) != 0 {
         return Err(format!("“{path}” is greyed out now"));
@@ -2218,13 +2212,11 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], how: Menu, o
     if level.is_empty() {
         return Err(none());
     }
-    let mut taken = vec![];
+    let mut way = MenuPath::new(how);
     for (n, name) in names.iter().enumerate() {
         let titles: Vec<String> = level.iter().map(current_name).collect();
-        let i = best_menu(name, &titles).ok_or_else(|| no_such(name, &taken, &titles))?;
-        let item = level[i].clone();
-        taken.push(titles[i].clone());
-        let path = taken.join(" > ");
+        let item = level[way.take(name, &titles)?].clone();
+        let path = way.shown();
         if !unsafe { item.CurrentIsEnabled() }.is_ok_and(|b| b.as_bool()) {
             return Err(format!("“{path}” is greyed out now"));
         }
@@ -2248,7 +2240,7 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], how: Menu, o
         if let Some(p) = submenu {
             let _ = unsafe { p.Expand() };
             opened.push(p);
-            return Err(is_menu(&taken, &opened_items(uia, window, &item, &items).iter().map(current_name).collect::<Vec<_>>()));
+            return Err(way.is_menu(&opened_items(uia, window, &item, &items).iter().map(current_name).collect::<Vec<_>>()));
         }
         if let Some(done) = how.ends(&path, &names.join(" > ")) {
             return done;
@@ -2532,7 +2524,6 @@ mod tests {
         assert_eq!((menu_title("&Save\tCtrl+S"), menu_title("Tom && Jerry")), ("Save".into(), "Tom & Jerry".into()));
         let titles: Vec<String> = ["Font…", "Find", "Find Next"].map(String::from).to_vec();
         assert_eq!((best_menu("font", &titles), best_menu("find", &titles), best_menu("fi", &titles)), (Some(0), Some(1), None));
-        assert!(private(&["Bookmarks".into()]) && !private(&["File".into()]));
         assert!(secrets("keepassxc", "") && secrets("protonpass", "") && secrets("x", "Proton Pass") && !secrets("notepad", "Notepad"));
         assert_eq!(app_name("explorer", Some("Windows Explorer".into())), "File Explorer");
         assert_eq!((app_name("chrome", Some("Google Chrome".into())), app_name("notepad", None)), ("Google Chrome".into(), "Notepad".into()));

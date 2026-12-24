@@ -97,19 +97,28 @@ pub struct Target {
     pub link: Option<String>,
     /// a field that says it is for a search
     pub search: bool,
-    /// the page of the innermost frame, if it lies in one
-    pub frame: Option<String>,
+    /// the pages of the frames it lies in, the outer ones first, "" for one that cannot be read
+    pub frames: Vec<String>,
 }
-/// What a frame without an address of its own shows is of the page around it.
-fn has_no_host(address: &str) -> bool {
-    ["about:", "data:", "blob:"].iter().any(|s| address.starts_with(s))
+/// What a page writes into an address itself is of no site.
+pub const NOBODY: &str = "data:";
+/// Whose an address is: what a page keeps in the browser is of the site named behind "blob:".
+fn site_address(address: &str) -> String {
+    let low = address.to_lowercase();
+    match low.strip_prefix("blob:") {
+        Some(rest) if rest.starts_with("http") => address[5..].into(),
+        Some(_) => NOBODY.into(),
+        None => address.into(),
+    }
 }
-/// From the addresses of the pages around something, the inner one first: the outermost counts, a page can hold others.
+/// From the addresses of the pages around something, the inner one first: the outermost counts, a page can hold others. Then
+/// those of the frames in it, the outer ones first; an empty frame is written by what is around it.
 /// Vivaldi draws its own window as a page, which is none.
-pub fn part_of_pages(pages: &[String]) -> (Part, Option<String>) {
-    let pages: Vec<&String> = pages.iter().filter(|p| !p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/")).collect();
-    let frame = pages.iter().rev().skip(1).rev().find(|p| !has_no_host(p)).map(|p| (*p).clone());
-    (pages.last().map_or(Part::Around, |p| Part::Page((*p).clone())), frame)
+pub fn part_of_pages(pages: &[String]) -> (Part, Vec<String>) {
+    let mut pages = pages.iter().filter(|p| !p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/")).map(|p| site_address(p)).rev();
+    let part = pages.next().map_or(Part::Around, Part::Page);
+    let empty = |p: &String| ["about:blank", "about:srcdoc"].iter().any(|e| p.to_lowercase().starts_with(e));
+    (part, pages.filter(|p| !empty(p)).collect())
 }
 
 /// The addresses of a name, none after a second. Tests look nothing up: "private.…" is at home, "silent.…" never answers.
@@ -201,6 +210,74 @@ fn best_menu(name: &str, titles: &[String]) -> Option<usize> {
     have.iter().position(|h| *h == want).or_else(|| (near.len() == 1).then(|| near[0]))
 }
 
+/// The same name, whatever its capital letters and with or without the dots at its end.
+fn same_name(a: &str, b: &str) -> bool {
+    let whole = |s: &str| {
+        let s = crate::run::one_line(s).trim().to_lowercase();
+        s.strip_suffix('…').or_else(|| s.strip_suffix("...")).unwrap_or(&s).trim_end().to_owned()
+    };
+    whole(a) == whole(b)
+}
+/// Menus that list the user's own pages, windows, files or contacts: their names stay on this computer.
+fn private(path: &[String]) -> bool {
+    let lists = ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
+    path.iter().any(|name| lists.iter().any(|l| name.starts_with(l)))
+}
+/// A name as menus list the last files by: with an ending, a folder or a number in front.
+fn like_a_file(name: &str) -> bool {
+    static FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[/\\]|\.\w|^[&_]?\d+\W").expect("a fixed pattern"));
+    FILE.is_match(name)
+}
+fn names_of(titles: &[String]) -> String {
+    titles.iter().filter(|t| !t.is_empty()).take(40).cloned().collect::<Vec<_>>().join(", ")
+}
+/// The way down from the menu bar, by the titles that the app gives.
+struct MenuPath {
+    how: Menu,
+    english: bool,
+    taken: Vec<String>,
+}
+impl MenuPath {
+    fn new(how: Menu) -> MenuPath {
+        MenuPath { how, english: false, taken: vec![] }
+    }
+    /// Whether the names in the menu are neither listed nor found by their beginning. For an agent only those known as harmless
+    /// are, by their English titles: nothing tells the private ones in another language.
+    fn hides(&self) -> bool {
+        let harmless = || ["File", "Edit", "View", "Format", "Insert", "Tools", "Help"].contains(&self.taken[0].as_str());
+        private(&self.taken) || (self.how != Menu::Choose && !self.taken.is_empty() && !(self.english && harmless()))
+    }
+    /// The titles that an error may list and a beginning may find; "" for the others, also for the last files right in the File menu.
+    fn open_names(&self, titles: &[String]) -> Vec<String> {
+        let files = self.how != Menu::Choose && self.taken.first().is_some_and(|t| t == "File");
+        titles.iter().map(|t| if self.hides() || (files && like_a_file(t)) { String::new() } else { t.clone() }).collect()
+    }
+    /// The item in the menu with these titles.
+    fn take(&mut self, name: &str, titles: &[String]) -> Result<usize, String> {
+        if self.taken.is_empty() {
+            self.english = titles.iter().any(|t| t == "Edit"); // "File" is a menu in Italian as well
+        }
+        let names = self.open_names(titles);
+        let found = if self.how == Menu::Choose { best_menu(name, titles) } else { best_menu(name, &names) }.or_else(|| {
+            let mut same = (0..titles.len()).filter(|i| same_name(&titles[*i], name));
+            same.next().filter(|_| same.next().is_none())
+        });
+        let i = found.ok_or_else(|| {
+            let place = if self.taken.is_empty() { "the menu bar".into() } else { self.shown() };
+            let there = if self.hides() { String::new() } else { format!("; there is: {}", names_of(&names)) };
+            format!("no “{name}” in {place}{there}")
+        })?;
+        self.taken.push(titles[i].clone());
+        Ok(i)
+    }
+    fn shown(&self) -> String {
+        self.taken.join(" > ")
+    }
+    fn is_menu(&self, titles: &[String]) -> String {
+        let with = if self.hides() { String::new() } else { format!(" with: {}", names_of(&self.open_names(titles))) };
+        format!("“{}” is a menu{with}", self.shown())
+    }
+}
 /// What has the keyboard inside the front window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Focus {

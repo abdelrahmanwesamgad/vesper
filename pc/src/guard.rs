@@ -118,7 +118,7 @@ pub struct Meets {
     pub other: Option<String>,
     /// What it lands on in a browser; elsewhere only the role of what is clicked.
     pub target: Target,
-    /// The host of the page, and of the address this step leads to, is out on the internet.
+    /// The hosts of the page and its frames, and that of the address this step leads to, are out on the internet.
     pub page_out: bool,
     pub goal_out: bool,
     /// Something is selected that this task did not write into this field, or nothing tells; also when the last key selected
@@ -143,22 +143,40 @@ impl Meets {
     }
     /// The same with the site, for the question.
     pub fn place_and_site(&self) -> String {
-        let site = match &self.target.part {
-            Part::Page(address) => named_by(address),
-            _ => String::new(),
-        };
-        let frame = self.target.frame.as_deref().map(named_by).filter(|f| *f != site).unwrap_or_default();
-        let all = [first(self.place(), 60), end_of(&site), end_of(&frame)];
-        all.iter().filter(|p| !p.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
+        [first(self.place(), 60), self.site()].iter().filter(|p| !p.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
+    }
+    /// The page and the frames in it, the outer ones first.
+    fn pages(&self) -> impl Iterator<Item = &String> {
+        let page = if let Part::Page(address) = &self.target.part { Some(address) } else { None };
+        page.into_iter().chain(&self.target.frames)
+    }
+    /// Their hosts, each once.
+    fn hosts(&self) -> Vec<String> {
+        let mut all = vec![];
+        for host in self.pages().map(|p| named_by(p)).filter(|h| !h.is_empty()) {
+            if !all.contains(&host) {
+                all.push(host);
+            }
+        }
+        all
+    }
+    /// The same for a question. With many frames each gets less room, so that the innermost is still in it.
+    pub fn site(&self) -> String {
+        let hosts = self.hosts();
+        let most = (150 / hosts.len().max(1)).saturating_sub(3).clamp(10, 70);
+        hosts.iter().map(|h| end_of(h, most)).collect::<Vec<_>>().join(" · ")
     }
 }
 
 /// Whose a host is stands at its end.
-pub fn end_of(host: &str) -> String {
+pub fn end_of(host: &str, most: usize) -> String {
     let n = host.chars().count();
-    if n > 100 { format!("…{}", host.chars().skip(n - 100).collect::<String>()) } else { host.into() }
+    if n > most { format!("…{}", host.chars().skip(n + 1 - most).collect::<String>()) } else { host.into() }
 }
 fn named_by(address: &str) -> String {
+    if address.to_lowercase().starts_with(crate::os::NOBODY) {
+        return "a part of the page without an address".into();
+    }
     host_of(address).filter(|h| !h.is_empty()).unwrap_or_else(|| first(address, 60))
 }
 
@@ -561,10 +579,10 @@ pub fn pieces_after(before: &[String], w: &Written, gone: Range<usize>, typed: &
     }
     all
 }
-/// The host for the question of the first change on a site, outside a search field.
+/// The sites for the question of the first change on them, outside a search field.
 pub fn first_change(a: &Action, m: &Meets) -> Option<String> {
     match &m.target.part {
-        Part::Page(address) if !m.target.search && edits(a) => host_of(m.target.frame.as_ref().unwrap_or(address)).filter(|h| !h.is_empty()),
+        Part::Page(_) if !m.target.search && edits(a) => Some(m.hosts().join(" ")).filter(|h| !h.is_empty()),
         _ => None,
     }
 }
@@ -598,7 +616,7 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
         _ if !browser => true,
         Part::Around => true,
         // about:blank can be a window that a page has opened and filled
-        Part::Page(address) => m.page_out && harmless_page(address) && host_of(address).is_some() && m.target.frame.as_deref().is_none_or(harmless_page),
+        Part::Page(address) => m.page_out && harmless_page(address) && host_of(address).is_some() && m.target.frames.iter().all(|f| harmless_page(f)),
         Part::Unknown => false,
     };
     if !harmless && !matches!(key, Some(("l" | "t", CTRL))) {
@@ -650,12 +668,8 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
                 return None;
             }
             if presses {
-                let page = match (&m.target.frame, &m.target.part) {
-                    (Some(address), _) | (None, Part::Page(address)) => address,
-                    _ => "",
-                };
                 return match &m.target.link {
-                    Some(to) if !to.is_empty() && !is_button(to, page) && risk::step_risk(&Action::new("click", ""), label, &m.front, &m.focus).is_none() => leads(to, m.goal_out).then(|| format!("open {}", first(to, 300))),
+                    Some(to) if !to.is_empty() && !m.pages().any(|page| is_button(to, page)) && risk::step_risk(&Action::new("click", ""), label, &m.front, &m.focus).is_none() => leads(to, m.goal_out).then(|| format!("open {}", first(to, 300))),
                     _ => ask(),
                 };
             }

@@ -63,6 +63,36 @@ fn kinds(n: &Node, depth: usize, lines: &mut Vec<String>) {
 
 #[test]
 #[ignore]
+fn a_window_that_hangs_has_not_said_that_it_has_no_tabs() {
+    open("Notepad");
+    let t = Instant::now();
+    assert!(tabs_in(foreground()).is_some(), "this one answers");
+    println!("tabs in {:?}", t.elapsed());
+    let (made, window) = mpsc::channel();
+    std::thread::spawn(move || {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+        let w = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!("hangs"), WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, None, None, None, None) };
+        made.send(w.unwrap().0 as isize).unwrap();
+        sleep(Duration::from_secs(10)); // it takes no messages
+    });
+    assert!(tabs_in(window.recv().unwrap()).is_none());
+    press("alt+f4").unwrap();
+}
+
+/// Looks for up to 2 s: when menu_open and when a menu window of the classic kind came. None: menu_open never said so.
+fn menu_comes(when: &str) -> Option<Duration> {
+    let (t, mut told, mut popup) = (Instant::now(), None, None);
+    while told.is_none() && t.elapsed() < Duration::from_secs(2) {
+        popup = popup.or_else(|| top_windows().iter().any(|w| class_of(*w) == "#32768").then(|| t.elapsed()));
+        told = (menu_open() == Some(true)).then(|| t.elapsed());
+        sleep(Duration::from_millis(5));
+    }
+    println!("menu_open {when}: yes after {told:?}, menu window after {popup:?}");
+    told
+}
+
+#[test]
+#[ignore]
 fn an_open_menu_is_seen_every_time() {
     open("Notepad");
     press("ctrl+a").unwrap();
@@ -74,14 +104,19 @@ fn an_open_menu_is_seen_every_time() {
     // as in the test of the whole Notepad: menus that were only looked into
     println!("{:?}", menu("Edit > Select all", Menu::Find));
     menu_is(false, "at the start");
+    let (mut slowest, mut opened) = (Duration::ZERO, 0);
     for n in 1..=10 {
         for way in ["click", "alt+f", "shift+f10"] {
             match way {
                 "click" => println!("{:?}", click(&file)),
                 key => press(key).map(|_| ()).unwrap(),
             }
-            sleep(Duration::from_millis(500));
-            menu_is(true, &format!("{n}, after {way}"));
+            match menu_comes(&format!("{n}, after {way}")) {
+                Some(after) => (slowest, opened) = (slowest.max(after), opened + 1),
+                // the click or the key may have opened none
+                None if read().text.contains(if way == "shift+f10" { "Undo" } else { "Save" }) => menu_is(true, "with the menu on the screen"),
+                None => println!("{n}: {way} has opened no menu"),
+            }
             // the classic one stays in its menu bar after the first
             press("esc").unwrap();
             sleep(Duration::from_millis(100));
@@ -91,6 +126,10 @@ fn an_open_menu_is_seen_every_time() {
             println!("{:?}", click(&text));
         }
     }
+    println!("{opened} of 30 menus came, the slowest after {slowest:?}");
+    assert!(opened >= 25);
+    // as long as run.rs waits for one
+    assert!(slowest < Duration::from_millis(500));
     press("ctrl+a").unwrap();
     press("delete").unwrap();
     press("alt+f4").unwrap();

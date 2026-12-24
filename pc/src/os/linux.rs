@@ -1337,7 +1337,7 @@ pub fn target(of: Spot) -> Target {
             }
             let up = p.parent().await.ok()?;
             if is_window(role, info(conn, &up).await.role) {
-                (to.part, to.frame) = part_of_pages(&pages);
+                (to.part, to.frames) = part_of_pages(&pages);
                 return Some(to);
             }
             node = up;
@@ -1354,20 +1354,21 @@ fn is_window(role: Role, parent: Option<Role>) -> bool {
 async fn own_link(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
     info(conn, node).await.role == Some(Role::Link)
 }
-/// Three levels deep; more than 60 parts count as one.
+/// Three levels deep; more than 60 parts count as one, and so does no answer.
 async fn holds_button(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
     let (mut level, mut seen) = (vec![node.clone()], 0);
     for _ in 0..3 {
         let mut next = vec![];
         for n in &level {
-            next.extend(children(conn, n, false).await);
+            let Some(kids) = told_children(conn, n, false).await else { return true };
+            next.extend(kids);
         }
         seen += next.len();
         if seen > 60 {
             return true;
         }
         for n in &next {
-            if matches!(info(conn, n).await.role, Some(Role::Button | Role::ToggleButton | Role::PushButtonMenu | Role::CheckBox)) {
+            if matches!(info(conn, n).await.role, None | Some(Role::Button | Role::ToggleButton | Role::PushButtonMenu | Role::CheckBox)) {
                 return true;
             }
         }
@@ -1468,36 +1469,38 @@ pub fn writing() -> Option<Written> {
     })
 }
 pub type Tab = ObjectRefOwned;
-/// None: too many parts to tell.
+/// None: too many parts to tell, or the app does not answer.
 pub fn tabs() -> Option<Tabs> {
-    ask(900, async |conn| {
-        let mut level = vec![front_top(conn).await?.node];
-        let (mut found, mut shown, mut seen) = (Tabs::default(), vec![], 0);
-        while !level.is_empty() {
-            let kids: Vec<ObjectRefOwned> = join_all(level.iter().map(|n| children(conn, n, false))).await.concat();
-            seen += kids.len();
-            if seen > 600 {
-                return None;
-            }
-            let infos = join_all(kids.iter().map(|n| info(conn, n))).await;
-            level = vec![];
-            for (node, i) in kids.into_iter().zip(infos) {
-                match i.role {
-                    Some(Role::PageTab) => {
-                        if i.is(State::Selected) {
-                            shown.push(found.all.len());
-                        }
-                        found.all.push(node);
+    ask(900, async |conn| tabs_in(conn, front_top(conn).await?.node).await)
+}
+async fn tabs_in(conn: &zbus::Connection, window: ObjectRefOwned) -> Option<Tabs> {
+    let mut level = vec![window];
+    let (mut found, mut shown, mut seen) = (Tabs::default(), vec![], 0);
+    while !level.is_empty() {
+        let kids = join_all(level.iter().map(|n| told_children(conn, n, false))).await.into_iter().collect::<Option<Vec<_>>>()?.concat();
+        seen += kids.len();
+        if seen > 600 {
+            return None;
+        }
+        let infos = join_all(kids.iter().map(|n| info(conn, n))).await;
+        level = vec![];
+        for (node, i) in kids.into_iter().zip(infos) {
+            match i.role {
+                Some(Role::PageTab) => {
+                    if i.is(State::Selected) {
+                        shown.push(found.all.len());
                     }
-                    Some(Role::DocumentWeb | Role::DocumentFrame) => {}
-                    _ if i.is(State::Showing) => level.push(node),
-                    _ => {}
+                    found.all.push(node);
                 }
+                Some(Role::DocumentWeb | Role::DocumentFrame) => {}
+                None => return None,
+                _ if i.is(State::Showing) => level.push(node),
+                _ => {}
             }
         }
-        found.front = shown.first().copied().filter(|_| shown.len() == 1);
-        Some(found)
-    })
+    }
+    found.front = shown.first().copied().filter(|_| shown.len() == 1);
+    Some(found)
 }
 pub fn among(tab: &Tab, all: &[Tab]) -> Option<bool> {
     Some(all.contains(tab))
@@ -3091,12 +3094,6 @@ pub fn window(how: &str) -> Result<String, String> {
 
 // ---------------------------------------------------------------- menus
 
-/// Menus that list the user's own pages, windows, files or contacts: their names stay on this PC.
-fn is_private(path: &[String]) -> bool {
-    const PRIVATE: &[&str] = &["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"];
-    path.iter().any(|name| PRIVATE.iter().any(|p| name.starts_with(p)))
-}
-
 /// The items under a menu bar entry or a submenu; some toolkits put a menu box in between.
 async fn menu_items(conn: &zbus::Connection, node: &ObjectRefOwned) -> Vec<(ObjectRefOwned, String)> {
     let mut kids = children(conn, node, false).await;
@@ -3136,27 +3133,18 @@ async fn choose(conn: &zbus::Connection, path: &str, how: Menu) -> Result<String
     if names.len() < 2 {
         return Err("menu needs a path like “Format > Font”".into());
     }
-    let list = |level: &[(ObjectRefOwned, String)]| {
-        level.iter().map(|l| l.1.as_str()).filter(|t| !t.is_empty()).take(40).collect::<Vec<_>>().join(", ")
-    };
     let mut level = menu_items(conn, &bar).await;
-    let (mut chosen, mut taken) = (None, vec![]);
+    let titles = |level: &[(ObjectRefOwned, String)]| level.iter().map(|l| l.1.clone()).collect::<Vec<_>>();
+    let (mut chosen, mut way) = (None, MenuPath::new(how));
     for name in names {
-        let titles: Vec<String> = level.iter().map(|l| l.1.clone()).collect();
-        let Some(i) = best_menu(name, &titles) else {
-            let place = if taken.is_empty() { "the menu bar".into() } else { taken.join(" > ") };
-            let there = if is_private(&taken) { String::new() } else { format!("; there is: {}", list(&level)) };
-            return Err(format!("no “{name}” in {place}{there}"));
-        };
-        let (node, title) = level.swap_remove(i);
-        taken.push(title);
+        let i = way.take(name, &titles(&level))?;
+        let (node, _) = level.swap_remove(i);
         level = menu_items(conn, &node).await;
         chosen = Some(node);
     }
-    let shown = taken.join(" > ");
+    let shown = way.shown();
     if !level.is_empty() {
-        let with = if is_private(&taken) { String::new() } else { format!(" with: {}", list(&level)) };
-        return Err(format!("“{shown}” is a menu{with}"));
+        return Err(way.is_menu(&titles(&level)));
     }
     let item = chosen.ok_or_else(none)?;
     let failed = || format!("could not choose {shown}");
@@ -3601,8 +3589,6 @@ mod tests {
         assert_eq!(best_menu("Font", &titles(&["Font Panel", "Font"])), Some(1));
         assert_eq!(best_menu("export as pdf", &titles(&["Export", "Export as PDF…"])), Some(1));
         assert_eq!(best_menu("Ex", &titles(&["Export", "Exit"])), None);
-        assert!(is_private(&titles(&["File", "Open Recent"])) && is_private(&titles(&["Go", "Recent Folders"])));
-        assert!(!is_private(&titles(&["Format", "Font"])));
 
         assert!(["1Password", "KeePassXC", "org.gnome.seahorse.Application", "kwalletmanager5", "Secrets"].iter().all(|a| holds_secrets(a)));
         assert!(!holds_secrets("Text Editor"));

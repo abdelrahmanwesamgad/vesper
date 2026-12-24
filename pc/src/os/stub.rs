@@ -16,7 +16,8 @@ pub static PAGES: Mutex<Vec<Part>> = Mutex::new(vec![]);
 pub static COPIES: Mutex<u64> = Mutex::new(0);
 /// Where what is met leads; which field has the keyboard; what is selected.
 pub static LINK: Mutex<Option<String>> = Mutex::new(None);
-pub static FRAME: Mutex<Option<String>> = Mutex::new(None);
+/// The frames around it, the inner ones first.
+pub static FRAMES: Mutex<Vec<String>> = Mutex::new(vec![]);
 pub static HOLDER: Mutex<u64> = Mutex::new(1);
 pub static SELECTED: Mutex<Option<String>> = Mutex::new(Some(String::new()));
 /// The whole paths in the menu bar; None: every one that is asked for.
@@ -111,12 +112,12 @@ pub fn target(of: Spot) -> Target {
     };
     // each look takes the next one, the last one stays
     let page = next(&mut pages);
-    let (part, frame) = match page {
-        _ if label.starts_with("Address") => (Part::Around, None),
-        Part::Page(address) => part_of_pages(&FRAME.lock().unwrap().iter().cloned().chain([address]).collect::<Vec<_>>()),
-        part => (part, None),
+    let (part, frames) = match page {
+        _ if label.starts_with("Address") => (Part::Around, vec![]),
+        Part::Page(address) => part_of_pages(&FRAMES.lock().unwrap().iter().cloned().chain([address]).collect::<Vec<_>>()),
+        part => (part, vec![]),
     };
-    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frame }
+    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frames }
 }
 /// The very field that has the keyboard, to be compared later. None: nothing tells.
 pub type Holder = u64;
@@ -137,8 +138,13 @@ pub fn writing() -> Option<Written> {
 }
 pub type Tab = u64;
 pub static TABS: Mutex<Option<(Vec<Tab>, usize)>> = Mutex::new(None);
-/// None: too many parts to tell.
+/// The app does not answer.
+pub static SILENT: Mutex<bool> = Mutex::new(false);
+/// None: too many parts to tell, or the app does not answer.
 pub fn tabs() -> Option<Tabs> {
+    if *SILENT.lock().unwrap() {
+        return None;
+    }
     Some(TABS.lock().unwrap().clone().map_or_else(Tabs::default, |(all, front)| Tabs { all, front: Some(front) }))
 }
 pub fn among(tab: &Tab, all: &[Tab]) -> Option<bool> {
@@ -229,8 +235,15 @@ pub fn open_url_in(program: &str, url: &str) -> Result<String, String> {
 }
 /// A menu is open that has not taken the keyboard. None: nothing tells.
 pub fn menu_open() -> Option<bool> {
-    *OPEN_MENU.lock().unwrap()
+    let mut open = OPEN_MENU.lock().unwrap();
+    let now = *open;
+    if std::mem::take(&mut *LATE.lock().unwrap()) {
+        *open = Some(true);
+    }
+    now
 }
+/// The menu comes only after the next look.
+pub static LATE: Mutex<bool> = Mutex::new(false);
 pub static OPEN_MENU: Mutex<Option<bool>> = Mutex::new(Some(false));
 /// "Downloads", "Documents", "Desktop", "Home", "Applications", or a settings page such as "Wi-Fi settings".
 /// None: no such place.
@@ -243,13 +256,22 @@ pub fn window(how: &str) -> Result<String, String> {
 }
 /// "Format > Font…": an item of the menu bar of the front app. The error lists the names that exist.
 pub fn menu(path: &str, how: Menu) -> Result<String, String> {
-    let shown = MENU.lock().unwrap().map_or_else(
-        || Ok(path.to_owned()),
-        |all| {
-            let all = all.map(String::from);
-            best_menu(path, &all).map(|i| all[i].clone()).ok_or(format!("no “{path}”"))
-        },
-    )?;
+    let Some(all) = *MENU.lock().unwrap() else { return how.ends(path, path).unwrap_or_else(|| did(format!("menu {path}"))) };
+    let mut level: Vec<Vec<String>> = all.iter().map(|p| p.split(" > ").map(String::from).collect()).collect();
+    let mut way = MenuPath::new(how);
+    for (n, name) in path.split('>').map(str::trim).enumerate() {
+        let mut titles: Vec<String> = level.iter().filter_map(|p| p.get(n).cloned()).collect();
+        if n == 0 {
+            titles.dedup(); // items of the same menu
+        }
+        let title = titles[way.take(name, &titles)?].clone();
+        level.retain(|p| p.get(n) == Some(&title));
+    }
+    let inside: Vec<String> = level.iter().filter_map(|p| p.get(way.taken.len()).cloned()).collect();
+    if !inside.is_empty() {
+        return Err(way.is_menu(&inside));
+    }
+    let shown = way.shown();
     how.ends(&shown, path).unwrap_or_else(|| did(format!("menu {shown}")))
 }
 /// JPEG of one display without Vesper's own windows, scaled so that one pixel is one point.
