@@ -683,8 +683,8 @@ mod line {
                 // the new place first, so that the name is never free for another program
                 let new = loop {
                     match place(&path, false) {
+                        _ if shut.load(Ordering::SeqCst) => return, // `wake` may have found no free place
                         Ok(new) => break new,
-                        Err(_) if shut.load(Ordering::SeqCst) => return,
                         Err(_) => sleep(Duration::from_millis(100)),
                     }
                 };
