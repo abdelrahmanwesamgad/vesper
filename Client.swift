@@ -195,7 +195,34 @@ private func agentUsage(_ why: String) -> Never {
     exit(2)
 }
 
+// Not optimised, this and the next two: in the whole app as GitHub's macOS 15 builds it, `vesper screen` crashed each time, taking what lay in memory for a text.
+/// A text of an answer; empty if it has none.
+@_optimize(none) private func agentField(_ json: [String: Any], _ key: String) -> String {
+    if let text = json[key] as? String { return text }
+    return ""
+}
+/// An answer as a person reads it.
+@_optimize(none) private func agentText(_ op: String, _ json: [String: Any]) -> String {
+    let state = agentField(json, "state"), result = agentField(json, "result"), by = agentField(json, "by")
+    var lines: [String] = []
+    if state == "done" {
+        let screen = agentField(json, "screen")
+        lines.append(screen.isEmpty ? result : screen)
+        if op == "status", result == "idle", let steps = json["steps"] as? [String], let last = steps.last { lines.append("The last agent task ended with: " + last) }
+    } else {
+        let error = agentField(json, "error"), asked = agentField(json, "asked")
+        if !error.isEmpty { lines.append(error) }
+        if !asked.isEmpty { lines.append((state == "waiting" ? "The owner is being asked: " : "The question was: ") + asked) }
+        if lines.isEmpty { lines.append(by.isEmpty ? state : state + " (" + by + ")") }
+    }
+    // screen text must not steer the terminal with escape codes
+    var seen = String.UnicodeScalarView()
+    for c in lines.joined(separator: "\n").unicodeScalars where c == "\n" || c == "\t" || c.properties.generalCategory != .control { seen.append(c) }
+    return String(seen)
+}
+
 /// `args` start with the word: do, screen, status, stop or mcp.
+@_optimize(none)
 func agentClient(_ args: [String], home: AgentHome = AgentHome()) -> Never {
     signal(SIGPIPE, SIG_IGN)
     let op = args.first ?? ""
@@ -227,17 +254,10 @@ func agentClient(_ args: [String], home: AgentHome = AgentHome()) -> Never {
     if json {
         print(reply.line)
     } else {
-        let done = reply.state == "done"
-        let asked = reply["asked"].map { (reply.state == "waiting" ? "The owner is being asked: " : "The question was: ") + $0 }
-        let parts = done ? [reply["screen"] ?? reply["result"]] : [reply["error"], asked]
-        var text = parts.compactMap { $0 }.joined(separator: "\n")
-        if text.isEmpty && !done { text = reply.state + (reply["by"].map { " (\($0))" } ?? "") }
-        if op == "status", done, reply["result"] == "idle", let last = (reply.json["steps"] as? [String])?.last { text += "\nThe last agent task ended with: " + last }
-        // screen text must not steer the terminal with escape codes
-        text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || $0.properties.generalCategory != .control }))
+        let done = reply.state == "done", text = agentText(op, reply.json)
         if !text.isEmpty { fputs(text + "\n", done ? stdout : stderr) }
         if op == "screen", done, reply.json["untrusted"] as? Bool != false { fputs(agentUntrusted + "\n", stderr) }
-        if let next = agentNext(op, reply.state, reply["result"]) { fputs(next + "\n", stderr) }
+        if let next = agentNext(op, reply.state, agentField(reply.json, "result")) { fputs(next + "\n", stderr) }
     }
     exit(agentExits[reply.state] ?? 1)
 }
