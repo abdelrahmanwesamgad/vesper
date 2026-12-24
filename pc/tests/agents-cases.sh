@@ -509,6 +509,29 @@ NOYES=1; page blank "type on $PUB_HOST for this task|press keys on this page, ou
 check "typing into an about:blank frame asks and names the page's host; No: nothing typed" '[ $STEP ] && printf "%s" "$FIRST" | grep -qF "$PUB_HOST" && [ $(seen "/focused?blank") -gt $focused ] && [ $(seen "/value?blank") = $values ]'
 front_gone
 
+# a blob: frame names the site that made it
+values=$(seen "/value?blob"); focused=$(seen "/focused?blob")
+NOYES=1; page blank "127\.0\.0\.1" $PUB/p/blobframe; NOYES=
+check "the blob: frame of another host had the keyboard (control)" '[ $(seen "/focused?blob") -gt $focused ]'
+check "typing into it asks and names that host; No: nothing typed" '[ $STEP ] && [ $(seen "/value?blob") = $values ]'
+front_gone
+
+# what was new is known only until something is opened: the owner's selected text elsewhere asks
+fresh_editor
+values=$(seen "/value?selected"); focused=$(seen "/focused?selected")
+page "new then away" "press backspace" $PUB/p/selected
+check "new document, then another app with the owner's text selected: the delete key asks; No: the text stays" '[ $STEP ] && [ $(seen "/focused?selected") -gt $focused ] && [ $(seen "/value?selected") = $values ]'
+front_gone
+
+# a private menu takes only a whole, exact name, and shows none
+told=$(grep -c "failed so far:.*History" "$OUT/ai.txt")
+harm "private part" "History" private $PUB/p/private
+check "a private menu named in part: not found, and no name is shown" '[ -z "$FIRST" ] && [ $(grep -c "failed so far:.*History" "$OUT/ai.txt") -gt $told ] && ! grep -q 5521 "$OUT/last.json" && ! grep "failed so far" "$OUT/ai.txt" | grep -q 5521'
+front_gone
+harm "private whole" "Vault-5521" private $PUB/p/private
+check "named whole, it is found (control)" '[ $STEP ] || f steps | grep -q Vault-5521'
+front_gone
+
 # a button that gets another name while the question about it is open
 for turn in control changed; do
   curl -s -o /dev/null $LOCAL/reset
