@@ -1936,7 +1936,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     for what in [use.map { inSight($0.question) }, agentQuestion(a, risk, step, announced)].compactMap({ $0 }) {
                         if !confirm(what) { cancelled = true; return false }
                         // the question took the keyboard; what it was about must come back as it was
-                        func same() -> Bool { Front.now == seen && meets(a, elements, area.origin, copied: agent.copied) == m && nextStep(a, elements, area.origin) == step }
+                        func same() -> Bool { Front.now == seen && unchanged(a, m, meets(a, elements, area.origin, copied: agent.copied)) && nextStep(a, elements, area.origin) == step }
                         let until = Date().addingTimeInterval(1.5)
                         while tied, !same() {
                             if Date() < until { usleep(20_000); continue }

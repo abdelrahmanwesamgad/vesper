@@ -54,7 +54,7 @@ struct Meets: Equatable {
     var other: String?
     /// An Open, Save or Print dialog, or any window that is not plainly an ordinary one.
     var dialog = false
-    /// The address of the page in a browser.
+    /// The address of the page in a browser; nil: it could not be read. An empty tab has one, about:blank for example.
     var page: String?
     /// What is clicked, or has the keyboard: is it in the page, its role, and where it leads if it is a link.
     var inPage = false, role = "", link: String?
@@ -77,11 +77,23 @@ func appPath(_ name: String) -> String? { NSWorkspace.shared.fullPath(forApplica
 
 private func pid(_ e: AXUIElement) -> pid_t { var p: pid_t = 0; AXUIElementGetPid(e, &p); return p }
 private func role(_ e: AXUIElement) -> String { attr(e, kAXRoleAttribute) as? String ?? "" }
-/// e and what it sits in, up to its window.
+/// e and what it sits in, up to its window. The limit is only there for a circle: insidePage() takes a chain without its end as unknown.
 private func upwards(_ e: AXUIElement) -> [AXUIElement] {
     var all = [e]
-    while all.count < 60, role(all.last!) != kAXWindowRole, let p = attr(all.last!, kAXParentAttribute) { all.append(p as! AXUIElement) }
+    while all.count < 1000, role(all.last!) != kAXWindowRole, let p = attr(all.last!, kAXParentAttribute) { all.append(p as! AXUIElement) }
     return all
+}
+/// From the roles of upwards(): the outermost page around it. A chain that does not end at a window may have left one out: in a page, but no telling which.
+func insidePage(_ roles: [String]) -> (inPage: Bool, area: Int?) {
+    let whole = roles.last == kAXWindowRole, area = roles.lastIndex(of: "AXWebArea")
+    return (area != nil || !whole, whole ? area : nil)
+}
+private func pageAddress(_ area: AXUIElement) -> String? {
+    for _ in 0..<4 { // a busy browser misses one now and then
+        if let url = (attr(area, "AXURL") as? URL)?.absoluteString ?? attr(area, "AXURL") as? String, !url.isEmpty { return url }
+        usleep(50_000)
+    }
+    return nil
 }
 private func under(_ p: CGPoint) -> AXUIElement? {
     var e: AXUIElement?
@@ -139,15 +151,25 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, copied: Int?) 
     m.focus = focus()
     m.ownCopy = copied == NSPasteboard.general.changeCount
     if a.kind == "menu" { m.item = findMenu(a.text).item.flatMap(shortcut) }
+    if m.browser { m.page = webPage(m.pid).flatMap { $0.url.isEmpty ? nil : $0.url } }
     if let e {
-        let up = upwards(e)
+        let up = upwards(e), at = insidePage(up.map(role))
         m.role = role(e)
-        m.inPage = up.contains { role($0) == "AXWebArea" }
+        m.inPage = m.browser ? at.inPage : at.area != nil
+        if m.browser, at.inPage { m.page = at.area.flatMap { pageAddress(up[$0]) } } // the page that gets the step, not the first one found
         m.link = up.prefix(7).first { role($0) == "AXLink" }.flatMap { attr($0, "AXURL") as? URL }?.absoluteString
         if a.kind == "key", m.focus.writing, !inPassword() { m.value = attr(e, kAXValueAttribute) as? String }
     }
-    if m.browser { m.page = webPage(m.pid)?.url }
     return m
+}
+/// A click on the browser's own controls, or typing in its address bar: the page has no part in it.
+func besidePage(_ a: Action, _ m: Meets) -> Bool { m.browser && !m.inPage && (a.kind.hasPrefix("click") || (m.focus.writing && ["key", "type"].contains(a.kind))) }
+/// After a yes: is the step still about the same? Beside the page an address that is missed one of the two times does not count;
+/// for every other step it does, because then nothing says that the page is the same.
+func unchanged(_ a: Action, _ before: Meets, _ now: Meets) -> Bool {
+    var now = now
+    if besidePage(a, before), before.page == nil || now.page == nil { now.page = before.page }
+    return now == before
 }
 
 // MARK: - decisions
@@ -182,9 +204,8 @@ func freeMenu(_ step: String) -> Bool {
     return ["Edit", "Format", "View", "Insert", "Window"].contains(names[0]) || (names[0] == "File" && ["New", "Close"].contains { names[1].hasPrefix($0) })
 }
 /// A page of the web, or an empty tab. The browser's own pages hold downloads, settings and tools; a file is no page of the web.
-func freePage(_ address: String?) -> Bool {
-    guard let low = address?.lowercased(), !low.isEmpty else { return true }
-    return low.range(of: "^(https?://|about:(blank|newtab|home|privatebrowsing)$|[a-z]+://(newtab|new-tab-page|new-tab-page-third-party)/?$)", options: .regularExpression) != nil
+func freePage(_ address: String) -> Bool {
+    address.lowercased().range(of: "^(https?://|about:(blank|newtab|home|privatebrowsing)$|[a-z]+://(newtab|new-tab-page|new-tab-page-third-party)/?$)", options: .regularExpression) != nil
 }
 /// This computer or a private network, in every spelling a browser takes. True as well for what is no name of the internet.
 func isLocal(_ host: String) -> Bool {
@@ -239,7 +260,11 @@ func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> String? {
     case "open_url": return m.trust == .each || !a.text.lowercased().hasPrefix("http") || !plainAddress(a.text) ? "open \(a.text.prefix(300))" : nil
     default: if !actsOnWindow(a) { return nil }
     }
-    if m.trust == .each || m.other != nil || m.dialog || !freePage(m.page) { return asks }
+    if m.trust == .each || m.other != nil || m.dialog { return asks }
+    if m.browser {
+        // without an address only the browser's own controls are left to the rules below: Return looks at all that is in the address bar
+        if !(m.page.map(freePage) ?? besidePage(a, m)) { return asks }
+    }
     if ["window", "scroll"].contains(a.kind) { return nil }
     if m.focus.label.lowercased().contains("terminal"), ["key", "type"].contains(a.kind) { return asks }
     let finder = m.id.lowercased() == "com.apple.finder", clicks = a.kind.hasPrefix("click")
@@ -290,7 +315,7 @@ func agentRulesSelftest() {
     func at(_ app: String, _ focus: Focus = Focus(role: "AXTextArea"), _ change: (inout Meets) -> Void = { _ in }) -> Meets {
         let known = ["TextEdit": ("com.apple.TextEdit", mac), "Notes": ("com.apple.Notes", mac), "Code": ("com.microsoft.VSCode", apps), "Xcode": ("com.apple.dt.Xcode", apps), "Google Chrome": ("com.google.Chrome", apps), "Safari": ("com.apple.Safari", apps), "Terminal": ("com.apple.Terminal", mac + "Utilities/"),
                      "Finder": ("com.apple.finder", "/System/Library/CoreServices/"), "WhatsApp": ("net.whatsapp.WhatsApp", apps), "System Settings": ("com.apple.systempreferences", mac), "Claude": ("com.anthropic.claudefordesktop", apps)][app]!
-        var m = Meets(app: app, id: known.0, path: known.1 + app + ".app", inPage: true, role: focus.role, focus: focus)
+        var m = Meets(app: app, id: known.0, path: known.1 + app + ".app", page: "https://a.example", inPage: true, role: focus.role, focus: focus)
         change(&m)
         return m
     }
@@ -338,6 +363,24 @@ func agentRulesSelftest() {
     precondition(!asks("click", "", bar) && !asks("click", "", at("Google Chrome") { $0.role = "AXButton" }) && !asks("click", "", at("Safari") { $0.page = "https://a.example/x" }))
     for page in ["chrome://downloads/", "chrome://settings", "devtools://x", "file:///x/x.html", "view-source:https://a.example", "about:debugging", "data:text/html,x", "chrome-extension://x/y"] { precondition(asks("click", "", at("Google Chrome") { $0.page = page }), page) }
     for page in ["about:blank", "chrome://newtab/", "chrome://new-tab-page/", "https://a.example"] { precondition(!asks("key", "cmd+l", at("Google Chrome") { $0.page = page }), page) }
+    // a page whose address cannot be read is not an empty tab
+    let steps = [("click", ""), ("click_xy", ""), ("key", "tab"), ("key", "return"), ("type", "x"), ("scroll", "down"), ("window", "left"), ("menu", "")]
+    for page in [nil, ""] { for (kind, text) in steps { precondition(asks(kind, text, at("Google Chrome") { $0.page = page }, kind == "menu" ? "choose Edit > Copy" : nil), kind + text) } }
+    for (kind, text) in steps { precondition(!asks(kind, text, at("Google Chrome") { $0.page = "about:blank" }, kind == "menu" ? "choose Edit > Copy" : nil), kind + text) }
+    let blind = { (value: String?) in at("Google Chrome", field) { ($0.inPage, $0.page, $0.value) = (false, nil, value) } }
+    precondition(!asks("click", "", blind(nil)) && !asks("type", "example.com", blind(nil)) && !asks("key", "cmd+a", blind(nil)) && !asks("key", "return", blind("example.com")) && asks("key", "return", blind("javascript:x()")) && asks("key", "return", blind(nil)))
+    precondition(asks("scroll", "down", blind(nil)) && asks("window", "left", blind(nil)) && asks("menu", "", blind(nil), "choose Edit > Copy") && asks("key", "tab", at("Safari", Focus()) { ($0.inPage, $0.page) = (false, nil) }) && asks("type", "x", at("Google Chrome", field) { ($0.inPage, $0.page) = (false, "chrome://settings") }))
+    // which page it sits in; a chain that was cut off does not make a radio button of a page one of the browser's tabs
+    let deep = Array(repeating: "AXGroup", count: 200)
+    precondition(insidePage(["AXRadioButton", "AXWebArea", "AXGroup", "AXWebArea", "AXGroup", "AXWindow"]) == (true, 3) && insidePage(["AXRadioButton"] + deep + ["AXWebArea", "AXWindow"]) == (true, 201) && insidePage(["AXRadioButton", "AXTabGroup", "AXWindow"]) == (false, nil))
+    precondition(insidePage(["AXRadioButton"] + deep) == (true, nil) && insidePage(["AXTextField", "AXWebArea", "AXGroup"]) == (true, nil) && insidePage([]) == (true, nil))
+    // the page while the question was open
+    let there = at("Google Chrome")
+    func with(_ m: Meets, _ page: String?, _ value: String? = nil) -> Meets { var m = m; (m.page, m.value) = (page, value); return m }
+    let press = act("click", ""), enter = act("key", "return")
+    precondition(unchanged(press, there, there) && !unchanged(press, there, with(there, "https://b.example")) && !unchanged(press, there, with(there, nil)) && !unchanged(press, with(there, nil), there))
+    precondition(unchanged(enter, bar, with(bar, nil)) && unchanged(enter, with(bar, nil), bar) && !unchanged(enter, bar, with(bar, "https://b.example")) && !unchanged(enter, bar, with(bar, nil, "javascript:x()")))
+    precondition(!unchanged(act("menu", ""), bar, with(bar, nil)) && !unchanged(act("scroll", "down"), bar, with(bar, nil)))
     for link in ["zoommtg://x", "file:///etc/hosts", "http://localhost/x", "javascript:x()", "shortcuts://run"] { precondition(asks("click", "", at("Safari") { $0.link = link }) && asks("key", "return", at("Safari", Focus(role: "AXLink")) { $0.link = link }), link) }
     precondition(!asks("click", "", at("Safari") { $0.link = "https://a.example/x" }))
     // this computer and private networks
