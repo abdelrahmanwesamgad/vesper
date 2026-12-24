@@ -242,6 +242,31 @@ fn risky_menu_re() -> &'static Regex {
     })
 }
 
+/// The same in the other languages, in the words that menus use. Left out because they are harmless as often: "Rétablir" is Redo, "Geri Dön" is
+/// Go back, "Herstel" is Undo, "Przywróć" is Redo, "Обновить" and "Aktualisieren" are Refresh.
+fn risky_menu_abroad_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        let pattern = [
+            r"teilen|freigeben|auto(matisch|\.) ausfüllen|auswerfen|sofort beenden|dienste|skripte?|skripts|installieren|updates?|softwareupdate|neu starten|neustart|herunterfahren|ausschalten|brennen|importieren|aufnehmen|aufzeichnen|diktat|diktieren|streamen|immer öffnen mit|mit server verbinden|alle schließen|letzten version",
+            r"partager|remplissage automatique|éjecter|forcer à quitter|services|installer|mettre à jour|mises? à jour|redémarrer|éteindre|arrêter l['’]ordinateur|graver|importer|enregistrer (l['’](audio|écran)|le son|la vidéo)|enregistrement (audio|vidéo|de l['’]écran)|dictée|caster|toujours ouvrir avec|se connecter au serveur|tout fermer|fermer tout|revenir à la version",
+            r"compartir|autorrelleno|autorrellenar|expulsar|forzar salida|servicios|instalar|actualizaci(ón|ones)|actualizar (ahora|todo|el software)|reiniciar|apagar|grabar|importar|dictado|dictar|enviar pantalla|abrir siempre con|conectar con el servidor|cerrar todo|restaurar|volver a la versión|limpiar",
+            r"compartilhar|partilhar|preenchimento automático|ejetar|forçar encerrar|serviços|atualizaç(ão|ões)|atualizar (agora|tudo)|instalar|importar|reiniciar|apagar|desligar|encerrar o sistema|gravar|ditado|ditar|transmitir|abrir sempre com|conectar ao servidor|fechar (todas|tudo)|reverter|limpar",
+            r"condividi|inserimento automatico|espelli|uscita forzata|servizi|installa|aggiornament[oi]|aggiorna (ora|tutto)|riavvia|spegni|masterizza|importa|registra|dettatura|detta|trasmetti|apri sempre con|connetti al server|chiudi tutt[oei]|svuota",
+            r"поделиться|автозаполнение|извлечь|завершить принудительно|службы|скрипты?|установить|обновлени[ея]|обновить (сейчас|все|ПО)|перезагрузка|перезагрузить (компьютер|систему)|перезапустить|завершени[ея] работы|завершить работу|выключить компьютер|записать|импорт|импортировать|запись (аудио|звука|видео|экрана)|диктовк[аиу]|транслировать|всегда открывать в программе|подключение к серверу|закрыть все|вернуться к сохран[её]нному",
+            r"otomatik doldur(ma)?|çıkar|çıkmaya zorla|servisler|betik(ler)?|(uygulamayı|güncellemeyi|indir ve) yükle|(uygulamayı|programı|yazılımı) kur|kurulum|güncelle(me|meler|meleri)?|yeniden başlat|sistemi kapat|bilgisayarı kapat|diske bas|[iİ]çe aktar|kayıt yap|ses kaydı|ekran kaydı|dikte|yayınla|her zaman birlikte aç|sunucuya bağlan|tümünü kapat",
+            r"deel|delen|vul automatisch in|automatisch invullen|forceer stop|voorzieningen|installeer|installeren|werk bij|bijwerken|software-update|herstart|herstarten|start opnieuw op|opnieuw opstarten|zet uit|(computer|systeem) (afsluiten|uitschakelen)|brand|importeer|importeren|neem .*op|opnemen|dicteerfunctie|dicteren|casten|open altijd met|verbinden met server|sluit alles?|alles sluiten|vorige versie",
+            r"udostępnij|wypełnianie|wysuń|wymuś koniec|usługi|skrypty?|(za)?instaluj|uaktualnij|aktualizuj|uaktualnieni[ae]|aktualizacj[aei]|zamknij system|wyłącz (komputer|system)|nagraj|importuj|importowanie|zarejestruj|dyktowanie|dyktuj|przesyłaj|zawsze otwieraj w|połącz się z serwerem|zamknij wszystkie",
+            r"поширити|автозаповнення|вийняти|примусово завершити|сервіси|скрипти?|інсталювати|встановити|оновлення|оновити (зараз|всі|ПЗ)|перезапустити|перезавантажити комп['’ʼ]ютер|вимкнути комп['’ʼ]ютер|завершити роботу|перезавантаження|записати|запис (звуку|екрана|відео)|імпорт|імпортувати|диктування|транслювати|завжди відкривати|під['’ʼ]єднання до сервера|закрити всі|повернутися до збереженого",
+            r"مشاركة|التعبئة التلقائية|إخراج|فرض (ال)?إنهاء|الخدمات|البرامج النصية|(ال)?تحديثات|تحديث (البرامج|النظام|الآن)|إعادة (ال)?تشغيل|إيقاف التشغيل|استيراد|الإملاء|إملاء|اتصال بالخادم|إغلاق الكل|إعادة لحالة الحفظ",
+        ]
+        .join("|");
+        // "Drucken…" only opens a window, "Drucken" may print at once
+        let at_once = r"drucken|imprimer|imprimir|stampa|печать|напечатать|yazdır|druk af|afdrukken|drukuj|друкувати|друк|طباعة|(تنزيل و)?تثبيت|تسجيل( (ال)?صوت| الشاشة)?";
+        Regex::new(&format!(r"(?i)\b({pattern})\b|\b({at_once})$")).unwrap()
+    })
+}
+
 fn invisible_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"[\p{Cf}\p{Mn}\p{Me}\u{0640}]+").unwrap())
@@ -818,9 +843,10 @@ pub fn step_risk(a: &Action, step: &str, front: &Front, focus: &Focus) -> Option
             let names: Vec<&str> = step.split(" > ").collect();
             let first = names.first().copied().unwrap_or("");
             let rest = if names.len() > 1 { names[1..].join(" > ") } else { String::new() };
-            let risky = is_risky(&rest) || risky_menu_re().is_match(step);
+            let risky = is_risky(&rest) || risky_menu_re().is_match(step) || risky_menu_abroad_re().is_match(step);
             let runs = is_risky_place(front)
-                || matches!(first, "choose Script" | "choose Run" | "choose Product" | "choose Debug" | "choose Shell");
+                || matches!(first, "choose Script" | "choose Run" | "choose Product" | "choose Debug" | "choose Shell"
+                    | "choose Skript" | "choose Betik" | "choose Скрипт" | "choose Skrypt" | "choose Ausführen" | "choose Exécuter" | "choose Ejecutar" | "choose Executar" | "choose Esegui" | "choose Uitvoeren" | "choose Uruchom" | "choose Выполнить" | "choose Запуск" | "choose Çalıştır" | "choose Виконати" | "choose تشغيل");
             if risky || runs { Some(step.to_owned()) } else { None }
         }
         "key" => key_risk(&a.text, front, focus),
@@ -1039,6 +1065,12 @@ mod tests {
             "choose Notepad > Services > Run",
         ] {
             assert!(step_risk(&pick, item, &front("Google Chrome", ""), &Focus::default()).is_some(), "{item}");
+        }
+        for item in ["Datei > Teilen > Mail", "Fichier > Partager", "Archivo > Importar…", "Arquivo > Fechar Todas", "File > Stampa", "Файл > Поделиться", "Dosya > İçe Aktar…", "Archief > Deel", "Plik > Udostępnij", "Файл > Імпортувати…", "ملف > مشاركة", "Ausführen > Test", "Datei > Alle schließen", "Aide > Rechercher les mises à jour…", "Справка > Проверить обновления", "Dosya > Yazdır"] {
+            assert!(step_risk(&pick, &format!("choose {item}"), &front("LibreOffice", ""), &Focus::default()).is_some(), "{item}");
+        }
+        for item in ["Datei > Drucken…", "Bearbeiten > Kopieren", "Ansicht > Aktualisieren", "Édition > Rétablir", "Edición > Deshacer", "Exibir > Atualizar", "Vista > Ingrandisci", "Вид > Обновить", "Вид > Перезагрузить", "Git > Geri Dön", "Görünüm > Yeniden Yükle", "Wijzig > Herstel", "Edycja > Przywróć", "Вигляд > Оновити", "عرض > تحديث", "Archief > Bewaar"] {
+            assert!(step_risk(&pick, &format!("choose {item}"), &front("LibreOffice", ""), &Focus::default()).is_none(), "{item}");
         }
         assert!(step_risk(&pick, "choose File > Print…", &front("Google Chrome", ""), &Focus::default()).is_none());
         assert!(step_risk(&pick, "choose View > as List", &front("Files", ""), &Focus::default()).is_none());
