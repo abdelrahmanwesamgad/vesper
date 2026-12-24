@@ -140,6 +140,19 @@ const PLAIN_SETTINGS_ABROAD: &[&str] = &[
     "система", "дисплей", "звук", "уведомления", "персонализация", "цвета", "фон", "клавиатура", "мышь", // Russian
     "sistem", "ses", "bildirimler", "kişiselleştirme", "renkler", "arka plan", "klavye", "fare", "pil", // Turkish
     "сповіщення", "персоналізація", "кольори", "тло", "клавіатура", "миша", // Ukrainian
+    // and what GNOME 46 and 50 call theirs, from their own translations
+    "الإتاحة", "المظهر", "بلوتوث", "اللون", "الشاشات", "الفأرة و لوحة اللمس", "تعدد المهام", "الشبكة", "التنبيهات", "الطاقة", "الطابعات", "واي فاي", // Arabic
+    "barrierefreiheit", "darstellung", "farbe", "farbverwaltung", "anzeigegeräte", "maus und tastfeld", "netzwerk", "energie", "drucker", "klang", "wlan", // German
+    "accesibilidad", "apariencia", "fondo de escritorio", "gestión de color", "monitores", "ratón y panel táctil", "multitarea", "red", "energía", "impresoras", "inalámbrica", // Spanish
+    "accessibilité", "apparence", "couleur", "gestion des couleurs", "écrans", "souris et pavé tactile", "multi-tâches", "réseau", "énergie", "imprimantes", // French
+    "accessibilità", "aspetto", "colore", "gestione colori", "schermi", "mouse e touchpad", "multi-attività", "rete", "energia", "stampanti", // Italian
+    "toegankelijkheid", "weergave", "kleur", "kleurbeheer", "schermen", "muis en touchpad", "multitasken", "netwerk", "notificaties", // Dutch
+    "ułatwienia dostępu", "wygląd", "kolor", "zarządzanie kolorami", "ekrany", "mysz i panel dotykowy", "wielozadaniowość", "sieć", "zasilanie", "drukarki", // Polish
+    "acessibilidade", "aparência", "fundo do ecrã", "cor", "gestão de cor", "ecrãs", "rato e painel tátil", "multitarefa", "rede", "impressoras", // Portuguese
+    "plano de fundo", "gerenciamento de cor", "multitarefas", // Brazil
+    "специальные возможности", "внешний вид", "цвет", "управление цветом", "настройка экранов", "мышь и сенсорная панель", "многозадачность", "сеть", "питание", "принтеры", // Russian
+    "erişilebilirlik", "görünüm", "renk", "renk yönetimi", "ekranlar", "fare ve dokunmatik yüzey", "çoklu görev", "ağ", "güç", "yazıcılar", "kablosuz", // Turkish
+    "доступність", "вигляд", "колір", "керування кольорами", "дисплеї", "миша та сенсорний пристрій", "багатозадачність", "мережа", "живлення", "принтери", // Ukrainian
 ];
 
 /// Settings pages that cannot grant permissions, change accounts/security, reset or install updates.
@@ -187,6 +200,7 @@ const PLAIN_SETTINGS: &[&str] = &[
     "printers & scanners",
     "color",
     "colors",
+    "color management",
 ];
 
 const GUARDED_SETTINGS_WORDS: &[&str] = &[
@@ -597,7 +611,7 @@ pub fn guards_privacy(app: &str, window: &str) -> bool {
     if raw.is_empty() {
         return true;
     }
-    let low = raw.to_lowercase();
+    let low = raw.to_lowercase().replace('\u{ad}', ""); // GNOME hides hyphens in long French names
     let mut page = low.as_str();
     for sep in [" — ", " – ", " - "] {
         if let Some((a, b)) = page.split_once(sep) {
@@ -1005,6 +1019,12 @@ mod tests {
         }
         assert!(guards_privacy("Settings", "Settings") && guards_privacy("System Settings", "System Settings"));
         assert!(guards_privacy("Settings", "Einstellungen"));
+        for page in ["Anzeigegeräte", "الشاشات", "\u{c9}c\u{ad}rans", "Sou\u{ad}ris et pavé tac\u{ad}tile", "Настройка экранов", "Color Management"] {
+            assert!(!guards_privacy("Settings", page), "{page}");
+        }
+        for page in ["Benutzer", "Online-Konten", "Datenschutz und Sicherheit", "حسابات الإنترنت", "Utilisateurs", "Vie privée et sécurité", "Пользователи", "Kullanıcılar", "Freigabe"] {
+            assert!(guards_privacy("Settings", page), "{page}");
+        }
         assert!(is_risky_place(&Front { app: "File Explorer".into(), window: "Ausführen".into(), ..Default::default() }));
         assert!(guards_privacy("Settings", "Privacy & Security"));
         assert!(guards_privacy("Settings", "Accounts"));
