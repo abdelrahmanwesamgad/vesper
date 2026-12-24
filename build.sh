@@ -1,6 +1,7 @@
 #!/bin/sh
 # builds Vesper.app, runs the self-check, installs it
 # --no-install: stop before installing; --install: only install what was built, and open it (both used by the automatic update)
+# --trial: trial/Vesper.app for the tests, which takes commands from the terminal without the switch for agents; never installed
 set -e
 cd "$(dirname "$0")"
 install() { # the app that runs lives in /Applications
@@ -9,6 +10,17 @@ install() { # the app that runs lives in /Applications
   for _ in $(seq 1 30); do pgrep -a -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null || break; sleep 0.1; done # else a quick open fails
   ditto Vesper.app /Applications/Vesper.app
   rm -rf Vesper.app   # one copy only, so permissions and Spotlight point at the right one
+  # the `vesper` command for scripts and AI agents. Not a link: any other word would start a second Vesper. A vesper that is not ours stays.
+  local c="$HOME/.local/bin/vesper"
+  if [ -d "$HOME/.local/bin" ] && { [ ! -e "$c" ] && [ ! -L "$c" ] || grep -qs '^# added by Vesper' "$c"; }; then
+    cat > "$c" <<'E' && chmod +x "$c" || true
+#!/bin/sh
+# added by Vesper's build.sh
+case "$1" in do|screen|status|stop|mcp) exec /Applications/Vesper.app/Contents/MacOS/Vesper "$@" ;; esac
+echo 'usage: vesper do "text" | screen | status | stop | mcp' >&2
+exit 2
+E
+  fi
 }
 if [ "$1" = --install ]; then
   ./Vesper.app/Contents/MacOS/Vesper --selftest
@@ -35,7 +47,8 @@ C=$(git rev-parse HEAD 2>/dev/null || true)
 [ -n "$C" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && /usr/libexec/PlistBuddy -c "Add :VesperCommit string $C" Vesper.app/Contents/Info.plist
 mkdir -p Vesper.app/Contents/Resources
 rm -rf Vesper.app/Contents/Resources/texts && cp -R texts Vesper.app/Contents/Resources/
-swiftc -O -swift-version 5 Vesper.swift AI.swift Hearing.swift Settings.swift Avatar.swift Texts.swift -parse-as-library -o Vesper.app/Contents/MacOS/Vesper
+TRIAL=; [ "$1" != --trial ] || TRIAL=-DTRIAL
+swiftc -O -swift-version 5 Vesper.swift AI.swift Hearing.swift Settings.swift Avatar.swift Texts.swift Agents.swift AgentRules.swift Client.swift Mcp.swift -parse-as-library $TRIAL -o Vesper.app/Contents/MacOS/Vesper
 # the icon is drawn by the app itself
 I=$(mktemp -d)/icon.iconset; mkdir -p "$I"
 ./Vesper.app/Contents/MacOS/Vesper --icon "$I/big.png"
@@ -47,6 +60,8 @@ mv "$I/big.png" "$I/../big.png"
 iconutil -c icns "$I" -o Vesper.app/Contents/Resources/icon.icns
 # a real identity keeps the granted permissions across rebuilds; ad-hoc (-) loses them
 ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
+[ -z "$TRIAL" ] || ID=- # it must not have the permissions of the real one
 codesign --force --sign "${ID:--}" Vesper.app
 ./Vesper.app/Contents/MacOS/Vesper --selftest
+if [ -n "$TRIAL" ]; then rm -rf trial; mkdir trial; mv Vesper.app trial/; exit; fi
 [ "$1" = --no-install ] || install
