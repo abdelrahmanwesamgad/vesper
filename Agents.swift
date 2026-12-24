@@ -27,8 +27,11 @@ final class Agents {
         func end(_ why: String) { sync { if ending == nil, !cancel.isSet { ending = why } }; cancel.cancel() }
         /// The caller hung up, or somebody said stop. With a question open that counts as a No: else it could ask until a yes slips through.
         func withdraw() { sync { if ending == nil, !cancel.isSet { (ending, no) = since == nil ? ("stopped", no) : ("refused", true) } }; cancel.cancel() }
+        /// What the next question is for the program, where it differs from the owner's.
+        var asks: String?
         func question(_ what: String, _ ask: () -> Bool) -> Bool {
-            sync { (asked, since) = (what, Date()) }
+            sync { (asked, since) = (asks ?? what, Date()) }
+            asks = nil
             let yes = ask() && !cancel.isSet
             sync { if yes { asked = nil } else if !cancel.isSet { (ending, no) = ("refused", true) }; since = nil }
             return yes
@@ -376,8 +379,9 @@ func outward(_ why: String) -> String {
     return reasons.first { why.contains($0.0) }?.1 ?? (why.contains("“") ? "it was not possible" : why)
 }
 /// What a done step says to the one who asked for it.
-func stepNote(_ a: Action, _ r: (ok: Bool, note: String), agent: Bool) -> String {
+func stepNote(_ a: Action, _ r: (ok: Bool, note: String), agent: Bool, told: String) -> String {
     if !agent { return r.note }
+    if r.ok, a.kind == "menu" { return told.replacingOccurrences(of: "^choose", with: "chose", options: .regularExpression) }
     return !r.ok ? outward(r.note) : a.kind == "type" ? "typed \(a.text.count) characters" : r.note
 }
 /// The answer after the second failure.
@@ -390,6 +394,10 @@ func agentQuestion(_ a: Action, _ risk: String?, _ step: String, _ announced: St
     return String(what.prefix(400)) + (["type", "open_url"].contains(a.kind) && a.text.count > 200 || what.count > 400 ? "\n\nThis is only the start of it: \(max(a.text.count, what.count)) characters" : "")
         + (place.isEmpty ? "" : "\n\n" + inSight(place).prefix(200))
         + (said.isEmpty ? "" : "\n\nThe AI says: “\(said.prefix(150))”")
+}
+/// The question for the owner, and the same for the program that asked, with the step as it is told.
+func agentQuestions(_ a: Action, _ risk: String?, _ step: String, _ told: String, _ announced: String?, _ place: String) -> (String, String)? {
+    agentQuestion(a, risk, step, announced, place).map { ($0, agentQuestion(a, risk?.replacingOccurrences(of: step, with: told), told, announced, place)!) }
 }
 func screenForAgents() -> (text: String?, why: String) {
     if !AXIsProcessTrusted() { return (nil, noAccess) }
@@ -583,8 +591,8 @@ func agentsSelftest() {
     for name in ["PRIVATE", "PRIVATE” PRIVATE", "“PRIVATE", "a covers PRIVATE; there is: PRIVATE"] {
         for why in ["nothing typed: the keyboard is on the Button “\(name)”, not in a text field", "no “x” in \(name); there is: \(name), \(name)", "“\(name)” is a menu with: \(name)", "“\(name)” is greyed out now", "could not choose \(name)", "chose \(name), but the app has not answered yet: it may have opened a dialog, look at SCREEN before going on", "could not click \(name)", "could not select \(name)", "“\(name)” covers \(name)", "something new with “\(name)”"] {
             let press = Action(kind: "click", target: 0, text: "", x: 0, y: 0)
-            for said in [stepNote(press, (false, why), agent: true), givenUp(why, agent: true)] { precondition(!said.isEmpty && !said.contains("PRIVATE"), "\(why): \(said)") }
-            precondition(stepNote(press, (false, why), agent: false) == why && !givenUp(why, agent: false).contains("; there is:"))
+            for said in [stepNote(press, (false, why), agent: true, told: ""), givenUp(why, agent: true)] { precondition(!said.isEmpty && !said.contains("PRIVATE"), "\(why): \(said)") }
+            precondition(stepNote(press, (false, why), agent: false, told: "") == why && !givenUp(why, agent: false).contains("; there is:"))
         }
     }
     precondition(outward(anotherWindow) == anotherWindow && outward("“x” is greyed out now") == "that menu item is greyed out now")
