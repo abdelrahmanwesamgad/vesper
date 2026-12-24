@@ -691,8 +691,11 @@ fn popups(of: isize) -> Vec<isize> {
     let pid = pid_of(of);
     top_windows()
         .into_iter()
-        .filter(|&h| h != of && pid_of(h) == pid && matches!(class_of(h).as_str(), "#32768" | "Xaml_WindowedPopupClass" | "Chrome_WidgetWin_2"))
+        .filter(|&h| h != of && pid_of(h) == pid && popup_class(h))
         .collect()
+}
+fn popup_class(h: isize) -> bool {
+    matches!(class_of(h).as_str(), "#32768" | "Xaml_WindowedPopupClass" | "Chrome_WidgetWin_2")
 }
 
 /// Under 0.3 s for an ordinary window; what is not read by then is left out.
@@ -1816,17 +1819,80 @@ pub fn menu_open() -> Option<bool> {
     if told.is_ok() && [GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE].into_iter().any(|mode| g.flags.contains(mode)) {
         return Some(true);
     }
-    // every other kind draws them in a small window of its own: WinUI, WPF, the browsers
-    let (h, apps) = (foreground(), app_windows());
-    let small: Vec<isize> = top_windows().into_iter().filter(|w| *w != h && pid_of(*w) == pid_of(h) && !apps.contains(w)).collect();
-    if small.is_empty() {
-        return Some(false);
-    }
-    let found = ask(Duration::from_millis(700), move |uia| {
-        let menu = of_kind(uia, UIA_MenuControlTypeId)?;
-        Some(small.into_iter().any(|w| unsafe { uia.ElementFromHandle(hwnd(w)).and_then(|e| e.FindFirst(TreeScope_Subtree, &menu)) }.is_ok()))
+    let h = foreground();
+    // every other kind draws them in a window of its own, whose owner is the app's or the front one, or inside the front window.
+    // The frame of a Store app belongs to another program than what is in it.
+    let mut pids = vec![pid_of(h)];
+    pids.extend(child_windows(h).into_iter().filter(|&c| class_of(c) == CORE).map(pid_of));
+    let apps = app_windows();
+    let small = top_windows().into_iter().filter(|&w| {
+        let owned = unsafe { GetAncestor(hwnd(w), GA_ROOTOWNER) }.0 as isize == h;
+        w != h && (owned || (pids.contains(&pid_of(w)) && (popup_class(w) || !apps.contains(&w))))
+    });
+    let windows: Vec<(isize, bool)> = small.map(|w| (w, true)).chain([(h, false)]).collect();
+    let found = ask(Duration::from_millis(900), move |uia| {
+        let end = Instant::now() + Duration::from_millis(600);
+        let request = request(uia, TreeScope(TreeScope_Element.0 | TreeScope_Children.0)).ok()?;
+        unsafe { request.AddProperty(UIA_ExpandCollapseExpandCollapseStatePropertyId) }.ok()?;
+        let mut read = true;
+        for (w, small) in windows {
+            match shows_menu(uia, &request, w, small, end) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                // one that has just closed is no menu any more
+                None => read &= small && !unsafe { IsWindowVisible(hwnd(w)) }.as_bool(),
+            }
+        }
+        read.then_some(false)
     });
     Some(found.flatten().unwrap_or(true))
+}
+/// Whether there is an open menu in this window, `small` for one beside the front window. None: not all of it could be read.
+/// Pages and lists are left out: a page has menus of its own, and both can be endless.
+fn shows_menu(uia: &IUIAutomation, request: &IUIAutomationCacheRequest, window: isize, small: bool, end: Instant) -> Option<bool> {
+    let kind = |e: &IUIAutomationElement| unsafe { e.CachedControlType() }.map(|k| k.0).unwrap_or(0);
+    let is_open = |e: &IUIAutomationElement, parent: i32| {
+        let state = unsafe { e.GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId) }.ok().and_then(|v| i32::try_from(&v).ok());
+        of_open_menu(kind(e), parent, small, state == Some(ExpandCollapseState_Expanded.0))
+    };
+    let root = unsafe { uia.ElementFromHandle(hwnd(window)) }.ok()?;
+    let root = unsafe { root.BuildUpdatedCache(request) }.ok()?;
+    if is_open(&root, 0) {
+        return Some(true);
+    }
+    let mut queue = VecDeque::from([root]);
+    let mut read = true;
+    while let Some(e) = queue.pop_front() {
+        for child in cached_children(&e) {
+            if !small && yes_property(&child, UIA_IsOffscreenPropertyId) {
+                continue;
+            }
+            if is_open(&child, kind(&e)) {
+                return Some(true);
+            }
+            if !matches!(
+                UIA_CONTROLTYPE_ID(kind(&child)),
+                UIA_DocumentControlTypeId | UIA_ListControlTypeId | UIA_TreeControlTypeId | UIA_DataGridControlTypeId | UIA_TableControlTypeId | UIA_TextControlTypeId | UIA_EditControlTypeId | UIA_ImageControlTypeId | UIA_ButtonControlTypeId | UIA_ScrollBarControlTypeId
+            ) {
+                if Instant::now() > end {
+                    return None;
+                }
+                match unsafe { child.BuildUpdatedCache(request) } {
+                    Ok(built) => queue.push_back(built),
+                    Err(_) => read = false,
+                }
+            }
+        }
+    }
+    read.then_some(false)
+}
+/// Whether a control, by its kind and that of what it is in, belongs to an open menu. The entries of a menu bar always show.
+fn of_open_menu(kind: i32, parent: i32, small: bool, expanded: bool) -> bool {
+    match UIA_CONTROLTYPE_ID(kind) {
+        UIA_MenuControlTypeId => true,
+        UIA_MenuItemControlTypeId => expanded || parent == UIA_MenuItemControlTypeId.0 || (small && parent != UIA_MenuBarControlTypeId.0),
+        _ => false,
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -2439,6 +2505,18 @@ mod tests {
              3 StaticText \"a.txt\" (50,10)\n4 Link \"Far\" (not visible, scroll to it)"
         );
         assert_eq!((s.elements.len(), s.elements[4].label.as_str()), (5, "Far"));
+    }
+
+    #[test]
+    fn parts_of_an_open_menu() {
+        let (bar, menu, item, group) = (UIA_MenuBarControlTypeId.0, UIA_MenuControlTypeId.0, UIA_MenuItemControlTypeId.0, UIA_GroupControlTypeId.0);
+        for small in [true, false] {
+            // the entries of a bar, one of them open, a menu, and a menu in a menu
+            assert!(!of_open_menu(bar, 0, small, false) && !of_open_menu(item, bar, small, false) && !of_open_menu(group, item, small, true));
+            assert!(of_open_menu(item, bar, small, true) && of_open_menu(menu, group, small, false) && of_open_menu(item, item, small, false));
+        }
+        // items without a menu around them: in a window of their own they are one
+        assert!(of_open_menu(item, group, true, false) && !of_open_menu(item, group, false, false));
     }
 
     #[test]

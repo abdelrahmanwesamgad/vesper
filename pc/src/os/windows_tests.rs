@@ -29,6 +29,73 @@ fn element(screen: &Screen, role: &str, label: &str) -> Element {
     screen.elements.iter().find(|e| e.role == role && e.label.starts_with(label)).unwrap_or_else(|| panic!("no {role} {label}")).clone()
 }
 
+/// The answer and how long it took. If it is not the one that is wanted: the windows that could hold a menu, and what is in them.
+fn menu_is(wanted: bool, when: &str) {
+    let t = Instant::now();
+    let told = menu_open();
+    println!("menu_open {when}: {told:?} in {:?}", t.elapsed());
+    if told == Some(wanted) {
+        return;
+    }
+    let (h, apps) = (foreground(), app_windows());
+    for w in top_windows() {
+        let owner = unsafe { GetAncestor(hwnd(w), GA_ROOTOWNER) }.0 as isize;
+        println!("window {w}{}: {:?} {:?}, process {}, owner {owner}, app window {}, {:?}", if w == h { " in front" } else { "" }, class_of(w), title_of(w), pid_of(w), apps.contains(&w), outer_rect(w));
+        if w == h || owner == h || pid_of(w) == pid_of(h) {
+            let lines = ask(Duration::from_millis(3000), move |uia| {
+                let mut lines = vec![];
+                if let Some(top) = tree(uia, w) {
+                    kinds(&top, 1, &mut lines);
+                }
+                lines
+            });
+            println!("{}", lines.map_or("  no answer".into(), |l| l.join("\n")));
+        }
+    }
+    panic!("menu_open {when}: {told:?}");
+}
+fn kinds(n: &Node, depth: usize, lines: &mut Vec<String>) {
+    lines.push(format!("{}{} {:?}{}", "  ".repeat(depth), n.kind, n.name.chars().take(40).collect::<String>(), if n.offscreen { " offscreen" } else { "" }));
+    for c in &n.children {
+        kinds(c, depth + 1, lines);
+    }
+}
+
+#[test]
+#[ignore]
+fn an_open_menu_is_seen_every_time() {
+    open("Notepad");
+    press("ctrl+a").unwrap();
+    press("delete").unwrap();
+    type_text("some text").unwrap();
+    let screen = read();
+    let part = |found: &dyn Fn(&Element) -> bool| screen.elements.iter().find(|e| found(e)).expect("not in Notepad").clone();
+    let (file, text) = (part(&|e| e.label.starts_with("File") && (e.role == "MenuItem" || e.role == "Button")), part(&|e| e.role == "TextArea"));
+    // as in the test of the whole Notepad: menus that were only looked into
+    println!("{:?}", menu("Edit > Select all", Menu::Find));
+    menu_is(false, "at the start");
+    for n in 1..=10 {
+        for way in ["click", "alt+f", "shift+f10"] {
+            match way {
+                "click" => println!("{:?}", click(&file)),
+                key => press(key).map(|_| ()).unwrap(),
+            }
+            sleep(Duration::from_millis(500));
+            menu_is(true, &format!("{n}, after {way}"));
+            // the classic one stays in its menu bar after the first
+            press("esc").unwrap();
+            sleep(Duration::from_millis(100));
+            press("esc").unwrap();
+            wait(1500, || menu_open() == Some(false));
+            menu_is(false, &format!("{n}, closed after {way}"));
+            println!("{:?}", click(&text));
+        }
+    }
+    press("ctrl+a").unwrap();
+    press("delete").unwrap();
+    press("alt+f4").unwrap();
+}
+
 #[test]
 #[ignore]
 fn apps_open_over_the_panels_of_windows() {
@@ -76,12 +143,12 @@ fn notepad_types_tiles_scrolls_and_is_photographed() {
     }
 
     // a button clicked by its label: the File menu of the new Notepad, or of the classic one
-    assert_eq!(menu_open(), Some(false));
+    menu_is(false, "before the File menu");
     let file = screen.elements.iter().find(|e| e.label.starts_with("File") && (e.role == "MenuItem" || e.role == "Button"));
     println!("{:?}", click(file.expect("no File")));
     sleep(Duration::from_millis(500));
     assert!(read().text.contains("Save"), "the File menu did not open");
-    assert_eq!(menu_open(), Some(true));
+    menu_is(true, "in the File menu");
     press("esc").unwrap();
 
     for how in ["left", "right"] {
