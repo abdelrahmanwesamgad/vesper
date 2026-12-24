@@ -2296,6 +2296,8 @@ mod tests {
         };
         assert_eq!(story(note(), vec![(key("ctrl+n"), same), (t("Plan"), select)]).len(), 0);
         assert_eq!(story(note(), vec![(key("ctrl+n"), same), (t("Plan"), || *lock(&os::SELECTED) = Some("his".into()))]).len(), 1, "no new field");
+        let unknown = || (*lock(&os::HOLDER), *lock(&os::SELECTED)) = (0, Some("his".into()));
+        assert_eq!(story(note(), vec![(key("ctrl+n"), same), (t("Plan"), unknown)]).len(), 1, "nothing tells whether it is new");
         assert_eq!(story(note(), vec![(key("ctrl+n"), same), (key("left"), same), (t("Plan"), select)]).len(), 1, "only the next step");
 
         // 11: closing what it did not open
