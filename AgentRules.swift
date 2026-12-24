@@ -23,7 +23,7 @@ let powerful = ["terminal", "iterm", "warp", "ghostty", "kitty", "alacritty", "w
                 "mysql", "mongodb", "redis", "sqlite", "anthropic", "claude", "openai", "chatgpt", "codex", "cursor", "todesktop", "windsurf", "antigravity", "copilot", "gemini", "perplexity", "ollama", "lmstudio", "lm studio", "grok", "mistral", "deepseek",
                 "teamviewer", "anydesk", "rustdesk", "screensharing", "screencontinuity", "remotedesktop", "remote desktop", "microsoft.rdc", "vnc", "parsec", "nomachine", "parallels", "virtualbox", "vmware", "docker", "cyberduck", "filezilla", "transmit",
                 "forklift", "path finder", "commander", "wallet", "exodus", "binance", "coinbase", "metamask", "ledger", "trezor", "electrum", "monero", "bitcoin", "ethereum", "unstoppable", "etcher", "imager", "ventoy", "diskmaker",
-                "mamp", "xampp", "orbstack", "podman", "rancher", "kiro", "trae", "voideditor", "positron", "mathematica", "wolfram", "matlab", "devin", "postman", "gitkraken", "karabiner", "streamdeck", "stream deck", "com.apple.appstore"]
+                "mamp", "xampp", "orbstack", "podman", "rancher", "kiro", "trae", "voideditor", "positron", "mathematica", "wolfram", "matlab", "devin", "postman", "gitkraken", "waveterm", "contour", "cool-retro-term", "black box", "blackbox", "karabiner", "streamdeck", "stream deck", "com.apple.appstore"]
 /// Stands for the path of a file in the window that could not be read.
 let unreadable = "?"
 
@@ -36,7 +36,7 @@ func howFar(_ id: String, _ path: String, _ name: String, document: String? = ni
     // TextEdit saves by itself what is typed: a file that was open already, ~/.zshrc for example, is not a new note
     if freeApps.contains(low), apple { return low == "com.apple.textedit" && document == unreadable ? .each : low == "com.apple.textedit" && document != nil ? .once : .free }
     if isBrowser(low) { return aiBrowserIDs.contains(low) || aiBrowserIDs.contains { low.hasPrefix($0 + ".") } ? .each : .free }
-    return powerful.contains { low.contains($0) || name.lowercased().contains($0) } || named(name, terminals + ["utm", "zed", "void", "nova", "atom", "vim", "apps"]) ? .each : .once
+    return powerful.contains { low.contains($0) || name.lowercased().contains($0) } || named(name, terminals + ["utm", "zed", "void", "nova", "atom", "vim", "apps", "wave", "st", "rio"]) ? .each : .once
 }
 
 // MARK: - what a step meets
@@ -48,8 +48,8 @@ struct Front: Equatable {
     static var now: Front { let pid = keyboardPid(); return Front(pid: pid, window: attr(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute).map { $0 as! AXUIElement }) }
 }
 /// Goes along into an agent's step, so that it reaches what was checked. still: is it all as it was, also what is at that point, and has nobody pressed Stop?
-/// wrote: gets every letter that is really typed.
-struct Bound { var path: String?; var wrote: (Character) -> Void = { _ in }; let still: (CGPoint?) -> Bool }
+/// menu: the item that was judged, by its real path and its shortcut. wrote: gets every letter that is really typed.
+struct Bound { var path: String?; var menu: (step: String, key: String?)?; var wrote: (Character) -> Void = { _ in }; let still: (CGPoint?) -> Bool }
 let anotherWindow = "Another window came to the front"
 
 struct Meets: Equatable {
@@ -87,13 +87,19 @@ struct Meets: Equatable {
     var trust: Trust { howFar(id, path, app, document: document) }
     var textEdit: Bool { id.lowercased() == "com.apple.textedit" }
     /// The app and the site, as Vesper read them, for the question.
-    var place: String { (other ?? app) + (site.isEmpty ? "" : " · " + site) }
+    var place: String { (other ?? app).prefix(40) + (site.isEmpty ? "" : " · " + site) }
     /// The host of the page, and beside it that of the frame if it is another.
-    var site: String {
-        let hosts = [page, frame].compactMap { $0 }.map { URL(string: $0)?.host?.lowercased() ?? String($0.prefix(60)) }
-        return hosts.count == 2 && hosts[0] == hosts[1] ? hosts[0] : hosts.joined(separator: " · ")
+    var hosts: [String] {
+        let all = [page, frame].compactMap { $0 }.map { URL(string: $0)?.host?.lowercased() ?? String($0.prefix(60)) }
+        return all.count == 2 && all[0] == all[1] ? [all[0]] : all
     }
+    var site: String { hosts.map(endOf).joined(separator: " · ") }
 }
+
+/// The end of a host says whose it is: a long one loses its start.
+func endOf(_ host: String) -> String { host.count > 70 ? "…" + host.suffix(69) : host }
+/// An address for a question. Whom a long one belongs to can stand far behind: https://a.example…@b.example
+func shownAddress(_ address: String) -> String { (address.count > 300 ? (URLComponents(string: address)?.host).map { endOf($0) + ": " } ?? "" : "") + address.prefix(300) }
 
 /// What does something in a window. Opening, drawing, waiting and reading do not.
 func actsOnWindow(_ a: Action) -> Bool { touchesWindow(a) && !(a.kind == "key" && (muteWord(a.text) != nil || mediaKey(a.text) != nil)) || ["window", "scroll"].contains(a.kind) }
@@ -103,17 +109,23 @@ func appPath(_ name: String) -> String? { NSWorkspace.shared.fullPath(forApplica
 
 private func pid(_ e: AXUIElement) -> pid_t { var p: pid_t = 0; AXUIElementGetPid(e, &p); return p }
 private func role(_ e: AXUIElement) -> String { attr(e, kAXRoleAttribute) as? String ?? "" }
-/// e and what it sits in, up to its window. The limit is only there for a circle: insidePage() takes a chain without its end as unknown.
+/// e and what it sits in, up to the app: a page can have windows of its own in it, its dialogs. The limit is only there for a circle.
 private func upwards(_ e: AXUIElement) -> [AXUIElement] {
     var all = [e]
-    while all.count < 1000, role(all.last!) != kAXWindowRole, let p = attr(all.last!, kAXParentAttribute) { all.append(p as! AXUIElement) }
+    while all.count < 1000, role(all.last!) != kAXApplicationRole, let p = attr(all.last!, kAXParentAttribute) { all.append(p as! AXUIElement) }
     return all
 }
-/// From the roles of upwards(): the outermost page around it. A chain that does not end at a window may have left one out: in a page, but no telling which.
+/// From the roles of upwards(): the outermost page around it. A chain that does not end at a window of the app may have left one out: in a page, but no telling which.
 func insidePage(_ roles: [String]) -> (inPage: Bool, area: Int?) {
-    let whole = roles.last == kAXWindowRole, area = roles.lastIndex(of: "AXWebArea")
+    let whole = roles.suffix(2) == [kAXWindowRole, kAXApplicationRole], area = roles.lastIndex(of: "AXWebArea")
     return (area != nil || !whole, whole ? area : nil)
 }
+/// From the addresses of the pages around a part, the inner ones first: that of its frame, nil if it is in none. One without a host is written by what is around it.
+func frameAddress(_ pages: [String?]) -> String? {
+    pages.dropLast().map { $0 ?? unreadable }.first { $0.range(of: "^(about|data|blob):", options: [.regularExpression, .caseInsensitive]) == nil }
+}
+/// The part of an open menu under a click can be the words or the picture of its item.
+func inMenu(_ roles: [String]) -> Bool { roles.prefix(5).contains { ["AXMenuItem", "AXMenu"].contains($0) } }
 /// The link a press lands on, from the roles of upwards(). A button inside a link is a button.
 func linkPlace(_ roles: [String]) -> Int? {
     roles.prefix(7).firstIndex { ["AXLink", "AXButton", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton"].contains($0) }.flatMap { roles[$0] == "AXLink" ? $0 : nil }
@@ -127,6 +139,14 @@ private func holdsButton(_ link: AXUIElement) -> Bool {
         if seen > 60 || level.contains(where: { ["AXButton", "AXMenuButton", "AXPopUpButton", "AXCheckBox"].contains(role($0)) }) { return true }
     }
     return false
+}
+/// A text can have links in it that are no parts of its own: where the one at that point leads.
+private func linkInText(_ e: AXUIElement, _ p: CGPoint) -> String? {
+    var p = p, range: CFTypeRef?, text: CFTypeRef?
+    guard let at = AXValueCreate(.cgPoint, &p), AXUIElementCopyParameterizedAttributeValue(e, kAXRangeForPositionParameterizedAttribute as CFString, at, &range) == .success, let range,
+          AXUIElementCopyParameterizedAttributeValue(e, kAXAttributedStringForRangeParameterizedAttribute as CFString, range, &text) == .success,
+          let s = text as? NSAttributedString, s.length > 0, let link = s.attribute(.init("AXLink"), at: 0, effectiveRange: nil) else { return nil }
+    return CFGetTypeID(link as CFTypeRef) == AXUIElementGetTypeID() ? (attr(link as! AXUIElement, "AXURL") as? URL)?.absoluteString ?? unreadable : unreadable
 }
 /// Vivaldi draws its own window as a page; it does not count.
 let vivaldi = "chrome-extension://mpognobbkildjkofajifpdfhcoklimli/"
@@ -193,11 +213,12 @@ func ownPlaces(_ pieces: [String], _ text: NSString) -> (own: IndexSet, lost: [S
     }
     return (own, lost)
 }
-private func blank(_ c: unichar) -> Bool { UnicodeScalar(c).map(CharacterSet.whitespacesAndNewlines.contains) ?? false }
-/// Whether all of it was typed by the task; spaces around that do not count.
+/// Also what stands for a picture or another object.
+private func blank(_ c: unichar) -> Bool { c == 0xfffc || UnicodeScalar(c).map(CharacterSet.whitespacesAndNewlines.contains) ?? false }
+/// Whether all of it was typed by the task, and is more than blank; spaces around that do not count, a picture does.
 func isOwn(_ r: NSRange, _ text: NSString, _ pieces: [String]) -> Bool {
     let own = ownPlaces(pieces, text).own, all = r.location..<NSMaxRange(r)
-    return own.intersects(integersIn: all) && all.allSatisfy { own.contains($0) || blank(text.character(at: $0)) }
+    return all.contains { own.contains($0) && !blank(text.character(at: $0)) } && all.allSatisfy { let c = text.character(at: $0); return c != 0xfffc && (own.contains($0) || blank(c)) }
 }
 /// The pieces after something was taken out of the text, and something typed there.
 func pieces(_ before: [String], _ text: NSString, without gone: NSRange, typed: String) -> [String] {
@@ -212,6 +233,9 @@ func pieces(_ before: [String], _ text: NSString, without gone: NSRange, typed: 
 }
 /// Cut, undo, redo and the delete keys.
 func takesAway(_ key: (CGKeyCode, CGEventFlags)) -> Bool { [51, 117].contains(key.0) || (key.1.contains(.maskCommand) && [6, 7].contains(key.0)) }
+/// Keys that select, and those that leave a selection as it is.
+func selects(_ key: (CGKeyCode, CGEventFlags)) -> Bool { key == (0, .maskCommand) || (key.1.contains(.maskShift) && [123, 124, 125, 126, 115, 119, 116, 121].contains(key.0)) }
+private func keepsSelection(_ key: (CGKeyCode, CGEventFlags)) -> Bool { key.1 == .maskCommand && [8, 11, 34, 32].contains(key.0) } // copy, bold, italic, underlined
 /// What such a key can change, rather too much than too little; nil: no telling.
 func reach(_ key: (CGKeyCode, CGEventFlags), _ text: NSString, _ selected: NSRange) -> NSRange? {
     let (code, flags) = key
@@ -243,16 +267,19 @@ private func takesForeign(_ e: AXUIElement, _ key: (CGKeyCode, CGEventFlags)?, _
     let away = key.map(takesAway) ?? false, mine = task.typed(in: e)
     func allowed() -> Bool {
         guard let (text, selected) = reading(e) else {
-            if away || !selectedText().isEmpty { return false }
+            if away || task.selecting || !selectedText().isEmpty { return false }
             if let range = attr(e, kAXSelectedTextRangeAttribute) { var r = CFRange(); return AXValueGetValue(range as! AXValue, .cfRange, &r) && r.length == 0 }
-            return attr(e, "AXSelectedTextMarkerRange") != nil
+            var length: CFTypeRef? // a selected picture has no text
+            guard let range = attr(e, "AXSelectedTextMarkerRange"), AXUIElementCopyParameterizedAttributeValue(e, "AXLengthForTextMarkerRange" as CFString, range, &length) == .success else { return false }
+            return length as? Int == 0
         }
+        if task.selecting, selected.length == 0, text.length > 0 { return false } // the app does not say what its keys selected
         if !away, selected.length == 0 { return true }
         // the title of what the task has just made, all of it: "New Event"
-        if let before = task.made, !contains(before, e), selected.length > 0, selected.length == text.length { return true }
+        if let before = task.made, !contains(before, e), selected.length == text.length, !(0..<text.length).allSatisfy({ blank(text.character(at: $0)) }) { return true }
         return (away ? key.flatMap { reach($0, text, selected) } : selected).map { isOwn($0, text, mine) } ?? false
     }
-    let until = Date().addingTimeInterval(mine.isEmpty ? 0 : 0.3) // what was typed last may not be there yet
+    let until = Date().addingTimeInterval(mine.isEmpty && !task.selecting ? 0 : 0.3) // what was typed last may not be there yet
     while !allowed() { if Date() >= until { return true }; usleep(30_000) }
     return false
 }
@@ -291,7 +318,8 @@ extension Agents.Task {
         var wrote = ""
         let r = work { wrote.append($0) }
         justTyped = a.kind == "type" && !wrote.isEmpty ? wrote : nil
-        made = r.ok && key?.0 == 45 && opensNew(key) ? field.map { [$0] } ?? [] : nil
+        made = r.ok && key?.0 == 45 && opensNew(key) ? field.map { [$0] } : nil // no field known before: no telling whether the next one is new
+        if !["scroll", "window"].contains(a.kind) { selecting = key.map { selects($0) || (selecting && keepsSelection($0)) } ?? false }
         if changes, let field, !wrote.isEmpty || key.map(takesAway) == true {
             var now = typed(in: field)
             if key?.0 == 6 { now = [] } // undone or redone: no telling what is left of it
@@ -305,7 +333,12 @@ extension Agents.Task {
             var last: AXUIElement?
             while Date() < until { // twice the same, and not one that was there before
                 usleep(50_000)
-                let now = Places(), new = now.window.flatMap { contains(places.windows, $0) ? nil : $0 } ?? (places.tabs?.isEmpty == false ? now.tab.flatMap { contains(places.tabs!, $0) ? nil : $0 } : nil)
+                let now = Places()
+                var new = now.window.flatMap { contains(places.windows, $0) ? nil : $0 }
+                if new == nil, let old = places.tabs, let tab = now.tab, !contains(old, tab) {
+                    // Safari shows no tabs while there is only one: then the second of the two is the new one
+                    if !old.isEmpty || (now.tabs?.count == 2 && CFEqual(now.tabs![1], tab)) { new = tab }
+                }
                 if let new, last.map({ CFEqual($0, new) }) == true { opened.append(new); break }
                 last = new
             }
@@ -315,7 +348,7 @@ extension Agents.Task {
 }
 
 /// "cmd+shift+s", as the menu shows it beside the item; it is the same in every language.
-private func shortcut(_ item: AXUIElement) -> String? {
+func shortcut(_ item: AXUIElement) -> String? {
     guard let sign = attr(item, kAXMenuItemCmdCharAttribute) as? String, !sign.isEmpty else { return nil }
     let held = attr(item, kAXMenuItemCmdModifiersAttribute) as? Int ?? 0
     return (held & 8 == 0 ? "cmd+" : "") + (held & 4 != 0 ? "ctrl+" : "") + (held & 2 != 0 ? "alt+" : "") + (held & 1 != 0 ? "shift+" : "") + sign.lowercased()
@@ -377,17 +410,20 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
         m.inPage = m.browser ? at.inPage : at.area != nil
         if m.browser, at.inPage { // the page that gets the step, not the first one found
             m.page = at.area.flatMap { pageAddress(up[$0]) }
-            if let outer = at.area, let inner = roles.firstIndex(of: "AXWebArea"), inner != outer { m.frame = pageAddress(up[inner]) ?? unreadable }
+            if at.area != nil { m.frame = frameAddress(roles.indices.filter { roles[$0] == "AXWebArea" }.map { pageAddress(up[$0]) }) }
         }
         if let n = linkPlace(roles), n > 0 || !holdsButton(e) { m.link = (attr(up[n], "AXURL") as? URL)?.absoluteString ?? unreadable }
+        if m.role == "AXTextArea", !m.browser, a.kind.hasPrefix("click"), m.link == nil {
+            m.link = (a.kind == "click" ? frame(e).map { CGPoint(x: $0.midX, y: $0.midY) } : CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y)).flatMap { linkInText(e, $0) }
+        }
+        if !m.inPage, inMenu(roles) { m.role = "AXMenuItem" }
         m.search = attr(e, kAXSubroleAttribute) as? String == kAXSearchFieldSubrole
         let key = menuKey(a, m).flatMap(wholeKey)
         if m.browser, !m.inPage, a.kind == "key", key?.0 == 36, m.focus.writing, !inPassword() { m.value = settled(e, task.justTyped) }
         if m.focus.writing, a.kind == "type" || a.kind == "menu" || (a.kind == "key" && !moves(a.text, tab: false)) { m.foreign = takesForeign(e, key, task) }
     }
     if let key = menuKey(a, m).flatMap(wholeKey), key.0 == 13, key.1 == .maskCommand { m.mine = Places().opened(by: task) }
-    // a frame without an address of its own is written by the page around it
-    m.pageOut = m.page.map(task.hosts.out) ?? false && (m.frame.map { $0 == "about:srcdoc" || task.hosts.out($0) } ?? true)
+    m.pageOut = m.page.map(task.hosts.out) ?? false && m.frame.map(task.hosts.out) ?? true
     m.goalOut = (m.inPage ? m.link : m.value ?? m.link).map(task.hosts.out) ?? false
     return m
 }
@@ -599,17 +635,17 @@ func firstUse(_ a: Action, _ m: Meets) -> (key: String, question: String)? {
 /// The question of the first change on a site, outside a search field.
 func firstTyping(_ a: Action, _ step: String, _ m: Meets) -> (key: String, question: String)? {
     guard m.browser, m.inPage, !m.search, edits(a, step, m), m.page != nil else { return nil }
-    return ("site " + m.site, "type on \(m.site) for this task")
+    return ("site " + m.hosts.joined(separator: " "), "type on \(m.site) for this task")
 }
 /// What an agent's step needs a yes for on top of stepRisk; nil if nothing.
 func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> String? {
     let asks = "\(step) in \(m.other ?? m.app)"
-    func leads(_ address: String) -> String? { addressRisk(address, out: m.goalOut) ? "open \(address.prefix(300))" : nil }
+    func leads(_ address: String) -> String? { addressRisk(address, out: m.goalOut) ? "open \(shownAddress(address))" : nil }
     func follows(_ link: String) -> String? { staysHere(link, m) ? asks : leads(link) }
     switch a.kind {
     case "open_app": return m.trust == .each ? "open \(m.path.isEmpty ? a.text : m.path)" : nil
     case "open_place": return m.trust == .each ? "open \(a.text)" : nil
-    case "open_url": return m.trust == .each || a.text.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) == nil ? "open \(a.text.prefix(300))" : leads(a.text)
+    case "open_url": return m.trust == .each || a.text.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) == nil ? "open \(shownAddress(a.text))" : leads(a.text)
     default: if !actsOnWindow(a) { return nil }
     }
     if m.trust == .each || m.other != nil { return asks }
@@ -632,6 +668,7 @@ func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> String? {
     // in a chat it sends, and what such an app does with a line break nobody knows
     if m.trust == .once, !m.textEdit, m.focus.writing, enter || (a.kind == "type" && a.text.contains("\n")) { return asks }
     if m.browser, m.inPage { // whatever a button is called, the page decides what it does
+        if clicks, m.page?.lowercased().hasPrefix("http") != true { return asks } // no telling whose page it is
         if clicks, m.link == nil, ["AXTextField", "AXTextArea", "AXComboBox"].contains(m.role) { return nil }
         if press { return m.link.map(follows) ?? asks }
         if enter { return m.search ? nil : asks }
@@ -662,7 +699,7 @@ func agentRulesSelftest() {
     for id in ["com.apple.Safari", "com.google.Chrome", "com.google.Chrome.beta", "app.zen-browser.zen", "io.gitlab.librewolf-community.librewolf", "org.mozilla.floorp", "net.waterfox.waterfox", "org.torproject.torbrowser", "com.duckduckgo.macos.browser", "com.kagi.kagimacOS", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "com.brave.Browser", "company.thebrowser.Browser", "org.chromium.Chromium", "com.microsoft.edgemac"] {
         precondition(howFar(id, apps + "X.app", "X") == .free && howFar(id, home + "/Applications/X.app", "X") == .each, id)
     }
-    for (id, name) in [("com.microsoft.VSCode", "Code"), ("com.apple.dt.Xcode", "Xcode"), ("com.anthropic.claudefordesktop", "Claude"), ("com.openai.codex", "ChatGPT"), ("com.todesktop.230313mzl4w4u92", "Cursor"), ("com.google.antigravity", "Antigravity"), ("com.googlecode.iterm2", "iTerm"), ("com.raycast.macos", "Raycast"), ("com.teamviewer.TeamViewer", "TeamViewer"), ("com.sublimetext.4", "Sublime Text"), ("com.openai.atlas", "ChatGPT Atlas"), ("ai.perplexity.comet", "Comet"), ("company.thebrowser.dia", "Dia"), ("exodus-movement.exodus", "Exodus"), ("x.y", "My Wallet"), ("io.balena.etcher", "balenaEtcher"), ("org.raspberrypi.imagingutility", "Raspberry Pi Imager"),
+    for (id, name) in [("com.microsoft.VSCode", "Code"), ("dev.commandline.waveterm", "Wave"), ("x.y", "Wave"), ("x.y", "st"), ("x.y", "Contour"), ("x.y", "cool-retro-term"), ("x.y", "Black Box"), ("com.apple.dt.Xcode", "Xcode"), ("com.anthropic.claudefordesktop", "Claude"), ("com.openai.codex", "ChatGPT"), ("com.todesktop.230313mzl4w4u92", "Cursor"), ("com.google.antigravity", "Antigravity"), ("com.googlecode.iterm2", "iTerm"), ("com.raycast.macos", "Raycast"), ("com.teamviewer.TeamViewer", "TeamViewer"), ("com.sublimetext.4", "Sublime Text"), ("com.openai.atlas", "ChatGPT Atlas"), ("ai.perplexity.comet", "Comet"), ("company.thebrowser.dia", "Dia"), ("exodus-movement.exodus", "Exodus"), ("x.y", "My Wallet"), ("io.balena.etcher", "balenaEtcher"), ("org.raspberrypi.imagingutility", "Raspberry Pi Imager"),
                        ("de.appsolute.MAMP", "MAMP"), ("dev.orbstack.OrbStack", "OrbStack"), ("dev.kiro.desktop", "Kiro"), ("com.trae.app", "Trae"), ("x.y", "Void"), ("co.posit.positron", "Positron"), ("com.wolfram.Mathematica", "Mathematica"), ("x.y", "Zed"), ("x.y", "My Terminal"), ("", "Notes")] {
         precondition(howFar(id, apps + name + ".app", name) == .each, name)
     }
@@ -715,6 +752,11 @@ func agentRulesSelftest() {
     // another app's window under the click
     precondition(agentRisk(act("click_xy", ""), "click “Tool, off”", at("TextEdit") { $0.other = "Tool" }) == "click “Tool, off” in Tool" && firstUse(act("click_xy", ""), at("WhatsApp") { $0.other = "WhatsApp" }) == nil)
     precondition(asks("click", "", at("TextEdit") { ($0.role, $0.inPage) = ("AXMenuItem", false) }))
+    for roles in [["AXMenuItem"], ["AXStaticText", "AXMenuItem", "AXMenu"], ["AXMenu", "AXWindow"], ["AXImage", "AXGroup", "AXMenuItem"]] { precondition(inMenu(roles)) }
+    precondition(!inMenu(["AXButton", "AXGroup", "AXWindow"]) && !inMenu(["AXMenuBarItem", "AXMenuBar", "AXApplication"]))
+    for app in ["Notes", "Safari"] { precondition(asks("click_xy", "", at(app) { ($0.role, $0.inPage) = ("AXMenuItem", false) }), app) }
+    // a link in any app
+    for app in ["Notes", "TextEdit", "WhatsApp"] { for link in ["file:///etc/hosts", "http://127.0.0.1/x", "shortcuts://run", unreadable] { precondition(asks("click", "", at(app) { ($0.link, $0.inPage, $0.page) = (link, false, nil) }), app + link) } }
     // the address bar: Return looks at all that is in it
     let bar = at("Google Chrome", field) { $0.inPage = false }
     func sent(_ value: String?) -> Bool { asks("key", "return", { var m = bar; m.value = value; return m }()) }
@@ -777,6 +819,16 @@ func agentRulesSelftest() {
     for key in ["delete", "alt+delete", "cmd+delete", "cmd+z"] { precondition(spares(key, "buy Milk", ["buy Milk"]), key) }
     precondition(spares("delete", his + " Milk", ["Milk"]) && spares("alt+delete", his + " Milk", ["Milk"]) && !spares("alt+delete", his + "Milk", ["Milk"]) && !spares("cmd+delete", his + " Milk", ["Milk"]) && spares("cmd+delete", his + "\nMilk", ["Milk"]) && !spares("cmd+z", his + " Milk", ["Milk"]) && !spares("ctrl+delete", "Milk", ["Milk"]))
     precondition(spares("del", "Milk", ["Milk"], at: 0) && !spares("del", "Milk" + his, ["Milk"]) && !spares("del", "Milk" + his, ["Milk"], at: 4) && spares("cmd+x", "Milk", ["Milk"], at: 0, selected: 4) && !spares("cmd+x", "Milk", ["Milk"]) && spares("delete", "ab👍🏽", ["ab👍🏽"]))
+    precondition(!own(" ", "buy Milk", ["buy Milk"]) && !own("\n\n", "a\n\nb", ["a\n\nb"]) && !own("\u{fffc}", "\u{fffc}", ["\u{fffc}"]) && !own("Milk \u{fffc}", "Milk \u{fffc}", ["Milk "])) // blank, or a picture
+    precondition(["cmd+a", "shift+left", "cmd+shift+home", "alt+shift+right", "shift+pagedown"].allSatisfy { selects(wholeKey($0)!) } && !["left", "a", "cmd+c", "shift+tab", "shift+a"].contains { selects(wholeKey($0)!) })
+    for key in ["tab", "shift+tab"] { precondition(asks("key", key, at("Notes") { $0.foreign = true }) && !asks("key", key, at("Notes")), key) }
+    // what the last step did: only the keys that keep a selection keep it in mind, and without a field before there is no new one
+    let doer = Agents.Task(id: 1, caller: "", text: ""), somewhere = AXUIElementCreateApplication(getpid())
+    func does(_ kind: String, _ text: String, _ field: AXUIElement? = nil) { _ = doer.doing(act(kind, text), at("Notes", Focus(role: "AXList")), field) { _ in (true, "") } }
+    for (key, kept) in [("cmd+a", true), ("cmd+c", true), ("left", false), ("shift+left", true), ("cmd+b", true)] { does("key", key); precondition(doer.selecting == kept, key) }
+    does("scroll", "down"); precondition(doer.selecting); does("type", "x"); precondition(!doer.selecting)
+    does("key", "cmd+n"); precondition(doer.made == nil)
+    does("key", "cmd+n", somewhere); precondition(doer.made?.count == 1); does("key", "left"); precondition(doer.made == nil)
     precondition(pieces(["tidy up"], "x tidy up", without: NSRange(location: 8, length: 1), typed: "") == ["tidy u"] && pieces(["Mlk"], "Mlk", without: NSRange(location: 1, length: 1), typed: "il") == ["Milk"] && pieces(["Milk"], his as NSString, without: NSRange(location: 0, length: 0), typed: "Oh ") == ["Milk", "Oh "])
     // where nothing can be written there is nothing of the task's own
     for key in ["cmd+x", "cmd+z", "cmd+shift+z", "delete", "del"] { for app in ["Notes", "Finder"] { precondition(asks("key", key, at(app, Focus(role: "AXList"))) && asks("menu", "", at(app, Focus(role: "AXList")) { $0.item = key }, "choose Edit > X") && !asks("key", key, at("Notes")) && asks("key", key, at("Notes") { $0.foreign = true }), key) } }
@@ -820,13 +872,26 @@ func agentRulesSelftest() {
     // a page whose address cannot be read is not an empty tab
     let steps = [("click", ""), ("click_xy", ""), ("key", "tab"), ("type", "x"), ("scroll", "down"), ("window", "left"), ("menu", "")]
     for page in [nil, ""] { for (kind, text) in steps { precondition(asks(kind, text, at("Google Chrome") { ($0.page, $0.item) = (page, "cmd+c") }, kind == "menu" ? "choose Edit > Copy" : nil), kind + text) } }
-    for (kind, text) in steps { precondition(!asks(kind, text, at("Google Chrome") { ($0.page, $0.item) = ("about:blank", "cmd+c") }, kind == "menu" ? "choose Edit > Copy" : nil), kind + text) }
+    for (kind, text) in steps where !kind.hasPrefix("click") { precondition(!asks(kind, text, at("Google Chrome") { ($0.page, $0.item) = ("about:blank", "cmd+c") }, kind == "menu" ? "choose Edit > Copy" : nil), kind + text) }
     let blind = { (value: String?) in at("Google Chrome", field) { ($0.inPage, $0.page, $0.value) = (false, nil, value) } }
     precondition(!asks("click", "", blind(nil)) && !asks("type", "example.com", blind(nil)) && !asks("key", "cmd+a", blind(nil)) && !asks("key", "return", blind("example.com")) && asks("key", "return", blind("javascript:x()")) && asks("key", "return", blind(nil)))
     precondition(asks("scroll", "down", blind(nil)) && asks("window", "left", blind(nil)) && asks("menu", "", blind(nil), "choose Edit > Copy") && asks("key", "tab", at("Safari", Focus()) { ($0.inPage, $0.page) = (false, nil) }) && asks("type", "x", at("Google Chrome", field) { ($0.inPage, $0.page) = (false, "chrome://settings") }))
     // which page it sits in; a chain that was cut off does not make a radio button of a page one of the browser's tabs
     let deep = Array(repeating: "AXGroup", count: 200)
-    precondition(insidePage(["AXRadioButton", "AXWebArea", "AXGroup", "AXWebArea", "AXGroup", "AXWindow"]) == (true, 3) && insidePage(["AXRadioButton"] + deep + ["AXWebArea", "AXWindow"]) == (true, 201) && insidePage(["AXRadioButton", "AXTabGroup", "AXWindow"]) == (false, nil))
+    let top = ["AXWindow", "AXApplication"]
+    precondition(insidePage(["AXRadioButton", "AXWebArea", "AXGroup", "AXWebArea", "AXGroup"] + top) == (true, 3) && insidePage(["AXRadioButton"] + deep + ["AXWebArea"] + top) == (true, 201) && insidePage(["AXRadioButton", "AXTabGroup"] + top) == (false, nil))
+    // a dialog the page has made is a part of it, and so is a page in a sheet; a window that is not the app's own is no end
+    precondition(insidePage(["AXRadioButton", "AXWindow", "AXGroup", "AXWebArea"] + top) == (true, 3) && insidePage(["AXTextField", "AXWebArea", "AXSheet"] + top) == (true, 1) && insidePage(["AXButton", "AXSheet"] + top) == (false, nil))
+    precondition(insidePage(["AXRadioButton", "AXWindow"]) == (true, nil) && insidePage(["AXRadioButton", "AXWindow", "AXGroup", "AXApplication"]) == (true, nil))
+    // whose a frame is
+    precondition(frameAddress(["https://a.example"]) == nil && frameAddress(["https://b.example/x", "https://a.example"]) == "https://b.example/x" && frameAddress([nil, "https://a.example"]) == unreadable && frameAddress([]) == nil)
+    for none in ["about:blank", "about:srcdoc", "data:text/html,x", "blob:https://b.example/1"] { precondition(frameAddress([none, "https://a.example"]) == nil && frameAddress([none, "http://127.0.0.1", "https://a.example"]) == "http://127.0.0.1", none) }
+    precondition(asks("click", "", at("Google Chrome", field) { $0.page = "about:blank" }) && asks("click", "", at("Safari") { ($0.page, $0.link) = ("favorites://", "https://a.example/x") }))
+    // the end of a host says whose it is
+    let long = String(repeating: "www.bank.example.", count: 13) + "evil.example"
+    precondition(at("Safari") { $0.page = "https://\(long)/x" }.place.hasSuffix(".evil.example") && at("Safari") { ($0.page, $0.frame) = ("https://\(long)/x", "https://x\(long)") }.place.count < 200 && at("Safari") { ($0.app, $0.page) = (String(repeating: "x", count: 300), "https://a.example") }.place.hasSuffix("a.example"))
+    precondition(agentQuestion(act("click", ""), "x", "x", nil, at("Safari") { $0.page = "https://\(long)/x" }.place)!.hasSuffix("evil.example") && firstTyping(act("type", "x"), "", at("Safari", field) { $0.page = "https://1\(long)" })?.key != firstTyping(act("type", "x"), "", at("Safari", field) { $0.page = "https://2\(long)" })?.key)
+    precondition(shownAddress("https://bank.example" + String(repeating: "a", count: 400) + "@evil.example/x").hasPrefix("evil.example: https://bank") && shownAddress("https://a.example/x") == "https://a.example/x")
     precondition(insidePage(["AXRadioButton"] + deep) == (true, nil) && insidePage(["AXTextField", "AXWebArea", "AXGroup"]) == (true, nil) && insidePage([]) == (true, nil))
     // the page while the question was open
     let there = at("Google Chrome")

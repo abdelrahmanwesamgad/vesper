@@ -29,6 +29,7 @@ system_questions() { owner prompts; }
 defaults write com.apple.TextEdit ApplePersistenceIgnoreState -bool true
 defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledDocument -bool false
 fresh_editor() { pkill -9 -x TextEdit; sleep 1; }
+owner_back() { owner back; sleep 1; } # "new" is a window in TextEdit
 set_settings() { # <switch> <never ask>
   defaults write local.vesper ai web; defaults write local.vesper aiAddress http://127.0.0.1:8765/v1; defaults write local.vesper aiModel fake
   defaults write local.vesper "$SWITCH_KEY" -bool "$1"; defaults write local.vesper bypass -bool "$2"

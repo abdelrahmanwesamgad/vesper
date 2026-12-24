@@ -11,8 +11,8 @@ final class Agents {
         let shown: String
         /// Apps and sites the owner allowed for this task, the clipboard's count after its own last copy and the hosts it met. Only run() uses these and the next.
         var used: Set<String> = [], copied: Int?
-        /// What it typed into which field, the windows and tabs it opened, what its last step typed, and where the keyboard was before that step made something new.
-        var own: [(field: AXUIElement, pieces: [String])] = [], opened: [AXUIElement] = [], justTyped: String?, made: [AXUIElement]?
+        /// What it typed into which field, the windows and tabs it opened, what its last step typed, where the keyboard was before that step made something new, and whether its keys have just selected something.
+        var own: [(field: AXUIElement, pieces: [String])] = [], opened: [AXUIElement] = [], justTyped: String?, made: [AXUIElement]?, selecting = false
         let hosts = Hosts()
         private let lock = NSLock()
         private var steps: [String] = [], asked: String?, since: Date?, finished = false, ending: String?, reply = "", state: String?, no = false

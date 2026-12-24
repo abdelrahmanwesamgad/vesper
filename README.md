@@ -102,7 +102,7 @@ codex mcp add vesper -- vesper mcp                 # Codex
 agy mcp add vesper vesper mcp                      # Antigravity
 ```
 
-Where `vesper` is not found, write the whole path in its place: `/Applications/Vesper.app/Contents/MacOS/Vesper` on a Mac, `%LOCALAPPDATA%\Programs\Vesper\Vesper.exe` on Windows, `~/.local/bin/vesper` on Linux without the `.deb`. Codex gives a tool 60 seconds by default; for longer tasks raise `tool_timeout_sec` in `~/.codex/config.toml`.
+Where `vesper` is not found, write the whole path in its place: `/Applications/Vesper.app/Contents/MacOS/Vesper` on a Mac, `%LOCALAPPDATA%\Programs\Vesper\Vesper.exe` on Windows, `~/.local/bin/vesper` on Linux without the `.deb`. On Windows the installer adds the `vesper` command; open a new terminal after it. If you installed before 0.4.25, run the installer once more. Codex stops a tool after a time limit of its own; for longer tasks raise `tool_timeout_sec` in `~/.codex/config.toml`.
 
 While an agent works, Vesper shows its name with **Stop**; a click on the avatar or Esc twice also ends the task. Only one task runs at a time.
 
@@ -110,14 +110,33 @@ While an agent works, Vesper shows its name with **Stop**; a click on the avatar
 
 | Where | For an agent's task |
 |---|---|
-| Plain text editors (TextEdit, Notepad, mousepad and the like), Calculator, Notes, Calendar, Maps, Weather, Clock, the system's viewers | no question for ordinary steps |
+| TextEdit, Notepad, gedit, GNOME Text Editor, mousepad, KWrite, Calculator, Notes, Calendar, Maps, Weather, Clock, the system's viewers | no question for ordinary steps |
 | Web pages on public addresses, in a known browser | links with harmless words, clicks into text fields and Return in a search field go through; every other press asks; the first typing on a site asks once in each task |
 | Any other app | one question the first time in each task; Return in a text area asks |
-| Terminals, launchers, code editors, database tools, AI apps and AI browsers, remote desktops, system settings, crypto wallets, disk writers, local servers and containers, any Open, Save or Print dialog, and pages on this computer or a private network | a question at every step |
+| Terminals, launchers, script tools, system settings, code editors, database tools, AI apps and AI browsers, remote desktops, crypto wallets, disk writers, local servers and containers, opening something in a file manager, any Open, Save or Print dialog, and pages on this computer or a private network | a question at every step |
 
-Risky steps ask everywhere, and so do shortcuts that switch or launch, opening and saving, pasting what the task did not copy itself, and replacing selected text the task did not write. Nothing is typed into a password field. Each question names the app, and in a browser the site. Drawings are hidden while a question is open. After you stop an agent, agents are refused for 5 minutes; after a No, for 1 minute, or 10 after a second No within 10 minutes; a caller that hangs up on its question counts as a No. Turning the setting off and on lifts that. `agents.log` beside Vesper's log keeps who asked, how long the task was and its first three words.
+These ask too, in every app:
 
-**What this cannot protect against:** what an agent sees on the screen can leave your computer, for example inside a web address it opens. A public name can change its address between Vesper's look-up and the page. A public page can lead on to a private one: the steps there ask, but it is loaded. A hostile program that runs as you can change Vesper's settings file, the switch included, or press keys and click without Vesper. The questions [can miss some cases](#status-and-known-gaps). Turn the switch on only if you would let that agent see your screen.
+- risky steps, and shortcuts that switch, search or launch;
+- opening, saving and printing, downloads, developer tools, buttons that open another program;
+- pasting what the task did not copy itself;
+- deleting, cutting, undoing, redoing or replacing text the task did not type;
+- closing a tab or window by key or menu, unless the task opened it;
+- typing while a menu is open;
+- a link, clicked in any app, to this computer or a private network.
+
+Nothing is typed into a password field. Each question names the app, and in a browser the site. Drawings are hidden while a question is open. After you stop an agent, agents are refused for 5 minutes; after a No, for 1 minute, or 10 after a second No within 10 minutes. A caller that hangs up on its question, or says `stop` to it, counts as a No. Turning the setting off and on lifts the pause. `agents.log` beside Vesper's log keeps who asked, how long the task was and its first three words.
+
+**What this cannot protect against:**
+
+- A public address can lead to this computer or a private network, or change after Vesper looked it up. The steps on such a page ask, but it is loaded.
+- A program that can write to `/Applications` can pose as a browser.
+- A program that may click for you (on a Mac: one with Accessibility) can press **Allow** itself. One that runs as you can change Vesper's settings file, the switch included.
+- On a Mac, a click on a window's own close button does not ask.
+- What an agent sees can leave your computer, for example inside a web address it opens.
+- The questions [can miss some cases](#status-and-known-gaps).
+
+Turn the switch on only if you would let that agent see your screen.
 
 ## Choose the AI
 **Right-click the avatar > Settings… > AI.** Without a choice, Vesper takes the first one installed, in this order: Codex, Claude, Antigravity.
