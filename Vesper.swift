@@ -1852,10 +1852,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
         func interrupted() -> Bool { cancel.isSet || !inbox.isEmpty || gate?.dropped == true }
         _ = opening.wait(until: interrupted)
         RunLoop.current.run(until: Date().addingTimeInterval(0.02)) // refreshes frontmostApplication
-        if agent != nil, !begun, browserInFront() { // Safari can be a moment late with a page's parts too
-            let until = Date().addingTimeInterval(1)
-            while webArea().flatMap({ attr($0, kAXChildrenAttribute) as? [AXUIElement] })?.isEmpty != false, !interrupted(), Date() < until { usleep(50_000) }
-        }
+        if agent != nil, !begun { awaitPage(interrupted) }
         let screen = readScreen(), area = activeDisplay(), chosen = selectedText()
         hints.set(secretsInFront() ? [] : screen.elements.map(\.label))
         var place = keyboardPid()

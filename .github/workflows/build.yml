@@ -55,7 +55,9 @@ jobs:
       - run: tests/agents.sh "$RUNNER_TEMP/agents" ${{ matrix.group }}
       - name: What was on the screen
         if: failure()
-        run: screencapture -x "$RUNNER_TEMP/agents/screen.png"
+        run: |
+          screencapture -x "$RUNNER_TEMP/agents/screen.png"
+          cp -R ~/Library/Logs/DiagnosticReports "$RUNNER_TEMP/agents/crashes" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
