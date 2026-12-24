@@ -2,7 +2,7 @@
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
-# kill_tree <pid>, log_is_private, settings_now, public_address, open_menu (the File menu of the app in front),
+# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), open_menu (the File menu of the app in front),
 # and owner <question|allow|cancel|avatar|say words|yellow [question]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
@@ -22,13 +22,15 @@ end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$OUT/" 2>/
 
 mkdir -p "$OUT" "$DATA"; : > "$OUT/answers.txt"
 SCRATCH=$OUT/home; rm -rf "$SCRATCH"; mkdir -p "$SCRATCH" # stands for the owner's files; never the real home
-# A page on 127.0.0.1 asks at every step. For pages that count as public without a site of the outside, the wrappers
-# give the machine a second address (PUB_IP) and a name for it (PUB_HOST), where the same server answers.
-public_address
-"$PY" "$AI_PY" $PORT "$EDITOR_NAME" "$(native "$SCRATCH")" "$PUB_IP" > "$OUT/ai.txt" 2>&1 & AI=$!
+# A page on 127.0.0.1 asks at every step, and so does one on any address of this machine. For harmless pages the
+# wrappers give PUB_HOST the address PUB_IP, which is no machine's here, and make this server the browser's proxy:
+# Vesper looks the name up and finds it public, the browser's requests arrive here. 127.0.0.1 is still reached directly.
+resolves() { "$PY" -c 'import socket,sys; sys.exit(socket.gethostbyname(sys.argv[1]) != sys.argv[2])' $PUB_HOST $PUB_IP; }
+trap public_gone EXIT
+public_address || { echo "FAIL could not set up the test's public address"; exit 1; }
+"$PY" "$AI_PY" $PORT "$EDITOR_NAME" "$(native "$SCRATCH")" > "$OUT/ai.txt" 2>&1 & AI=$!
 until_ 20 "curl -s -o /dev/null http://127.0.0.1:$PORT/"
 PUB=http://$PUB_HOST:$PORT; LOCAL=http://127.0.0.1:$PORT
-until_ 20 "curl -s -o /dev/null $PUB/" || { echo "FAIL the test's public address $PUB does not answer"; kill $AI; exit 1; }
 seen() { grep -c "opened: $1" "$OUT/ai.txt"; }
 
 ! command -v public_has_no_way_around >/dev/null || check "the installed program has no step command" public_has_no_way_around

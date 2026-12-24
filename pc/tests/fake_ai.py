@@ -1,6 +1,6 @@
 """An AI with fixed answers behind an OpenAI-style address, so that the whole of Vesper runs on a test computer without an
 account: python fake_ai.py <port> <name of the text editor>. Answers come in small pieces, as from a real one."""
-import json, re, sys, threading, time
+import json, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EDITOR = sys.argv[2]
@@ -136,9 +136,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
     def do_GET(self):
-        print("opened:", self.path, flush=True)
+        path = self.path
+        if path.startswith("http://"):  # the browser has this server as its proxy, to reach the test's pages under a public name
+            host, _, rest = path[7:].partition("/")
+            if host.split(":")[0] != "vesper-test.example.com":
+                return self.send_error(502)  # the browser's own errands
+            path = "/" + rest
+        print("opened:", path, flush=True)
         self.send_response(200)
-        page = PAGES.get(self.path)
+        page = PAGES.get(path)
         if page:
             self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -148,6 +154,4 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-if len(sys.argv) > 4 and sys.argv[4]:  # a second address of this machine, which counts as a public one
-    threading.Thread(target=ThreadingHTTPServer((sys.argv[4], int(sys.argv[1])), Handler).serve_forever, daemon=True).start()
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
