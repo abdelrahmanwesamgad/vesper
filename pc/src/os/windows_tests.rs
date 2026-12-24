@@ -250,3 +250,17 @@ fn windows_security_is_known_in_every_language() {
     assert!(crate::risk::guards_privacy(&front.app, &front.window));
     press("alt+f4").unwrap();
 }
+
+#[test]
+#[ignore]
+fn the_run_box_is_known_without_its_title() {
+    start().unwrap();
+    press("win+r").unwrap();
+    assert!(wait(8000, || run_box(foreground())), "{:?}, class {}", front(), class_of(foreground()));
+    let front = front();
+    println!("{front:?}");
+    press("esc").unwrap();
+    assert_eq!((front.app.as_str(), front.window.as_str()), ("File Explorer", "Run"));
+    assert!(crate::risk::is_risky_place(&front));
+    assert!(wait(3000, || !run_box(foreground())));
+}

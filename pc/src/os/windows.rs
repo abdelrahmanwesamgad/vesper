@@ -349,6 +349,10 @@ pub fn displays() -> Vec<Display> {
 pub fn display() -> Display {
     display_of(foreground())
 }
+/// The box behind Windows+R, whatever it is called in the language of Windows: 12298 is the field for the command.
+fn run_box(h: isize) -> bool {
+    class_of(h) == "#32770" && unsafe { GetDlgItem(Some(hwnd(h)), 12298) }.is_ok()
+}
 pub fn front() -> Front {
     let h = foreground();
     if h == 0 {
@@ -356,7 +360,8 @@ pub fn front() -> Front {
     }
     let (name, exe) = program(h);
     let app = crate::risk::plain_name(name, &[&app_name(&exe, None)]);
-    Front { app, window: title_of(h), id: h as u64, area: frame_rect(h).map(rect).unwrap_or_default() }
+    let window = if exe == "explorer" && run_box(h) { "Run".into() } else { title_of(h) };
+    Front { app, window, id: h as u64, area: frame_rect(h).map(rect).unwrap_or_default() }
 }
 
 /// The same, and which page of the settings is open: their window is called "Settings" on every one, so the window becomes
