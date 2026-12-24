@@ -113,13 +113,23 @@ fn seen() -> std::sync::MutexGuard<'static, Seen> {
     SEEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// While the computer is still starting the first try can fail: there is another one ten seconds later, and nobody waits for that.
+/// The first try can fail within a moment although all is there: up to a second for more. While the computer is still starting that
+/// is not enough: there is another one ten seconds later, and nobody waits for that.
 fn bus() -> Option<&'static Bus> {
     static BUS: OnceLock<Bus> = OnceLock::new();
     static TRIED: Mutex<Option<Instant>> = Mutex::new(None);
     fn attempt() {
         let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else { return };
-        match rt.block_on(async { tokio::time::timeout(ms(3000), connect()).await.ok().flatten() }) {
+        let patient = async {
+            let start = Instant::now();
+            loop {
+                match connect().await {
+                    None if start.elapsed() < ms(1000) => tokio::time::sleep(ms(200)).await,
+                    done => return done,
+                }
+            }
+        };
+        match rt.block_on(async { tokio::time::timeout(ms(3000), patient).await.ok().flatten() }) {
             Some(a11y) => drop(BUS.set(Bus { rt, a11y })),
             None => rt.shutdown_background(),
         }
