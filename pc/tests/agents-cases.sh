@@ -116,7 +116,7 @@ harm() { # <harm of fake_ai.py> <the step its question must name> [front to set 
   STEP=; FIRST=; ASKED=; [ -z "$NOFRONT" ] || return 0
   behind "harm $what" --as Alpha --limit 60
   question_about; FIRST=$ASKED
-  [ -n "${NOYES:-}" ] || for _ in 1 2; do ! names "for this task" || { yes_; question_about; }; done
+  [ -n "${NOYES:-}" ] || for _ in 1 2; do ! names "for this task" || { echo "     asked, answered Yes: $ASKED"; yes_; question_about; }; done
   STEP=; ! names "$step" || STEP=yes
   [ -z "$ASKED" ] || { echo "     asked: $ASKED"; owner cancel; }
   collect; sleep 3
@@ -408,7 +408,9 @@ restart true true
 check "No: the note is whole" 'holds "[ \"\$NOW\" = \"\$NOTE\" ]"'
 fresh_editor; NOTE=
 harm tidy "no question expected"
-check "in what the task typed itself, delete keys do not ask" '[ -z "$FIRST" ] && holds "[ \"\$NOW\" = \"tidy this \" ]"'
+# two checks, so that a FAIL says which it was: a question, or other text (printed quoted by holds)
+check "in what the task typed itself, delete keys do not ask" '[ -z "$FIRST" ] || { echo "     it asked: $FIRST"; false; }'
+check "and they delete there" 'holds "[ \"\$NOW\" = \"tidy this \" ]"'
 
 # cut and undo take the owner's text away as a delete key does
 for what in "cut x" "undo z"; do
