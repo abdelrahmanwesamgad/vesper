@@ -78,6 +78,12 @@ fn command(args: &[String]) -> Result<String, String> {
             start()?;
             Ok(os::read_screen().text)
         }
+        // whether an agent's keys would reach an open menu
+        #[cfg(feature = "trial")]
+        ["menu"] => {
+            start()?;
+            Ok(format!("menu open: {}", os::menu_open().map_or("nothing tells".into(), |open| open.to_string())))
+        }
         // the screen as the AI gets it
         #[cfg(feature = "trial")]
         ["picture", file] => {

@@ -120,6 +120,9 @@ step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
 step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 "$T" screen > "$OUT/editor.txt" 2>&1
 check "opens an app that the desktop starts, and writes Arabic and a smiley" 'grep -q "^front app: Text Editor" "$OUT/editor.txt" && grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
+# only the app tells of its menus here, and only GTK 4 is believed when it shows none
+menu_is() { step "{\"kind\":\"key\",\"text\":\"$1\"}"; sleep 1; "$T" menu > "$OUT/menu.txt" 2>&1; echo "after $1: $(cat "$OUT/menu.txt")" >> "$OUT/look.txt"; grep -qx "menu open: $2" "$OUT/menu.txt"; }
+check "sees an open menu, the one of the window and the one of the text" 'menu_is esc false && menu_is f10 true && menu_is esc false && menu_is shift+f10 true && menu_is esc false'
 windows() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "global.display.list_all_windows().filter(w => w.window_type == 0).length"; }
 WINDOWS=$(windows)
 step '{"kind":"open_app","text":"Calculator"}'; "$T" screen > "$OUT/raised.txt" 2>&1

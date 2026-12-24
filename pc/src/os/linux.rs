@@ -440,6 +440,10 @@ async fn info(conn: &zbus::Connection, node: &ObjectRefOwned) -> Info {
 
 /// A table can have a million cells, so of those only the first are asked for.
 async fn children(conn: &zbus::Connection, node: &ObjectRefOwned, huge: bool) -> Vec<ObjectRefOwned> {
+    told_children(conn, node, huge).await.unwrap_or_default()
+}
+/// None: no answer.
+async fn told_children(conn: &zbus::Connection, node: &ObjectRefOwned, huge: bool) -> Option<Vec<ObjectRefOwned>> {
     let work = async {
         let p: AccessibleProxy = proxy(conn, node).await?;
         if huge {
@@ -449,9 +453,9 @@ async fn children(conn: &zbus::Connection, node: &ObjectRefOwned, huge: bool) ->
             p.get_children().await.ok()
         }
     };
-    let mut all: Vec<ObjectRefOwned> = tokio::time::timeout(ms(150), work).await.ok().flatten().unwrap_or_default();
+    let mut all: Vec<ObjectRefOwned> = tokio::time::timeout(ms(150), work).await.ok().flatten()?;
     all.retain(|c| !c.is_null());
-    all
+    Some(all)
 }
 
 async fn extents(conn: &zbus::Connection, node: &ObjectRefOwned, coords: Coords) -> Option<Rect> {
@@ -484,6 +488,7 @@ struct Top {
     title: String,
     coords: Coords,
     pid: u32,
+    gtk4: bool,
 }
 
 /// GNOME and Cinnamon themselves: their screen always says that it is active.
@@ -567,7 +572,7 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
         }
     };
     let app_name = info(conn, &app).await.name;
-    Some(Top { node, app_name, title, coords, pid })
+    Some(Top { node, app_name, title, coords, pid, gtk4 })
 }
 
 /// The X window in front with its accessibility frame.
@@ -1370,13 +1375,12 @@ async fn holds_button(conn: &zbus::Connection, node: &ObjectRefOwned) -> bool {
     }
     false
 }
-/// A menu is open. It gets the keys, and not every app says that it has the keyboard. Yes if nothing tells.
-pub fn menu_open() -> bool {
-    let told = match x() {
-        Some(x) => menu_window(x),
-        None => ask(700, async |conn| menu_shown(conn, &front_top(conn).await?.node).await),
-    };
-    told.unwrap_or(true)
+/// A menu is open. It gets the keys, and not every app says that it has the keyboard. None: nothing tells, only on Wayland.
+pub fn menu_open() -> Option<bool> {
+    match x() {
+        Some(x) => Some(menu_window(x).unwrap_or(true)),
+        None => ask(700, async |conn| menu_shown(conn, &front_top(conn).await?).await),
+    }
 }
 /// On X11 a menu is a window of its own that says what it is.
 fn menu_window(x: &X) -> Option<bool> {
@@ -1385,20 +1389,26 @@ fn menu_window(x: &X) -> Option<bool> {
     let top = x.conn.query_tree(x.root).ok()?.reply().ok()?.children;
     Some(top.into_iter().any(|w| prop(x, w, x.atoms._NET_WM_WINDOW_TYPE).iter().any(|kind| menus.contains(kind)) && shown(w)))
 }
-/// None: the app shows nothing of itself, or too much.
-async fn menu_shown(conn: &zbus::Connection, window: &ObjectRefOwned) -> Option<bool> {
-    let app = proxy::<AccessibleProxy>(conn, window).await?.parent().await.ok()?; // a context menu can be beside the window
+/// On Wayland only the app itself tells. None: it does not. Qt leaves its context menus out of what it shows, GTK 3 those
+/// that belong to a field, and of the others nobody knows: only GTK 4 is believed when it shows none.
+async fn menu_shown(conn: &zbus::Connection, top: &Top) -> Option<bool> {
+    let app = proxy::<AccessibleProxy>(conn, &top.node).await?.parent().await.ok()?; // a context menu can be beside the window
     let mut level = vec![(app, None)];
-    let mut seen = 0;
+    let (mut seen, mut whole) = (0, top.gtk4);
     while !level.is_empty() {
-        let kids = join_all(level.iter().map(|(n, _)| children(conn, n, false))).await;
+        let kids = join_all(level.iter().map(|(n, _)| told_children(conn, n, false))).await;
         let mut next = vec![];
         for ((_, parent), kids) in level.into_iter().zip(kids) {
+            let Some(kids) = kids else {
+                whole = false;
+                continue;
+            };
             seen += kids.len();
             if seen > 2000 {
                 return None;
             }
             let infos = join_all(kids.iter().map(|n| info(conn, n))).await;
+            whole &= infos.iter().all(|i| i.role.is_some());
             for (node, i) in kids.into_iter().zip(infos).filter(|(_, i)| i.is(State::Showing)) {
                 if in_open_menu(i.role, parent) {
                     return Some(true);
@@ -1411,7 +1421,7 @@ async fn menu_shown(conn: &zbus::Connection, window: &ObjectRefOwned) -> Option<
         }
         level = next;
     }
-    (seen > 1).then_some(false)
+    (whole && seen > 1).then_some(false)
 }
 /// Whether something that shows, by its role and the one of what it is in, belongs to an open menu. What lies in the bar always shows.
 fn in_open_menu(role: Option<Role>, parent: Option<Role>) -> bool {

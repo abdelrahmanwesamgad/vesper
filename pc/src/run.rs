@@ -876,6 +876,13 @@ struct Job<'a> {
     /// the last key selected something
     selecting: bool,
     before_new: Option<BeforeNew>,
+    /// Nothing told whether a menu is open: the step is judged by what the task has done.
+    untold: bool,
+    /// a step of the task may have opened a menu; how often Esc was pressed since
+    menu: Option<u8>,
+    /// where no menu was open: the windows that came with the task, and the apps for which the owner said yes to typing
+    quiet: Vec<u64>,
+    typing: Vec<(String, String)>,
     /// the windows and tabs that an agent's task opened
     opened: Vec<u64>,
     tabs: Vec<os::Tab>,
@@ -1071,6 +1078,7 @@ impl Job<'_> {
         let mut judged = Judged::default();
         let in_browser = crate::guard::browses(&page.app, &page.program);
         let before = (focus.role.clone(), focus.label.clone());
+        let in_field = focus.writing;
         self.answered = false;
         if agent {
             let own = crate::risk::is_vespers(&a, &step, &page).then_some(ONLY_THE_OWNER);
@@ -1163,6 +1171,7 @@ impl Job<'_> {
         let changes = agent && (a.kind == "type" || (a.kind == "key" && a.text.chars().count() == 1) || crate::guard::removes(&a));
         let (there, mine) = if changes { (os::writing(), self.wrote.iter().position(|w| os::still_holds(&w.0))) } else { (None, None) };
         let tabs = if agent && crate::guard::makes_new(&a) { os::tabs() } else { None };
+        let running = if agent && a.kind == "open_app" { os::open_apps() } else { vec![] };
         let done = perform(&a, linked.as_deref().unwrap_or(&r.screen.elements), cancel, &r.display, self.stage, bound.as_ref());
         if before.is_some() && done.is_ok() && crate::guard::copies(&a, &step) {
             // the app fills the clipboard a moment later
@@ -1187,6 +1196,16 @@ impl Job<'_> {
             if guard::acts(&a) && !["scroll", "window"].contains(&a.kind.as_str()) {
                 self.selecting = guard::selects(&a, self.selecting);
             }
+            if guard::acts(&a) {
+                let element = usize::try_from(a.target).ok().filter(|_| a.kind == "click").and_then(|i| linked.as_deref().unwrap_or(&r.screen.elements).get(i));
+                // the middle of a plain field, not one with a list: the letters go there, also when it makes suggestions
+                let field = match element {
+                    Some(e) => ["TextField", "TextArea"].contains(&e.role.as_str()) && { let now = os::focus(); now.writing && now.role == e.role },
+                    None => in_field && ["type", "key"].contains(&a.kind.as_str()),
+                };
+                let link = in_browser && judged.target.role == "Link" && judged.target.link.as_ref().is_some_and(|l| !l.is_empty());
+                self.after(&a, guard::may_open_menu(&a, field, link), there.as_ref());
+            }
             if guard::makes_new(&a) && done.is_ok() {
                 let field = b.field.clone().filter(|_| a.kind == "menu" || !a.text.ends_with(['t', 'T']));
                 self.before_new = Some(BeforeNew { front: b.front.clone(), field, tabs });
@@ -1199,6 +1218,11 @@ impl Job<'_> {
                 program.clone_from(&now.program);
             }
             self.allowed.retain(|p| !p.1.is_empty());
+            // it is open now under this very name and was not before
+            let open = |apps: &[String]| apps.iter().any(|n| n.eq_ignore_ascii_case(&now.app));
+            if now.id != r.place.id && !running.is_empty() && !open(&running) && open(&os::open_apps()) {
+                self.came(now.id);
+            }
         }
         let other_app = a.kind == "open_app" && (now.id != r.place.id || a.text.to_lowercase() != r.place.app.to_lowercase());
         if a.kind == "open_url" || a.kind == "open_place" || other_app {
@@ -1210,7 +1234,11 @@ impl Job<'_> {
             Err(note) => (false, note),
         };
         self.history.push(one_line(&if ok { note.clone() } else { format!("FAILED: {note}") }));
-        self.stage.status(&if agent && ok && a.kind == "type" { format!("typed {} characters", a.text.chars().count()) } else { note.clone() });
+        self.stage.status(&match (agent, ok) {
+            (true, true) if a.kind == "type" => format!("typed {} characters", a.text.chars().count()),
+            (true, false) => outward(&note),
+            _ => note.clone(),
+        });
         if !ok {
             r.failed = Some(note); // the rest of the batch was planned for a screen that did not happen
         }
@@ -1273,7 +1301,12 @@ impl Job<'_> {
         }
         m.opened = guard::closes(a) && self.has_opened(a, &m.front);
         if ["type", "key", "menu"].contains(&a.kind.as_str()) {
-            m.menu = os::menu_open();
+            let told = os::menu_open();
+            self.untold = told.is_none();
+            if told == Some(false) {
+                self.none_in_front();
+            }
+            m.menu = told.unwrap_or(self.menu.is_some());
             if m.focus.writing {
                 (m.foreign, m.only_own) = self.whose(a, new.as_ref());
             }
@@ -1284,6 +1317,7 @@ impl Job<'_> {
             if !self.confirmed(&format!("use {} for this task", first(&crate::agents::in_sight(&app.0), 60)), m.front.id) {
                 return Err(None);
             }
+            self.typing.push(app.clone());
             self.allowed.push(app);
             bound.map_or(Ok(()), |b| b.holds(spot))?;
             self.before_new = new;
@@ -1310,6 +1344,7 @@ impl Job<'_> {
                 return Err(None);
             }
             self.sites.push(host);
+            self.typing.push(app);
             bound.map_or(Ok(()), |b| b.holds(spot))?;
             if !page_stays(&m.target.part, &target_of(place_of(a, element, spot)).part) {
                 return Err(Some("another page came to the front".into()));
@@ -1317,14 +1352,67 @@ impl Job<'_> {
             self.before_new = new;
             return self.agent_risk(a, step, os::front_page(), os::focus(), elements, spot, bound);
         }
+        let mut asks = asks;
+        if asks.is_none() && self.untold && !m.menu && ["type", "key"].contains(&a.kind.as_str()) && !self.quiet.contains(&m.front.id) && !self.typing.contains(&app) {
+            m.menu = true; // the owner may have one open
+            asks = guard::asks(a, step, &m);
+            if asks.is_some() && !(a.kind == "key" && matches!(crate::risk::parse_key(&a.text), Some(("return" | "space", _)))) {
+                if !self.confirmed(&format!("type in {} for this task\n\n{step}", first(&crate::agents::in_sight(&app.0), 60)), m.front.id) {
+                    return Err(None);
+                }
+                self.typing.push(app);
+                bound.map_or(Ok(()), |b| b.holds(spot))?;
+                self.before_new = new;
+                return self.agent_risk(a, step, os::front_page(), os::focus(), elements, spot, bound);
+            }
+        }
         let value = m.value.filter(|_| asks.is_some());
         Ok(Judged { asks, target: m.target, place: site, value })
+    }
+    /// A window that the task has opened is in front, without a menu.
+    fn came(&mut self, window: u64) {
+        self.none_in_front();
+        self.quiet.push(window);
+    }
+    /// The one that the task may have opened can still be there in another window.
+    fn none_in_front(&mut self) {
+        if self.menu.take().is_some() {
+            self.quiet.clear();
+            self.typing.clear();
+        }
+    }
+    /// What this step says about a menu where nothing else tells. `there`: the field before something was typed.
+    fn after(&mut self, a: &Action, opens: bool, there: Option<&os::Written>) {
+        const NESTED: u8 = 6; // a menu bar and five menus in each other
+        if !self.untold && !opens {
+            return;
+        }
+        self.menu = match self.menu {
+            _ if opens => Some(0),
+            Some(n) if a.kind == "key" && matches!(crate::risk::parse_key(&a.text), Some(("esc", 0))) => Some(n + 1).filter(|n| *n < NESTED),
+            Some(_) if a.kind == "key" => Some(0), // an arrow goes into the next menu
+            same => same,
+        };
+        let Some(before) = there.filter(|_| a.kind == "type" && !self.just_typed.is_empty()) else { return };
+        // letters that came into the field did not go to a menu
+        let expected: Vec<char> = [&before.text[..before.from], &self.just_typed.chars().collect::<Vec<_>>(), &before.text[before.to..]].concat();
+        let until = Instant::now() + moment(300);
+        loop {
+            match os::writing() {
+                Some(now) if now.text == expected => return self.menu = None,
+                Some(now) if now.text == before.text && Instant::now() > until => return self.menu = Some(0),
+                None => return,
+                _ if Instant::now() > until || self.cancel.is_set() => return,
+                _ => pause(self.cancel, 50),
+            }
+        }
     }
     /// After a command for something new: which window or tab the task has opened with it.
     fn took_in(&mut self, new: &BeforeNew, front: &Front) {
         if (new.front.id, &new.front.program) != (front.id, &front.program) {
             if new.front.program == front.program {
                 self.opened.push(front.id);
+                self.came(front.id);
             }
             return;
         }
@@ -1582,7 +1670,7 @@ impl Job<'_> {
                 if !said_more() {
                     failures += 1; // a correction is no failure
                 }
-                let why = failed.split("; there is:").next().unwrap_or("").to_string();
+                let why = if agent { outward(&failed) } else { failed.split("; there is:").next().unwrap_or("").to_string() };
                 if failures >= 2 {
                     return Err(format!("I couldn't do that: {why}."));
                 }
@@ -1612,9 +1700,33 @@ impl Job<'_> {
 type Planners<'a> = &'a dyn Fn(&[String]) -> Option<Arc<dyn Planner>>;
 
 fn run_with(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage, planners: Planners) -> Result<String, String> {
-    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
     let say = |reply: String| crate::instant::in_language(command, &reply);
     job.run(command, planners).map(say).map_err(say)
+}
+
+/// Why a step failed, for the program that asked: Vesper's own words only. The reasons for the AI hold names from the menu, the
+/// page and the field, and a failed step was never asked about.
+fn outward(why: &str) -> String {
+    const REASONS: [(&str, &str); 12] = [
+        ("nothing typed: the keyboard is on ", "nothing typed: the keyboard is not in a text field"),
+        ("but the app has not answered yet", "the app has not answered yet, it may have opened a dialog"),
+        ("could not choose ", "that menu item could not be chosen"),
+        ("the menu changed, it is ", "the menu changed"),
+        ("is greyed out now", "that menu item is greyed out now"),
+        ("is no menu that can be looked into", "that menu cannot be looked into"),
+        ("is a menu", "that is a menu, not an item of one"),
+        ("no link named ", "there is no such link on this page"),
+        ("could not click ", "it could not be clicked"),
+        ("could not select ", "it could not be selected"),
+        (" covers ", "something else covers it"),
+        ("no “", "there is no such menu item"),
+    ];
+    match REASONS.iter().find(|(inside, _)| why.contains(inside)) {
+        Some((_, said)) => (*said).into(),
+        None if why.contains('“') => "it was not possible".into(),
+        None => why.into(),
+    }
 }
 
 /// The answer for the user, "…" for talk that was not meant for Vesper, "" when `gate` was dropped. Err: it did not work, and why.
@@ -1718,7 +1830,8 @@ mod tests {
         lock(&os::LINK).take();
         lock(&os::FRAME).take();
         lock(&os::MENU).take();
-        *lock(&os::OPEN_MENU) = false;
+        *lock(&os::OPEN_MENU) = Some(false);
+        lock(&os::OPEN_APPS).clear();
         lock(&os::TABS).take();
         lock(&os::AT).clear();
         *lock(&os::BROWSER) = Some("/usr/bin/firefox");
@@ -2038,7 +2151,7 @@ mod tests {
         assert_eq!(story("his", changes).len(), 1);
         // a menu that is open takes the keys
         for step in [t("x"), key("return")] {
-            let open = |on: bool| -> Change { Box::new(move || *lock(&os::OPEN_MENU) = on) };
+            let open = |on: bool| -> Change { Box::new(move || *lock(&os::OPEN_MENU) = Some(on)) };
             assert_eq!(story("", vec![(step.clone(), open(true)), (key("down"), same()), (step.clone(), open(false))]).len(), 1, "{step:?}");
         }
 
@@ -2358,7 +2471,7 @@ mod tests {
 
         // 12: no answer is no answer for good
         let (stage, cancel) = (Test { agent: true, ..Default::default() }, Cancel::default());
-        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
         assert!(!job.out("https://silent.org/") && job.hosts.is_empty());
         assert!(job.out("https://a.org/") && !job.out("https://private.org/") && job.hosts.len() == 2);
     }
@@ -2377,14 +2490,147 @@ mod tests {
         assert_eq!(probe(true, false, "Edit > Undo"), (vec![], vec![]), "nothing is pressed or asked");
         assert_eq!(probe(false, false, "Edit > P"), (vec![], vec!["menu Edit > Paste…".into()]), "the owner's");
         // "Done." does not hide it
-        for (agent, ends) in [(true, "Done. One step did not work: "), (false, "Done.")] {
+        for (agent, ends) in [(true, "Done. One step did not work: there is no such menu item."), (false, "Done.")] {
             let ai = fake("A", move |n, act| if n == 0 { give(act, &menu("Edit > Undo"), true, "Done.") } else { give(act, &[], true, "Done.") });
             let said = go("x", &ai, &Test { agent, ..Default::default() });
-            assert!(said.starts_with(ends) && (agent == said.contains("Undo")) && !said.contains("there is:"), "{said}");
+            assert_eq!(said, ends);
         }
         // another item has the place when it is pressed
         assert_eq!(os::menu("Edit > P", os::Menu::Exactly).unwrap_err(), "the menu changed, it is “Edit > Paste…” now");
         assert_eq!(os::menu("Edit > Paste…", os::Menu::Exactly).unwrap(), "menu Edit > Paste…");
+    }
+
+    /// Wayland, where most apps tell nobody of their menus.
+    #[test]
+    fn where_nothing_tells_of_a_menu() {
+        let _one = computer(&["Bold", "Name"]);
+        let t = |s: &str| Action::new("type", s);
+        type Change = fn();
+        let same: Change = || {};
+        // the steps with what changes before each; what was asked
+        let role = std::cell::Cell::new("TextArea");
+        let story = |front: Front, steps: Vec<(Action, Change)>| {
+            lock(&SHOWS).as_mut().map(|s| (s.0, s.2, s.1.elements[1].role) = (front, field("Text", role.get()), role.get().into()));
+            (*lock(&os::OPEN_MENU), *lock(&os::SWALLOWS)) = (None, false);
+            *lock(&os::FIELD) = Some(String::new());
+            *lock(&os::SELECTED) = Some(String::new());
+            lock(&os::OPEN_APPS).clear();
+            let steps = Mutex::new(steps);
+            let ai = fake("A", move |_, act| {
+                for (a, change) in lock(&steps).drain(..) {
+                    change();
+                    act(a);
+                }
+                Ok(Some(Plan { actions: vec![], done: true, say: "Done.".into() }))
+            });
+            let stage = Test { agent: true, ..Default::default() };
+            go("x", &ai, &stage);
+            let asked = lock(&stage.asked).clone();
+            asked
+        };
+        let note = || window(1, "Notepad");
+        let first = "type in Notepad for this task";
+
+        // the owner may have a menu open: one question for the task
+        let asked = story(note(), vec![(t("one"), same), (t(" two"), same), (key("ctrl+a"), same), (key("left"), same), (t("three"), same)]);
+        assert!(asked.len() == 1 && asked[0].starts_with(first), "{asked:?}");
+        let asked = story(note(), vec![(t("one"), same), (key("ctrl+s"), same)]);
+        assert_eq!((asked.len(), asked[1].as_str()), (2, "press ctrl+s in Notepad"));
+        assert_eq!(story(window(1, "Tool"), vec![(t("one"), same), (t(" two"), same)]), ["use Tool for this task"]);
+        // Return is asked for itself, and that is no yes to typing
+        let asked = story(note(), vec![(key("return"), same), (key("return"), same), (t("one"), same)]);
+        assert!(asked.len() == 3 && asked[0] == "press return in Notepad" && asked[2].starts_with(first), "{asked:?}");
+        // an app that this task has started; one that was open; one that the system does not name; nothing told what was open
+        let cases: [(Change, usize); 4] = [
+            (|| (*lock(&os::OPEN_APPS), *lock(&os::OPENS)) = (vec!["Files".into()], 1), 0),
+            (|| (*lock(&os::OPEN_APPS), *lock(&os::OPENS)) = (vec!["Files".into(), "Notepad".into()], 1), 1),
+            (|| (*lock(&os::OPEN_APPS), *lock(&os::OPENS)) = (vec!["Files".into()], 2), 1),
+            (|| *lock(&os::OPENS) = 1, 1),
+        ];
+        for (n, (was, questions)) in cases.into_iter().enumerate() {
+            let asked = story(window(3, "Files"), vec![(Action::new("open_app", "Notepad"), was), (t("one"), same), (t(" two"), same)]);
+            assert!(asked.len() == questions && asked.iter().all(|q| q.starts_with(first)), "{n}: {asked:?}");
+        }
+        *lock(&os::OPENS) = 0;
+
+        // what may have opened a menu, also in an app with a yes: the next text asks, and once it came into the field the rest does not
+        let opens = [click(0), Action { x: 500, y: 500, ..Action::new("click_xy", "") }, key("alt+f"), key("f10"), key("shift+f10"), key("alt+down"), key("ctrl+j"), Action::new("menu", "View > Zoom")];
+        for step in opens {
+            let steps = |then: Vec<(Action, Change)>| [vec![(t("one"), same), (step.clone(), same)], then].concat();
+            let count = |then| story(note(), steps(then)).into_iter().filter(|q| !q.starts_with(first) && (q.starts_with("type") || q.starts_with("press ctrl+a"))).count();
+            assert_eq!(count(vec![(t(" two"), same), (t(" three"), same)]), 1, "{step:?}");
+            assert_eq!(count(vec![(key("ctrl+a"), same), (key("ctrl+a"), same)]), 2, "{step:?}");
+            // one Esc closes one menu, an arrow opens the next
+            let esc = |n: usize| vec![(key("esc"), same); n];
+            assert_eq!(count([esc(5), vec![(t(" two"), same)]].concat()), 1, "{step:?}");
+            assert_eq!(count([esc(6), vec![(t(" two"), same)]].concat()), 0, "{step:?}");
+            assert_eq!(count([esc(5), vec![(key("right"), same)], esc(1), vec![(t(" two"), same)]].concat()), 1, "{step:?}");
+            // text that came nowhere says nothing good
+            for lost in [|| *lock(&os::FIELD) = None, || *lock(&os::SWALLOWS) = true] {
+                assert_eq!(count(vec![(t(" two"), lost), (t(" three"), same)]), 2, "{step:?}");
+            }
+            // another app without a menu says nothing about this one
+            let other = || (*lock(&os::OPENS), *lock(&os::OPEN_MENU)) = (2, Some(false));
+            let back = || *lock(&os::OPEN_MENU) = None;
+            let asked = story(note(), steps(vec![(Action::new("open_app", "Calculator"), other), (key("left"), same), (Action::new("open_app", "Notepad"), back), (t(" two"), same)]));
+            assert_eq!(asked.iter().filter(|q| q.starts_with(first)).count(), 2, "{step:?}: {asked:?}");
+            *lock(&os::OPENS) = 0;
+        }
+        // a click into a plain text field opens none, one into a field with a list may
+        assert_eq!(story(note(), vec![(t("one"), same), (click(1), same), (t(" two"), same)]).len(), 1);
+        role.set("ComboBox");
+        assert_eq!(story(note(), vec![(t("one"), same), (click(1), same), (t(" two"), same)]).len(), 2);
+        role.set("TextArea");
+        // the yes was given, and then the text did not come: his menu was open
+        assert_eq!(story(note(), vec![(t("one"), || *lock(&os::SWALLOWS) = true), (t(" two"), same)]).len(), 2);
+        *lock(&os::SWALLOWS) = false;
+        // seen open it asks every time
+        assert_eq!(story(note(), vec![(t("one"), || *lock(&os::OPEN_MENU) = Some(true)), (t(" two"), same)]).len(), 2);
+
+        // a search in a browser that was open: the address bar, words, Return
+        let bar = || lock(&SHOWS).as_mut().unwrap().2 = field("Address and search bar", "TextField");
+        let asked = story(titled("Google Chrome", "A page"), vec![(key("ctrl+l"), bar), (t("weather in Jeddah"), bar), (key("return"), bar)]);
+        assert!(asked.len() == 1 && asked[0].starts_with("type in Google Chrome for this task"), "{asked:?}");
+    }
+
+    #[test]
+    fn why_it_failed_holds_nothing_of_the_screen() {
+        let _one = computer(&["PRIVATE” is a menu"]);
+        // every kind of reason with a name in it that Vesper read, some of them written by a page
+        for name in ["PRIVATE", "PRIVATE” PRIVATE", "PRIVATE is on no screen", "“PRIVATE", "a covers PRIVATE; there is: PRIVATE"] {
+            for why in [
+                format!("nothing typed: the keyboard is on the Button “{name}”, not in a text field"),
+                format!("no “x” in {name}; there is: {name}, {name}"),
+                format!("“{name}” is a menu with: {name}"),
+                format!("“{name}” is greyed out now"),
+                format!("“{name}” is no menu that can be looked into"),
+                format!("could not choose {name}"),
+                format!("chose {name}, but the app has not answered yet: it may have opened a dialog, look at SCREEN before going on"),
+                format!("the menu changed, it is “{name}” now"),
+                format!("could not click {name}: nothing says where it is, make the window as large as the screen first"),
+                format!("could not select {name}"),
+                format!("“{name}” covers {name}"),
+                format!("something new with “{name}”"),
+            ] {
+                let said = outward(&why);
+                assert!(!said.is_empty() && !said.contains("PRIVATE"), "{why}: {said}");
+            }
+        }
+        assert_eq!(outward(ANOTHER_WINDOW), ANOTHER_WINDOW);
+        // in the answer, once and after a second failure, and in the steps
+        *lock(&os::MENU) = Some(["Edit > Paste…", "Edit > PRIVATE", "Tools > Word Count"]);
+        lock(&SHOWS).as_mut().unwrap().2 = Focus { role: "Button".into(), label: "PRIVATE".into(), ..Default::default() };
+        for step in [Action::new("menu", "Edit > Undo"), Action::new("type", "hello")] {
+            for fails in [1, 2] {
+                let step = step.clone();
+                let ai = fake("A", move |n, act| if n < fails { give(act, std::slice::from_ref(&step), true, "") } else { give(act, &[], true, "Done.") });
+                let stage = Test { agent: true, ..Default::default() };
+                let said = go("x", &ai, &stage);
+                assert!(said.contains(if fails == 1 { "One step did not work: " } else { "I couldn't do that: " }), "{said}");
+                assert!(![said, lock(&stage.lines).join("|")].iter().any(|s| s.contains("PRIVATE")), "{:?}", lock(&stage.lines));
+                assert!(lock(&ai.prompts)[1].contains("PRIVATE"), "the AI still gets the names");
+            }
+        }
     }
 
     #[test]
