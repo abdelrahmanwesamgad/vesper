@@ -3,9 +3,11 @@
 mod action;
 mod ai;
 mod canvas;
+mod client;
 mod ear;
 mod hearing;
 mod instant;
+mod mcp;
 mod os;
 mod paint;
 mod risk;
@@ -94,7 +96,7 @@ fn command(args: &[String]) -> Result<String, String> {
             let hints: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).flat_map(|a| a.split(',')).map(|h| h.trim().to_string()).collect();
             ear::hear_file(file, &hints, rest.contains(&"--doze"), rest.contains(&"--real"))
         }
-        _ => Err("usage: vesper [listen] | version | screen | step '<action as JSON>' | do \"<command>\" [--yes] | hear <file.wav> [names,...] [--doze] [--real]".into()),
+        _ => Err("usage: vesper [listen] | version | do \"<command>\" | screen | status | stop | mcp | hear <file.wav> [names,...] [--doze] [--real]".into()),
     }
 }
 
@@ -107,6 +109,27 @@ fn main() -> ExitCode {
         os::settle();
         update::start_again();
         return ExitCode::from(code as u8);
+    }
+    // For other programs, answered by the running Vesper. A trial build keeps its own `do` and `screen` for the tests.
+    match args[0].as_str() {
+        // no console: its input and output are the pipes of whoever started it
+        "mcp" if args.len() == 1 => {
+            mcp::command();
+            return ExitCode::SUCCESS;
+        }
+        "mcp" => {
+            #[cfg(windows)]
+            os::terminal();
+            eprintln!("usage: vesper mcp");
+            return ExitCode::from(2);
+        }
+        "do" | "screen" if cfg!(feature = "trial") => {}
+        "do" | "screen" | "status" | "stop" => {
+            #[cfg(windows)]
+            os::terminal();
+            return client::command(&args);
+        }
+        _ => {}
     }
     #[cfg(windows)]
     os::terminal();
