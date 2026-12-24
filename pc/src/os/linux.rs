@@ -3135,7 +3135,7 @@ async fn choose(conn: &zbus::Connection, path: &str, how: Menu) -> Result<String
     }
     let mut level = menu_items(conn, &bar).await;
     let titles = |level: &[(ObjectRefOwned, String)]| level.iter().map(|l| l.1.clone()).collect::<Vec<_>>();
-    let (mut chosen, mut way) = (None, Path::new(how));
+    let (mut chosen, mut way) = (None, MenuPath::new(how));
     for name in names {
         let i = way.take(name, &titles(&level))?;
         let (node, _) = level.swap_remove(i);

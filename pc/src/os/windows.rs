@@ -2145,7 +2145,7 @@ fn classic_menu(window: isize, bar: HMENU, names: &[String], how: Menu) -> Resul
         unsafe { SendMessageTimeoutW(hwnd(window), message, WPARAM(m.0 as usize), LPARAM(place as isize), SMTO_ABORTIFHUNG, 500, None) };
     };
     shown(WM_INITMENU, bar, 0);
-    let (mut level, mut chosen, mut way): (HMENU, Option<(HMENU, i32)>, Path) = (bar, None, Path::new(how));
+    let (mut level, mut chosen, mut way): (HMENU, Option<(HMENU, i32)>, MenuPath) = (bar, None, MenuPath::new(how));
     for name in names {
         let titles: Vec<String> = (0..count(level)).map(|i| title(level, i)).collect();
         let i = way.take(name, &titles)?;
@@ -2212,7 +2212,7 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], how: Menu, o
     if level.is_empty() {
         return Err(none());
     }
-    let mut way = Path::new(how);
+    let mut way = MenuPath::new(how);
     for (n, name) in names.iter().enumerate() {
         let titles: Vec<String> = level.iter().map(current_name).collect();
         let item = level[way.take(name, &titles)?].clone();

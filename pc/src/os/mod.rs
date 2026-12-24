@@ -227,14 +227,14 @@ fn names_of(titles: &[String]) -> String {
     titles.iter().filter(|t| !t.is_empty()).take(40).cloned().collect::<Vec<_>>().join(", ")
 }
 /// The way down from the menu bar, by the titles that the app gives.
-struct Path {
+struct MenuPath {
     how: Menu,
     english: bool,
     taken: Vec<String>,
 }
-impl Path {
-    fn new(how: Menu) -> Path {
-        Path { how, english: false, taken: vec![] }
+impl MenuPath {
+    fn new(how: Menu) -> MenuPath {
+        MenuPath { how, english: false, taken: vec![] }
     }
     /// Whether the names in the menu are neither listed nor found by their beginning. For an agent only those known as harmless
     /// are, by their English titles: nothing tells the private ones in another language.

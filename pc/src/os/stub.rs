@@ -258,7 +258,7 @@ pub fn window(how: &str) -> Result<String, String> {
 pub fn menu(path: &str, how: Menu) -> Result<String, String> {
     let Some(all) = *MENU.lock().unwrap() else { return how.ends(path, path).unwrap_or_else(|| did(format!("menu {path}"))) };
     let mut level: Vec<Vec<String>> = all.iter().map(|p| p.split(" > ").map(String::from).collect()).collect();
-    let mut way = Path::new(how);
+    let mut way = MenuPath::new(how);
     for (n, name) in path.split('>').map(str::trim).enumerate() {
         let mut titles: Vec<String> = level.iter().filter_map(|p| p.get(n).cloned()).collect();
         if n == 0 {
