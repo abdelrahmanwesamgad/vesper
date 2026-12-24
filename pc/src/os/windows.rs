@@ -363,7 +363,22 @@ pub fn front() -> Front {
 pub fn front_page() -> Front {
     let mut front = front();
     let h = front.id as isize;
-    if h == 0 || program(h).1 != "systemsettings" {
+    if h == 0 {
+        return front;
+    }
+    // the old Control Panel is a folder of the File Explorer, its small windows belong to rundll32, and the one that turns the
+    // questions of Windows off to dllhost
+    let exe = program(h).1;
+    let old = match exe.as_str() {
+        "rundll32" => true,
+        "dllhost" => class_of(h) == "NativeHWNDHost",
+        "explorer" => in_control_panel(h),
+        _ => false,
+    };
+    if old {
+        front.app = "Control Panel".into();
+    }
+    if exe != "systemsettings" {
         return front;
     }
     let names = ask(Duration::from_millis(1000), move |uia| {
@@ -385,6 +400,18 @@ pub fn front_page() -> Front {
     });
     front.window = names.flatten().unwrap_or_default().join(" > ");
     front
+}
+
+/// The address bar there says "Address: Control Panel\User Accounts", all of it in the language of Windows.
+fn in_control_panel(h: isize) -> bool {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let name = NAME.get_or_init(|| {
+        let mut b = [0u16; 256];
+        let read = unsafe { SHLoadIndirectString(w!("@shell32.dll,-4161"), &mut b, None) };
+        let name = wide(&b).trim().to_string();
+        if read.is_ok() && !name.is_empty() { name } else { "Control Panel".into() }
+    });
+    child_windows(h).into_iter().any(|c| class_of(c) == "ToolbarWindow32" && title_of(c).contains(name.as_str()))
 }
 
 /// The settings of Windows 10 have no path. There "Privacy" stands in front of the list of its pages, and the page's own title

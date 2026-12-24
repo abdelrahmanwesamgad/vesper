@@ -206,3 +206,32 @@ fn the_settings_tell_their_page() {
     assert!(!guarded(&display), "{display:?}");
     press("alt+f4").unwrap();
 }
+
+/// The old Control Panel and its small windows.
+#[test]
+#[ignore]
+fn the_old_settings_are_known() {
+    start().unwrap();
+    for (what, asks) in [
+        ("control /name Microsoft.UserAccounts", true),
+        ("control /name Microsoft.CredentialManager", true),
+        ("control", true),
+        ("netplwiz", true),
+        ("UserAccountControlSettings", true),
+        ("SystemPropertiesRemote", true),
+        ("rundll32 shell32.dll,Control_RunDLL inetcpl.cpl", true),
+        ("explorer C:\\Windows", false),
+    ] {
+        let before = foreground();
+        let (program, rest) = what.split_once(' ').unwrap_or((what, ""));
+        std::process::Command::new(program).raw_arg(rest).spawn().unwrap();
+        assert!(wait(8000, || ![before, 0].contains(&foreground()) && !front().window.is_empty()), "{what}");
+        sleep(Duration::from_millis(1500));
+        let t = Instant::now();
+        let page = front_page();
+        println!("{what}: {page:?} in {:?}", t.elapsed());
+        press("alt+f4").unwrap();
+        wait(3000, || foreground() != page.id as isize);
+        assert_eq!(crate::risk::guards_privacy(&page.app, &page.window), asks, "{what}: {page:?}");
+    }
+}

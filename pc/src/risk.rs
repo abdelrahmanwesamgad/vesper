@@ -617,6 +617,13 @@ fn is_settings_app(app: &str) -> bool {
             | "xfce4-settings-manager"
             | "cinnamon settings"
             | "windows security"
+            // small old windows of Windows, by the names of their programs
+            | "netplwiz"
+            | "systempropertiesadvanced"
+            | "systempropertiescomputername"
+            | "systempropertiesprotection"
+            | "systempropertiesremote"
+            | "optionalfeatures"
             // like GNOME's before 46: the window does not say which page is open, so every one asks
             | "budgie-control-center"
             // Xfce, MATE and LXQt open each page as a program of its own; these are the ones to be careful with
@@ -1077,6 +1084,10 @@ mod tests {
             assert!(guards_privacy(app, page), "{app}");
         }
         assert!(!guards_privacy("Cinnamon-settings display", "Bildschirm") && !guards_privacy("Xfce4-display-settings", "Display"));
+        for (app, page) in [("Control Panel", "User Accounts"), ("Control Panel", "Anmeldeinformationsverwaltung"), ("Netplwiz", "User Accounts"), ("Systempropertiesremote", "System Properties")] {
+            assert!(guards_privacy(app, page), "{app}");
+        }
+        assert!(!guards_privacy("Control Panel", "Sound") && !guards_privacy("File Explorer", "User Accounts"));
         assert!(guards_privacy("Settings", "صفحة جديدة"));
         assert!(guards_privacy("Settings", ""));
         assert!(guards_privacy("System Settings", "Privacy — System Settings"));
