@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.10**
+- Dutch, Polish and Ukrainian: a few short commands are understood that speech recognition writes with a wrong letter.
+
 **New in 0.4.9**: Dutch, Polish and Ukrainian
 - Menus, messages, questions and the short commands that work without the AI: "open de notities", "otwórz muzykę", "нова вкладка". Buttons that delete, send or pay are known in these languages too, so Vesper asks first.
 - On Windows and Linux you can speak them: choose yours in the menu "I speak". It is the same speech model as for German or French, so nobody downloads it twice. Short commands in Ukrainian are often misheard; whole sentences are not.

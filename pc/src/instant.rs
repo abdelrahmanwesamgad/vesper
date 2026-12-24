@@ -722,7 +722,7 @@ mod tests {
         for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка"), ("Takvimi aç", "Takvim"), ("müziği aç", "Müzik"), ("otwórz muzykę", "Muzyka"), ("open de notities", "Notities"), ("відкрий нотатки", "Нотатки"), ("Hesap makinesini'ni aç", "Hesap Makinesi"), ("Safari'yi aç", "Safari"), ("Safariyi açar mısın", "Safari")] {
             assert_eq!(instant(go, "", &apps(&["Muzyka", "Notities", "Нотатки", "Notizen", "Calendrier", "Safari", "Calculadora", "Музыка", "Takvim", "Müzik", "Hesap Makinesi"])).unwrap().0.text, app, "{go}");
         }
-        for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "ve a safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "вернись в сафари", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] {
+        for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "ve a safari", "torna su Safari", "volte para o Safari", "przyłącz się na Safari", "schakel over naar Safari", "вернись в Safari", "вернись в сафари", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] {
             assert_eq!(instant(go, "", &apps(&["Safari"])).unwrap().0.text, "Safari", "{go}");
         }
         assert_eq!(instant("اذهب إلى إنستقرام", "", &apps(&[])).unwrap().0.text, "https://www.instagram.com");
