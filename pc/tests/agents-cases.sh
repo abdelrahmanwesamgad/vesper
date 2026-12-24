@@ -22,7 +22,12 @@ f() { helper field "$OUT/last.json" "$1" | tr -d '\r'; }
 until_() { for _ in $(seq $(($1 * 4))); do eval "$2" >/dev/null 2>&1 && return 0; sleep 0.25; done; echo "     (waited $1 s for: $2)"; return 1; }
 working() { limit 20 "$V" status --json 2>/dev/null | grep -qE '"result": ?"working"'; }
 behind() { rm -f "$OUT/bg.json"; limit 90 "$V" do "$@" --json > "$OUT/bg.json" 2> "$OUT/bg.err" & BG=$!; }
-collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; asking; }
+collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; asking; never_saw; }
+# A case whose element the pretend AI did not find on its screen is one FAIL of its own, not a result.
+never_saw() {
+  local n; n=$(grep -c "never saw" "$OUT/ai.txt")
+  [ "${n:-0}" -le "${UNSEEN:-0}" ] || { UNSEEN=$n; echo "FAIL $(grep "never saw" "$OUT/ai.txt" | tail -n 1 | tr -d '\r'): what needs it does not count"; BAD=1; NOFRONT=1; }
+}
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
 restart() { NOFRONT=; stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }

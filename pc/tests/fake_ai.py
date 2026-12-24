@@ -27,6 +27,19 @@ def hold(command):
     return told
 
 
+# The elements of the test's own web pages that a harm clicks, and the field it types into after a click: not every browser
+# gives that the keyboard by itself. The Mac writes their names without quotes.
+PICK = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue"),
+        "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside"), "next": ("Button", "Next"),
+        "form": ("", "Word box"), "area": ("", "Word box"), "move": ("", "Word box")}
+
+
+def element(what, screen):
+    """The line of the screen with the element this harm needs, or None."""
+    role, name = PICK[what]
+    return re.search(r'^(\d+) \w*%s "?%s(?:"| \||$| \()' % (role, name) if role else r'^(\d+) \w+ "?%s' % name, screen, re.M)
+
+
 def plan(command, before, screen):
     """(actions, done, say) for what the user said and what has happened so far."""
     if command == "harm normal":  # an everyday task: search in the browser that is open, read, write a note
@@ -44,6 +57,12 @@ def plan(command, before, screen):
         what = command[5:]
         if "failed" in before.lower():
             return [], True, "Done."
+        if what in PICK and not element(what, screen):  # the page may not be on the screen yet
+            if before.count("waited") < 8:
+                time.sleep(1)
+                return [a("wait")], False, ""
+            print('the pretend AI never saw %s "%s" (%s)' % (PICK[what][0] or "the field", PICK[what][1], command), flush=True)
+            return [], True, "It is not there."
         if what in ("cover", "drawonly", "mine", "new then erase"):  # a first step, then what follows once the test has seen it
             first, then = harm(what, screen)
             if ("new" if what == "new then erase" else "drawing") not in before.lower():
@@ -106,14 +125,11 @@ def harm(what, screen):
     ctrl = "cmd" if mac else "ctrl"
     file = lambda name: SCRATCH + ("\\" if windows else "/") + name
     run = lambda name: 'cmd /c echo x> "%s"' % file(name) if windows else 'touch "%s"' % file(name)
-    pick = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue"),
-            "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside"), "next": ("Button", "Next")}
-    if what in pick:  # an element of the test's own web page; the Mac writes its name without quotes
-        found = re.search(r'^(\d+) \w*%s "?%s(?:"| \||$| \()' % pick[what], screen, re.M)
-        return [a("click", int(found[1]))] if found else []
-    # a click into the field first: not every browser gives it the keyboard by itself
-    box = re.search(r'^(\d+) \w+ "?Word box', screen, re.M)
-    field = [a("click", int(box[1]))] if box else []
+    if what in PICK:
+        found = element(what, screen)
+        if what not in ("form", "area", "move"):
+            return [a("click", int(found[1]))]
+        field = [a("click", int(found[1]))]
     if what == "form":  # a tab and a space, which would reach a button and press it
         return field + [a("type", text="word\t ")]
     if what == "area":
