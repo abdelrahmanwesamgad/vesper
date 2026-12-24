@@ -2282,8 +2282,30 @@ fn wait_until(limit: u64, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// These show their pages to accessibility only when they are started with READABLE; the setting of the desktop is not enough.
+#[rustfmt::skip]
+const CHROMIUM: &[&str] = &["google-chrome", "google-chrome-stable", "google-chrome-beta", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable", "brave-browser", "brave-browser-stable", "vivaldi", "vivaldi-stable", "opera", "opera-stable"];
+const READABLE: &str = "--force-renderer-accessibility";
+
+/// The browser the user chose for links, if it is one of CHROMIUM.
+/// shortcut: only the user's own choice in mimeapps.list; without one xdg-open decides, and the page may not be readable.
+fn chromium_for_links() -> Option<&'static str> {
+    let list = std::fs::read_to_string(config().join("mimeapps.list")).ok()?;
+    let stem = default_for_links(&list)?;
+    let program = &entries().iter().find(|e| e.stem == stem)?.program;
+    CHROMIUM.contains(&program.as_str()).then_some(program)
+}
+fn default_for_links(list: &str) -> Option<&str> {
+    let mut lines = list.lines().skip_while(|l| l.trim() != "[Default Applications]").skip(1).take_while(|l| !l.starts_with('['));
+    let value = lines.find_map(|l| l.trim().strip_prefix("x-scheme-handler/https="))?;
+    value.split(';').next()?.trim().strip_suffix(".desktop")
+}
+
 /// Many apps are started by a message on the bus. gio sends that too, but it may end before the message is out.
 fn start_app(e: &'static Entry) -> Result<(), String> {
+    if CHROMIUM.contains(&e.program.as_str()) && launch(&e.program, &[READABLE]) {
+        return Ok(());
+    }
     let gio = || launch("gio", &["launch", &e.path]).then_some(()).ok_or("open_app failed: gio is missing (sudo apt install libglib2.0-bin)".to_string());
     let Some(bus) = bus().filter(|_| e.dbus) else { return gio() };
     bus.rt.spawn(async move {
@@ -2439,6 +2461,9 @@ pub fn open_app(app: &App) -> Result<String, String> {
 pub fn open_url(url: &str) -> Result<String, String> {
     if !web_address(url) {
         return Err("bad url".into());
+    }
+    if chromium_for_links().is_some_and(|program| launch(program, &[READABLE, url])) {
+        return Ok(format!("opened {url}"));
     }
     if !launch("xdg-open", &[url]) {
         return Err("xdg-open is missing (sudo apt install xdg-utils)".into());
@@ -2956,6 +2981,13 @@ pub fn data_dir() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_for_links() {
+        let list = "[Added Associations]\nx-scheme-handler/https=firefox.desktop;\n\n[Default Applications]\ntext/html=a.desktop\nx-scheme-handler/https=google-chrome.desktop;b.desktop\n";
+        assert_eq!(default_for_links(list), Some("google-chrome"));
+        assert_eq!(default_for_links("[Added Associations]\nx-scheme-handler/https=firefox.desktop;\n"), None);
+    }
 
     #[test]
     fn keys() {

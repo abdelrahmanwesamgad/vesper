@@ -259,3 +259,42 @@ fn the_settings_of_other_desktops_tell_their_page() {
         assert_eq!(crate::risk::guards_privacy(&page.app, &page.window), asks, "{page:?}");
     }
 }
+
+/// Chrome hides its pages from accessibility unless it is started for it: once as an app, once with a link.
+#[test]
+#[ignore]
+fn chrome_shows_its_pages() {
+    if !in_path("google-chrome") {
+        println!("skipped, not installed: google-chrome");
+        return;
+    }
+    start().unwrap();
+    let close = || {
+        let _ = std::process::Command::new("pkill").args(["-f", "/chrome/chrome"]).status();
+        assert!(wait_until(10_000, || !front().app.contains("Chrome")), "{:?}", front());
+    };
+    let chrome = apps().into_iter().find(|a| a.name == "Google Chrome").expect("not among the apps");
+    println!("{:?}", open_app(&chrome));
+    assert!(wait_until(20_000, || !read_screen().elements.is_empty()), "nothing can be read in {:?}", front());
+    println!("as an app: {} elements in {:?}", read_screen().elements.len(), front());
+    close();
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for mut c in server.incoming().flatten() {
+            let _ = c.read(&mut [0; 4096]);
+            let page = "<title>Bats</title><a href='/more'>All about bats</a>";
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+        }
+    });
+    std::fs::write(config().join("mimeapps.list"), "[Default Applications]\nx-scheme-handler/https=google-chrome.desktop\n").unwrap();
+    open_url(&url).unwrap();
+    let there = wait_until(20_000, || read_screen().elements.iter().any(|e| e.label.contains("All about bats")));
+    let page = web_page();
+    println!("with a link: {page:?}, {} elements in {:?}", read_screen().elements.len(), front());
+    assert!(there, "the link of the page cannot be read");
+    close();
+    assert_eq!(page.map(|p| p.0), Some(url));
+}
