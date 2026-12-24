@@ -100,21 +100,47 @@ pub fn target(of: Spot) -> Target {
     let next = |pages: &mut Vec<Part>| if pages.len() > 1 { pages.remove(0) } else { pages.first().cloned().unwrap_or_default() };
     let (label, role) = match of {
         Spot::On(e) => (e.label.clone(), e.role.clone()),
-        Spot::At(..) => return Target { part: next(&mut pages), ..Default::default() },
+        Spot::At(..) => {
+            let label = AT.lock().unwrap().clone();
+            let role = if label.is_empty() { String::new() } else { shows().1.elements[0].role.clone() };
+            (label, role)
+        }
         Spot::Keyboard => (focus().label, focus().role),
     };
     // each look takes the next one, the last one stays
     let page = next(&mut pages);
-    let part = if label.starts_with("Address") { Part::Around } else { page };
-    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frame: FRAME.lock().unwrap().clone() }
+    let (part, frame) = match page {
+        _ if label.starts_with("Address") => (Part::Around, None),
+        Part::Page(address) => part_of_pages(&FRAME.lock().unwrap().iter().cloned().chain([address]).collect::<Vec<_>>()),
+        part => (part, None),
+    };
+    Target { part, role, link: LINK.lock().unwrap().clone(), search: label == "Search the site", frame }
 }
 /// The very field that has the keyboard, to be compared later. None: nothing tells.
 pub type Holder = u64;
 pub fn holder() -> Option<Holder> {
-    Some(*HOLDER.lock().unwrap())
+    Some(*HOLDER.lock().unwrap()).filter(|h| *h != 0)
 }
-pub fn still_holds(h: &Holder) -> bool {
-    holder() == Some(*h)
+/// Whether the keyboard is in this field. None: nothing tells.
+pub fn holds(h: &Holder) -> Option<bool> {
+    holder().map(|now| now == *h)
+}
+/// Its text and what is selected in it: the last such words, or words that are only there while they are selected.
+pub fn writing() -> Option<Written> {
+    let (all, selected) = (field()?, selection()?);
+    Some(match all.rfind(&selected) {
+        Some(at) => Written::new(&all[..at], &selected, &all[at + selected.len()..]),
+        None => Written::new(&all, &selected, ""),
+    })
+}
+pub type Tab = u64;
+pub static TABS: Mutex<Option<(Vec<Tab>, usize)>> = Mutex::new(None);
+/// None: too many parts to tell.
+pub fn tabs() -> Option<Tabs> {
+    Some(TABS.lock().unwrap().clone().map_or_else(Tabs::default, |(all, front)| Tabs { all, front: Some(front) }))
+}
+pub fn among(tab: &Tab, all: &[Tab]) -> Option<bool> {
+    Some(all.contains(tab))
 }
 /// What is selected where the keyboard is; None if that cannot be told.
 pub fn selection() -> Option<String> {

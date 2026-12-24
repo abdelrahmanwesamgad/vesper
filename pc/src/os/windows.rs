@@ -781,6 +781,10 @@ fn range_text(range: &IUIAutomationTextRange, most: i32) -> String {
 pub fn selected_text() -> String {
     selection().unwrap_or_default()
 }
+/// Nothing lies between its ends.
+fn is_caret(r: &IUIAutomationTextRange) -> bool {
+    unsafe { r.CompareEndpoints(TextPatternRangeEndpoint_Start, r, TextPatternRangeEndpoint_End) }.is_ok_and(|n| n == 0)
+}
 /// What is selected where the keyboard is; None if that cannot be told.
 pub fn selection() -> Option<String> {
     if secrets_in_front() {
@@ -794,7 +798,10 @@ pub fn selection() -> Option<String> {
         let text: IUIAutomationTextPattern = pattern(&e, UIA_TextPatternId)?;
         let ranges = unsafe { text.GetSelection() }.ok()?;
         let n = unsafe { ranges.Length() }.ok()?;
-        Some((0..n).filter_map(|i| unsafe { ranges.GetElement(i) }.ok()).map(|r| range_text(&r, 100_000)).collect::<String>())
+        let parts: Vec<IUIAutomationTextRange> = (0..n).filter_map(|i| unsafe { ranges.GetElement(i) }.ok()).collect();
+        let words: String = parts.iter().map(|r| range_text(r, 100_000)).collect();
+        // a selection of pictures has no words, and is one
+        (!words.is_empty() || parts.iter().all(is_caret)).then_some(words)
     })
     .flatten()
 }
@@ -1001,14 +1008,91 @@ pub fn holder() -> Option<Holder> {
     let window = foreground();
     ask(Duration::from_millis(600), move |uia| Some(Handle { element: Some(unsafe { uia.GetFocusedElement() }.ok()?), window })).flatten()
 }
-pub fn still_holds(h: &Holder) -> bool {
+/// Whether the keyboard is in this field. None: nothing tells.
+pub fn holds(h: &Holder) -> Option<bool> {
     let before = h.clone();
     let same = ask(Duration::from_millis(600), move |uia| {
         let before = before; // as in target()
         let now = unsafe { uia.GetFocusedElement() }.ok()?;
         unsafe { uia.CompareElements(before.element.as_ref()?, &now) }.ok().map(|same| same.as_bool())
     });
-    same.flatten() == Some(true)
+    same.flatten()
+}
+/// Its text and what is selected in it. None: nothing tells, or it is very long.
+pub fn writing() -> Option<Written> {
+    if secrets_in_front() {
+        return None;
+    }
+    ask(Duration::from_secs(1), |uia| {
+        const MOST: i32 = 100_000;
+        let e = unsafe { uia.GetFocusedElement() }.ok()?;
+        if unsafe { e.CurrentIsPassword() }.map_or(true, |b| b.as_bool()) {
+            return None;
+        }
+        let text: IUIAutomationTextPattern = pattern(&e, UIA_TextPatternId)?;
+        let ranges = unsafe { text.GetSelection() }.ok()?;
+        if unsafe { ranges.Length() }.ok()? != 1 {
+            return None;
+        }
+        let selected = unsafe { ranges.GetElement(0) }.ok()?;
+        let (before, after) = unsafe { (text.DocumentRange().ok()?, text.DocumentRange().ok()?) };
+        unsafe { before.MoveEndpointByRange(TextPatternRangeEndpoint_End, &selected, TextPatternRangeEndpoint_Start) }.ok()?;
+        unsafe { after.MoveEndpointByRange(TextPatternRangeEndpoint_Start, &selected, TextPatternRangeEndpoint_End) }.ok()?;
+        let read = |r: &IUIAutomationTextRange| {
+            let s = unsafe { r.GetText(MOST) }.ok()?.display().to_string();
+            (s.encode_utf16().count() < MOST as usize).then_some(s)
+        };
+        let words = read(&selected)?;
+        if words.is_empty() && !is_caret(&selected) {
+            return None;
+        }
+        Some(Written::new(&read(&before)?, &words, &read(&after)?))
+    })
+    .flatten()
+}
+pub type Tab = Handle;
+/// None: too many parts to tell.
+pub fn tabs() -> Option<Tabs> {
+    let window = foreground();
+    ask(Duration::from_millis(900), move |uia| {
+        let every = unsafe { uia.CreateTrueCondition() }.ok()?;
+        let mut todo = vec![unsafe { uia.ElementFromHandle(hwnd(window)) }.ok()?];
+        let (mut found, mut shown, mut seen) = (Tabs::default(), vec![], 0);
+        while let Some(e) = todo.pop() {
+            for part in all_of(&e, TreeScope_Children, &every) {
+                seen += 1;
+                if seen > 600 {
+                    return None;
+                }
+                let kind = unsafe { part.CurrentControlType() }.ok()?;
+                if kind == UIA_TabItemControlTypeId {
+                    let selected = pattern::<IUIAutomationSelectionItemPattern>(&part, UIA_SelectionItemPatternId);
+                    if selected.is_some_and(|p| unsafe { p.CurrentIsSelected() }.is_ok_and(|b| b.as_bool())) {
+                        shown.push(found.all.len());
+                    }
+                    found.all.push(Handle { element: Some(part), window });
+                } else if kind != UIA_DocumentControlTypeId {
+                    todo.push(part);
+                }
+            }
+        }
+        found.front = shown.first().copied().filter(|_| shown.len() == 1);
+        Some(found)
+    })
+    .flatten()
+}
+pub fn among(tab: &Tab, all: &[Tab]) -> Option<bool> {
+    let (tab, all) = (tab.clone(), all.to_vec());
+    ask(Duration::from_millis(600), move |uia| {
+        let (tab, all) = (tab, all); // as in target()
+        for other in &all {
+            if unsafe { uia.CompareElements(tab.element.as_ref()?, other.element.as_ref()?) }.ok()?.as_bool() {
+                return Some(true);
+            }
+        }
+        Some(false)
+    })
+    .flatten()
 }
 
 /// The whole text of the field that has the keyboard, never of one for a password.

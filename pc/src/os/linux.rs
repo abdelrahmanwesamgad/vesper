@@ -1379,8 +1379,75 @@ pub type Holder = ObjectRefOwned;
 pub fn holder() -> Option<Holder> {
     ask(700, async |conn| Some(focused(conn).await?.0))
 }
-pub fn still_holds(h: &Holder) -> bool {
-    holder().as_ref() == Some(h)
+/// Whether the keyboard is in this field. None: nothing tells.
+pub fn holds(h: &Holder) -> Option<bool> {
+    holder().map(|now| now == *h)
+}
+/// Its text and what is selected in it. None: nothing tells, or it is very long.
+pub fn writing() -> Option<Written> {
+    if secrets_in_front() {
+        return None;
+    }
+    ask(1000, async |conn| {
+        let (node, i, _) = focused(conn).await?;
+        if i.role == Some(Role::PasswordText) || !i.has(Interface::Text) {
+            return None;
+        }
+        let p: TextProxy = proxy(conn, &node).await?;
+        let count = p.character_count().await.ok()?;
+        let (from, to) = match p.get_n_selections().await.ok()? {
+            0 => p.caret_offset().await.ok().map(|at| (at, at))?,
+            1 => p.get_selection(0).await.ok()?,
+            _ => return None,
+        };
+        let text: Vec<char> = match count {
+            0 => vec![],
+            1..=100_000 => p.get_text(0, count).await.ok()?.chars().collect(),
+            _ => return None,
+        };
+        let (from, to) = (usize::try_from(from.min(to)).ok()?, usize::try_from(from.max(to)).ok()?);
+        // some apps count other signs than they give
+        if text.len() != count as usize || to > text.len() {
+            return None;
+        }
+        let part = |s: &[char]| s.iter().collect::<String>();
+        Some(Written::new(&part(&text[..from]), &part(&text[from..to]), &part(&text[to..])))
+    })
+}
+pub type Tab = ObjectRefOwned;
+/// None: too many parts to tell.
+pub fn tabs() -> Option<Tabs> {
+    ask(900, async |conn| {
+        let mut level = vec![front_top(conn).await?.node];
+        let (mut found, mut shown, mut seen) = (Tabs::default(), vec![], 0);
+        while !level.is_empty() {
+            let kids: Vec<ObjectRefOwned> = join_all(level.iter().map(|n| children(conn, n, false))).await.concat();
+            seen += kids.len();
+            if seen > 600 {
+                return None;
+            }
+            let infos = join_all(kids.iter().map(|n| info(conn, n))).await;
+            level = vec![];
+            for (node, i) in kids.into_iter().zip(infos) {
+                match i.role {
+                    Some(Role::PageTab) => {
+                        if i.is(State::Selected) {
+                            shown.push(found.all.len());
+                        }
+                        found.all.push(node);
+                    }
+                    Some(Role::DocumentWeb | Role::DocumentFrame) => {}
+                    _ if i.is(State::Showing) => level.push(node),
+                    _ => {}
+                }
+            }
+        }
+        found.front = shown.first().copied().filter(|_| shown.len() == 1);
+        Some(found)
+    })
+}
+pub fn among(tab: &Tab, all: &[Tab]) -> Option<bool> {
+    Some(all.contains(tab))
 }
 
 /// A number that is another one after every change of the clipboard. None: nothing tells, as on Wayland.

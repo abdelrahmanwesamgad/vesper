@@ -100,11 +100,15 @@ pub struct Target {
     /// the page of the innermost frame, if it lies in one
     pub frame: Option<String>,
 }
+/// What a frame without an address of its own shows is of the page around it.
+fn has_no_host(address: &str) -> bool {
+    ["about:", "data:", "blob:"].iter().any(|s| address.starts_with(s))
+}
 /// From the addresses of the pages around something, the inner one first: the outermost counts, a page can hold others.
 /// Vivaldi draws its own window as a page, which is none.
 pub fn part_of_pages(pages: &[String]) -> (Part, Option<String>) {
     let pages: Vec<&String> = pages.iter().filter(|p| !p.starts_with("chrome-extension://mpognobbkildjkofajifpdfhcoklimli/")).collect();
-    let frame = if pages.len() > 1 { Some(pages[0].clone()) } else { None };
+    let frame = pages.iter().rev().skip(1).rev().find(|p| !has_no_host(p)).map(|p| (*p).clone());
     (pages.last().map_or(Part::Around, |p| Part::Page((*p).clone())), frame)
 }
 
@@ -139,6 +143,32 @@ pub enum Spot<'a> {
     On(&'a Element),
     At(f64, f64),
     Keyboard,
+}
+
+/// The text of the field with the keyboard, and which of its letters are selected.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Written {
+    pub text: Vec<char>,
+    pub from: usize,
+    pub to: usize,
+}
+impl Written {
+    fn new(before: &str, selected: &str, after: &str) -> Written {
+        // the systems and the apps write line breaks and spaces in their own ways
+        let plain = |s: &str| s.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}'], "\n").replace('\u{a0}', " ").chars().collect::<Vec<_>>();
+        let (a, b, c) = (plain(before), plain(selected), plain(after));
+        Written { from: a.len(), to: a.len() + b.len(), text: [a, b, c].concat() }
+    }
+}
+/// The tabs of the front window that lie in no page. `front`: the one that shows, if one is plainly it.
+#[derive(Clone, Default)]
+pub struct Tabs {
+    pub all: Vec<Tab>,
+    pub front: Option<usize>,
+}
+/// Whether the keyboard is still in this very field.
+pub fn still_holds(h: &Holder) -> bool {
+    holds(h) == Some(true)
 }
 
 /// What to do with a menu item: the owner's steps choose it. For an agent it is found first, which gives the path in the app's
