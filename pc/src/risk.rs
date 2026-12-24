@@ -387,6 +387,13 @@ fn visible_label(label: &str) -> String {
     invisible_re().replace_all(&folded, "").into_owned()
 }
 
+/// "Call Anna", but not "Call log".
+fn calls_somebody(label: &str) -> bool {
+    const NOUNS: &str = "log|logs|history|list|settings|center|centre|recording|recordings|details|info|forwarding|waiting|duration|quality|volume|screen|sheet|stack|options|notes|summary|transcript|type|to|for|of|ended|in|is|was";
+    let low = label.to_lowercase();
+    let words: Vec<&str> = low.split_whitespace().skip_while(|w| matches!(*w, "video" | "voice" | "audio")).collect();
+    words.len() > 1 && words[0] == "call" && !NOUNS.split('|').any(|n| n == words[1])
+}
 /// Calls and contracts, only when it is all the button says: "Call", not "Call log"; "Accept", not "Accept all cookies".
 /// Left out: "Aceptar" is OK in Spanish, "Ara" is Search in Turkish, "Ligar" is Turn on in Portuguese.
 fn risky_whole_re() -> &'static Regex {
@@ -405,6 +412,7 @@ fn risky_whole_re() -> &'static Regex {
             r"(za|od)dzwoń|zadzwonić|połączenie (głosowe|wideo)|rozmowa wideo|(za)?akceptuj|akceptuję|zgadzam się",
             r"(за|пере)телефонувати|подзвонити|(відео|аудіо)дзвінок|прийняти|приймаю|погоджуюся|погоджуюсь",
             r"اتصل( الآن)?|مكالمة( (صوتية|مرئية|فيديو))?|قبول|أقبل|أوافق",
+            r"(r?appeler|llamar a|(ri)?chiama|(по|пере)звонить|bel|zadzwoń do|(за|пере)телефонувати|подзвонити) \S.*|اتصل ب\S.*|.*\S (anrufen|bellen)",
         ]
         .join("|");
         Regex::new(&format!(r"(?i)^\s*({pattern})[\s.…!]*$")).unwrap()
@@ -421,7 +429,7 @@ pub fn is_risky(label: &str) -> bool {
     let own = invisible_re().replace_all(label, "");
     [seen.as_str(), words.as_ref(), own.as_ref()]
         .into_iter()
-        .any(|text| risky_label_re().is_match(text) || risky_abroad_re().is_match(text) || risky_whole_re().is_match(text))
+        .any(|text| risky_label_re().is_match(text) || risky_abroad_re().is_match(text) || risky_whole_re().is_match(text) || calls_somebody(text))
 }
 
 /// Whole words or whole phrases: "Archive Utility" is not Arc; "cmd.exe" is cmd.
@@ -879,10 +887,10 @@ mod tests {
         assert!(!is_risky("All Clear"));
         assert!(!is_risky("Running shoes"));
         assert!(!is_risky("Forward"));
-        for label in ["Call", "Video call", "Accept", "I agree", "Anrufen", "Zustimmen", "Appeler", "J’accepte", "Llamar", "Videochamada", "Accetta", "Позвонить", "Принять", "Kabul et", "Bellen", "Zadzwoń", "Прийняти", "اتصل", "قبول"] {
+        for label in ["Call", "Video call", "Accept", "I agree", "Anrufen", "Zustimmen", "Appeler", "J’accepte", "Llamar", "Videochamada", "Accetta", "Позвонить", "Принять", "Kabul et", "Bellen", "Zadzwoń", "Прийняти", "اتصل", "قبول", "Call Anna", "Video call Mom", "Call +1 555 0100", "Anna anrufen", "Appeler Anna", "Llamar a Ana", "Chiama Anna", "Позвонить Анне", "Bel Anna", "Zadzwoń do Anny", "اتصل بأحمد"] {
             assert!(is_risky(label), "{label}");
         }
-        for label in ["Call log", "Missed calls", "Accept all", "Aceptar", "Ara", "Ligar", "Anrufliste", "Recall", "موافق", "اتصال", "Agreement"] {
+        for label in ["Call log", "Missed calls", "Accept all", "Aceptar", "Ara", "Ligar", "Anrufliste", "Recall", "موافق", "اتصال", "Agreement", "Call history", "Call settings", "Voice call quality", "Calling plans", "Bellevue", "Appel manqué"] {
             assert!(!is_risky(label), "{label}");
         }
         assert!(is_risky("Ｓｅｎｄ"));
