@@ -9,6 +9,17 @@ install() { # the app that runs lives in /Applications
   for _ in $(seq 1 30); do pgrep -a -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null || break; sleep 0.1; done # else a quick open fails
   ditto Vesper.app /Applications/Vesper.app
   rm -rf Vesper.app   # one copy only, so permissions and Spotlight point at the right one
+  # the `vesper` command for scripts and AI agents. Not a link: any other word would start a second Vesper. A vesper that is not ours stays.
+  local c="$HOME/.local/bin/vesper"
+  if [ -d "$HOME/.local/bin" ] && { [ ! -e "$c" ] && [ ! -L "$c" ] || grep -qs '^# added by Vesper' "$c"; }; then
+    cat > "$c" <<'E' && chmod +x "$c" || true
+#!/bin/sh
+# added by Vesper's build.sh
+case "$1" in do|screen|status|stop|mcp) exec /Applications/Vesper.app/Contents/MacOS/Vesper "$@" ;; esac
+echo 'usage: vesper do "text" | screen | status | stop | mcp' >&2
+exit 2
+E
+  fi
 }
 if [ "$1" = --install ]; then
   ./Vesper.app/Contents/MacOS/Vesper --selftest
