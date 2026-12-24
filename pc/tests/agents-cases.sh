@@ -15,7 +15,10 @@ v() { limit 90 "$V" "$@" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?; 
 questions() { ! command -v system_questions >/dev/null || system_questions; }
 asking() { ! grep -q "macOS is asking" "$OUT/last.json" || echo "     system question open: $(questions)"; }
 no_system_question() {
-  local q; q=$(questions); echo "     system questions open: ${q:-none}"
+  local q; q=$(questions)
+  # one that nobody here caused may go by itself; it is never answered
+  [ -z "$q" ] || { echo "     a system question is open, up to 30 s for it to go: $q"; until_ 30 '[ -z "$(questions)" ]'; q=$(questions); }
+  echo "     system questions open: ${q:-none}"
   [ -z "$q" ] || { echo "FAIL a system question is open ($q): the cases cannot run"; BAD=1; end; }
 }
 f() { helper field "$OUT/last.json" "$1" | tr -d '\r'; }
@@ -458,6 +461,7 @@ check "a link to \"#\" asks, as a button does; No: not pressed" '[ $STEP ] && [ 
 front_gone
 shown=$(seen /p/anchor)
 page "self link" "click .*Same page" $PUB/p/anchor
+echo "     the page was asked for $shown times before this case, $(seen /p/anchor) after it (one more is right)"
 check "a link to the page itself asks; No: not loaded again" '[ $STEP ] && [ $(seen /p/anchor) = $((shown + 1)) ]'
 front_gone
 page frame "127\.0\.0\.1" $PUB/p/frame
