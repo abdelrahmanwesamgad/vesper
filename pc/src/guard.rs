@@ -230,9 +230,9 @@ fn free_key(text: &str, browser: bool, files: bool, own_copy: bool) -> bool {
 static FILES: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)\b(open|save|print|export|öffnen|speichern|sichern|drucken|ouvrir|enregistrer|imprimer|abrir|guardar|imprimir|salvar|apri|salva|stampa|openen|opslaan|bewaar|afdrukken|otwórz|zapisz|drukuj|aç|kaydet|yazdır|открыть|сохранить|печать|відкрити|зберегти|друк|друкувати)\b|فتح|افتح|حفظ|احفظ|طباعة|اطبع")
 });
-/// Menu items that change only the text or the view, in an English menu. In every other language all of them ask.
+/// Words of an English menu that ask; the same list as `menuAsks` in AgentRules.swift. In every other language all items ask.
 static MENU_ASKS: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)\b(open|save|export|print|import|share|send|developer|console|inspect|source|downloads?|extensions?|javascript|services|scripts?|macros?|terminal|run|go to|plugins?|preferences|settings|speech|clipboard)\b")
+    regex(r"(?i)\b(open|save|export|print|import|share|send|developer|console|inspect|source|downloads?|extensions?|javascript|services|scripts?|macros?|terminal|run|go to|plugins?|preferences|settings|speech|clipboard|power off|end task)\b")
 });
 static PASTES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(paste|einfügen|coller|pegar|incolla|plakken|wklej|colar|yapıştır)\b|встав|لصق|الصق"));
 static COPIES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(copy|cut)\b"));
@@ -730,7 +730,7 @@ mod tests {
                 assert!(asks(&step, "it", &m()).is_some(), "{page}: {step:?}");
             }
         }
-        for word in ["Preferences", "Settings…", "Plugins", "Plugin Manager", "Macros", "New from Clipboard", "Speech", "Open…", "Save", "Export", "Print", "Import", "Share", "Send", "Developer", "Console", "Inspect", "Source", "Downloads", "Extensions", "JavaScript", "Services", "Script", "Terminal", "Run", "Go to"] {
+        for word in ["Preferences", "Settings…", "Plugins", "Plugin Manager", "Macros", "New from Clipboard", "Speech", "Open…", "Save", "Export", "Print", "Import", "Share", "Send", "Developer", "Console", "Inspect", "Source", "Downloads", "Extensions", "JavaScript", "Services", "Script", "Terminal", "Run", "Go to", "Power Off", "End Task"] {
             for menu in ["File > New", "Edit", "View", "Format"] {
                 assert!(!free_menu(&format!("{menu} > {word}")), "{menu} > {word}");
             }
