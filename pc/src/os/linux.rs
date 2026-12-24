@@ -2343,9 +2343,9 @@ fn chromium_flatpak(id: &str, roots: &[PathBuf]) -> bool {
         folders.collect::<Vec<_>>().into_iter().any(has_chromium)
     })
 }
-/// Whether the app in front is made from Chromium.
+/// Whether the app in front is made from Chromium. A Flatpak tells a process number that counts only inside its box, so its start file is asked too.
 pub fn chromium_in_front() -> bool {
-    x().and_then(active).is_some_and(|w| w.pid != 0 && chromium(&format!("/proc/{}/exe", w.pid)))
+    x().and_then(active).is_some_and(|w| chromium(&format!("/proc/{}/exe", w.pid)) || entry_of(&w.class).and_then(readable).is_some())
 }
 
 /// The browser the user chose for links, if it is one of these: its start line.

@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.23**
+- Linux: when Slack or another Flatpak app was already open and hides its window, Vesper knows why and says what to do: quit it completely once (many such apps stay in the tray when you close their window) and let Vesper open it.
+
 **New in 0.4.22**
 - Linux: VS Code, Slack and other apps made with Electron, also from Snap and Flatpak, show their windows to Vesper when Vesper opens them. They hide them otherwise: close such an app once and let Vesper open it.
   VS Code then takes Vesper for a screen reader and adapts its editor. If you do not want that, set `editor.accessibilitySupport` to `off` in VS Code: its buttons stay readable.

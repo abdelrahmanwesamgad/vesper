@@ -299,7 +299,7 @@ fn hides_itself(app: &str, elements: usize) -> bool {
     let known = || crate::risk::is_browser(app) && !app.to_lowercase().contains("firefox");
     cfg!(target_os = "linux") && elements == 0 && (known() || os::chromium_in_front())
 }
-const HIDDEN: &str = "HIDDEN: this app was started without Vesper and hides what is in its window: nothing in it can be clicked by name. Keys, web addresses and a screenshot still work. If they are not enough, say that the user should close this app and ask Vesper to open it again.\n";
+const HIDDEN: &str = "HIDDEN: this app was started without Vesper and hides what is in its window: nothing in it can be clicked by name. Keys, web addresses and a screenshot still work. If they are not enough, say that the user should quit this app completely (many stay in the tray when their window is closed) and then ask Vesper to open it.\n";
 
 /// Which of these links is meant: one with exactly this name, else the shortest that holds it as whole words.
 /// A label can hold several names, "Titan | Titan (moon)".
