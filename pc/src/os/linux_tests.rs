@@ -213,23 +213,38 @@ fn the_settings_tell_their_page() {
     assert!(page.is_empty() || !asks, "{page}");
 }
 
-/// KDE's settings in the language of the desktop. Needs systemsettings, plasma-desktop, kscreen and plasma-pa, too much for every run.
+/// The settings of other desktops, in the language of the desktop. For KDE's this needs systemsettings, plasma-desktop, kscreen and
+/// plasma-pa, for Cinnamon's cinnamon: too much for every run.
 #[test]
 #[ignore]
-fn the_settings_of_kde_tell_their_page() {
-    if !in_path("systemsettings") {
-        return println!("skipped: KDE's settings are not installed");
-    }
+fn the_settings_of_other_desktops_tell_their_page() {
     start().unwrap();
-    for (name, asks) in [("kcm_users", true), ("kcm_kscreen", false), ("kcm_pulseaudio", false), ("kcm_keyboard", false)] {
-        let mut settings = std::process::Command::new("systemsettings").arg(name).spawn().unwrap();
-        wait_until(15_000, || front().window.contains(" — "));
+    let all = [
+        ("systemsettings", "kcm_users", true),
+        ("systemsettings", "kcm_kscreen", false),
+        ("systemsettings", "kcm_pulseaudio", false),
+        ("systemsettings", "kcm_keyboard", false),
+        ("cinnamon-settings", "", true),
+        ("cinnamon-settings", "privacy", true),
+        ("cinnamon-settings", "display", false),
+        ("cinnamon-settings", "sound", false),
+        ("xfce4-session-settings", "", true),
+        ("xfce4-display-settings", "", false),
+    ];
+    for (program, name, asks) in all {
+        if !in_path(program) {
+            println!("skipped, not installed: {program} {name}");
+            continue;
+        }
+        let mut settings = std::process::Command::new(program).args(name.split_whitespace()).spawn().unwrap();
+        assert!(wait_until(15_000, || !front().window.is_empty()), "{program} {name}");
+        sleep(ms(1500)); // the title comes after the window
         let began = Instant::now();
         let page = front_page();
-        println!("{name}: {page:?} in {:?}", began.elapsed());
+        println!("{program} {name}: {page:?} in {:?}", began.elapsed());
         settings.kill().unwrap();
         settings.wait().unwrap();
-        assert!(wait_until(5000, || !front().window.contains(" — ")));
+        assert!(wait_until(5000, || front().window.is_empty()), "{:?}", front());
         assert_eq!(crate::risk::guards_privacy(&page.app, &page.window), asks, "{page:?}");
     }
 }

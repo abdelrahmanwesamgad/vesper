@@ -617,7 +617,13 @@ fn is_settings_app(app: &str) -> bool {
             | "xfce4-settings-manager"
             | "cinnamon settings"
             | "windows security"
-    )
+            // Xfce opens each page as a program of its own; these are the ones to be careful with
+            | "xfce4-settings-editor"
+            | "xfce4-session-settings"
+            | "xfce4-mime-settings"
+            | "xfce4-screensaver-preferences"
+            | "users-admin"
+    ) || base.starts_with("cinnamon-settings") // "cinnamon-settings privacy", "cinnamon-settings.py", "cinnamon-settings-users"
 }
 
 /// Settings pages about privacy, accounts, security, reset, updates (or unknown/non-English titles) are guarded.
@@ -1054,6 +1060,10 @@ mod tests {
         assert!(guards_privacy("Settings", "Windows Update"));
         assert!(guards_privacy("Settings", "Updates"));
         assert!(guards_privacy("Settings", "Camera"));
+        for (app, page) in [("Cinnamon-settings privacy", "Datenschutz"), ("Cinnamon-settings.py", "System Settings"), ("Xfce4-session-settings", "Session and Startup")] {
+            assert!(guards_privacy(app, page), "{app}");
+        }
+        assert!(!guards_privacy("Cinnamon-settings display", "Bildschirm") && !guards_privacy("Xfce4-display-settings", "Display"));
         assert!(guards_privacy("Settings", "صفحة جديدة"));
         assert!(guards_privacy("Settings", ""));
         assert!(guards_privacy("System Settings", "Privacy — System Settings"));
