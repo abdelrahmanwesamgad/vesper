@@ -1,7 +1,10 @@
 //! Commands that need no AI.
 use crate::{action::Action, risk};
 use regex::Regex;
-use std::{collections::HashSet, sync::OnceLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
 const SETTINGS_PAGES: &[&str] = &[
     "wi-fi",
@@ -246,6 +249,30 @@ fn resolve_app<'a>(said: &str, apps: &'a [String], ending: bool) -> Option<&'a s
 
 /// An action to do now and what to say after it. `front`: the app in front, `apps`: names of all installed apps.
 pub fn instant(command: &str, front: &str, apps: &[String]) -> Option<(Action, String)> {
+    in_words(command, front, apps).or_else(|| {
+        let (action, say) = in_words(&in_english(command)?, front, apps)?;
+        Some((action, if is_arabic(command) { "تم.".into() } else { say }))
+    })
+}
+
+/// "Alles auswählen, bitte" is "select all": ../texts/said.json has what people say for the commands below. Only the whole
+/// sentence counts, and words that may also mean "cancel" are not in there.
+fn in_english(command: &str) -> Option<String> {
+    static SAID: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    let said = SAID.get_or_init(|| serde_json::from_str(include_str!("../../texts/said.json")).unwrap_or_default());
+    let words = |of: &str| said.get(of).into_iter().flatten().map(String::as_str);
+    let mut low = without_manners(&strip_bidi(command)).to_lowercase().replace('’', "'");
+    for please in words("please") {
+        let rest = low.strip_prefix(please).filter(|r| r.starts_with([' ', ','])).or_else(|| low.strip_suffix(please).filter(|r| r.ends_with([' ', ','])));
+        if let Some(rest) = rest {
+            low = rest.trim_matches([' ', ',']).to_owned();
+        }
+    }
+    let whole = said.iter().find(|(of, all)| !["please", "open"].contains(&of.as_str()) && all.contains(&low)).map(|(of, _)| of.clone());
+    whole.or_else(|| words("open").find_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).map(|what| format!("open {what}")))
+}
+
+fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, String)> {
     // dictated Arabic starts with an invisible direction mark
     let c = without_manners(&strip_bidi(command));
     let low = c.to_lowercase();
@@ -481,6 +508,29 @@ mod tests {
         assert_eq!(pick_app("reader", &list, true), None);
         assert_eq!(pick_app("rome", &list, true), None);
         assert_eq!(pick_app("chrome", &list, false), None);
+    }
+
+    #[test]
+    fn instant_in_other_languages() {
+        let list = apps(&["Notepad", "Google Chrome"]);
+        let does = |said: &str, front: &str| instant(said, front, &list).map(|i| i.0.text);
+        for said in ["Kopieren.", "Kopier das, bitte", "Por favor, copia esto", "Copie ça s’il te plaît", "Скопируй, пожалуйста", "انسخ", "Bunu kopyala"] {
+            assert_eq!(does(said, "Notepad").as_deref(), Some("ctrl+c"), "{said}");
+        }
+        assert_eq!((does("Tout sélectionner", "Notepad").as_deref(), does("Lauter", "").as_deref()), (Some("ctrl+a"), Some("volumeup")));
+        assert_eq!((does("Zurück", "Google Chrome").as_deref(), does("Zurück", "Notepad")), (Some("alt+left"), None));
+        assert_eq!((does("Öffne Chrome", "").as_deref(), does("Abre YouTube, por favor", "").as_deref()), (Some("Google Chrome"), Some("https://www.youtube.com")));
+        assert!(["Öffne das Fenster", "annuler", "annulla", "kopieren und einfügen", "bitte", "öffne", ""].iter().all(|s| does(s, "").is_none()));
+        assert_eq!(instant("انسخ", "Notepad", &list).unwrap().1, "تم.");
+        // every sentence there means a command that both programs know
+        let said: HashMap<String, Vec<String>> = serde_json::from_str(include_str!("../../texts/said.json")).unwrap();
+        for (of, all) in said.iter().filter(|(of, _)| !["please", "open"].contains(&of.as_str())) {
+            let front = if of.contains("full screen") { "Notepad" } else { "Google Chrome" };
+            let wanted = in_words(of, front, &list).unwrap_or_else(|| panic!("{of}")).0;
+            for one in all {
+                assert_eq!(instant(one, front, &list).map(|i| (i.0.kind, i.0.text)), Some((wanted.kind.clone(), wanted.text.clone())), "{one}");
+            }
+        }
     }
 
     #[test]

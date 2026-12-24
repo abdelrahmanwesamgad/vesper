@@ -1545,6 +1545,24 @@ func withoutManners(_ command: String) -> String {
     return c.trimmingCharacters(in: ends)
 }
 func instant(_ command: String, front: String = NSWorkspace.shared.frontmostApplication?.localizedName ?? "") -> (Action, String)? {
+    if let done = inWords(command, front) { return done }
+    guard let english = inEnglish(command), let (action, say) = inWords(english, front) else { return nil }
+    return (action, isArabic(command) ? "تم." : say)
+}
+let saidFor: [String: [String]] = Bundle.main.url(forResource: "said", withExtension: "json", subdirectory: "texts").flatMap { try? JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: $0)) } ?? [:]
+/// "Alles auswählen, bitte" is "select all": texts/said.json has what people say for the commands below. Only the whole
+/// sentence counts, and words that may also mean "cancel" are not in there.
+func inEnglish(_ command: String) -> String? {
+    var low = withoutManners(String(command.unicodeScalars.filter { !$0.properties.isBidiControl })).lowercased().replacingOccurrences(of: "’", with: "'")
+    let gap = CharacterSet(charactersIn: " ,")
+    for please in saidFor["please"] ?? [] {
+        if low.hasPrefix(please + " ") || low.hasPrefix(please + ",") { low = low.dropFirst(please.count).trimmingCharacters(in: gap) }
+        else if low.hasSuffix(" " + please) || low.hasSuffix("," + please) { low = low.dropLast(please.count).trimmingCharacters(in: gap) }
+    }
+    if let whole = saidFor.first(where: { !["please", "open"].contains($0.key) && $0.value.contains(low) }) { return whole.key }
+    return saidFor["open"]?.first { low.hasPrefix($0 + " ") }.map { "open" + low.dropFirst($0.count) }
+}
+private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
     let c = withoutManners(String(command.unicodeScalars.filter { !$0.properties.isBidiControl }))
     let low = c.lowercased(), arabic = isArabic(c)
@@ -2952,6 +2970,12 @@ func selftest() {
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
+    for (english, all) in saidFor where !["please", "open"].contains(english) {
+        let front = english.contains("full screen") ? "TextEdit" : "Safari", wanted = instant(english, front: front)!.0
+        for one in all { let does = instant(one, front: front)?.0; precondition(does?.kind == wanted.kind && does?.text == wanted.text, one) }
+    }
+    precondition(saidFor.count > 30 && instant("Kopier das, bitte", front: "TextEdit")!.0.text == "cmd+c" && instant("Öffne Safari", front: "")!.0.text == "Safari")
+    precondition(instant("Copie ça s’il te plaît", front: "TextEdit")!.0.text == "cmd+c" && ["annuler", "annulla", "Zurück", "Öffne das Fenster"].allSatisfy { instant($0, front: "TextEdit") == nil })
     let sources = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
     func keyboard(_ name: String) -> Data {
         layoutData(sources.first { Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty($0, kTISPropertyInputSourceID)).takeUnretainedValue() as String == "com.apple.keylayout.\(name)" }!)!

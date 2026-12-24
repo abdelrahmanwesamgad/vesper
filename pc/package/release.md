@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.5**
+- Short commands work at once, without the AI, in Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish too: "Kopieren", "nouvel onglet", "deshacer", "Öffne Chrome".
+
 **New in 0.4.4**, for people with more than one keyboard layout
 - Linux without Wayland: shortcuts are the right ones while the second layout is on. Before, "select all" could become "quit" on a French one, and "undo" could become "redo" on a German one.
 - Linux with KDE: typing "^" or "`" on a German, Spanish or Portuguese keyboard no longer changes your layout.
