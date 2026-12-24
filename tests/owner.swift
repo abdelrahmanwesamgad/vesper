@@ -91,7 +91,7 @@ case "yellow":
             .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }
             .filter { $0.width < screen * 0.8 && $0.height >= 30 }
         print(own.count < 2 ? "windows found: \(own.count)" : "\(own.map { yellow($0.insetBy(dx: $0.width / 4, dy: $0.height / 4)) }.max()!)")
-    } else if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
+    } else if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place.insetBy(dx: 12, dy: 12))) } // at its edge and round corners what lies behind it shows else { print(1000) }
 case "copyall": // select all, copy, and the selection let go
     key(0, "", .maskCommand); key(8, "", .maskCommand); key(124)
 case "menus": // windows at the level of an open menu
