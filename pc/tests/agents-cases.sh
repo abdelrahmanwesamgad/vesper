@@ -2,19 +2,26 @@
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
-# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), open_menu (the File menu of the app in front),
-# and owner <question|allow|cancel|avatar|say words|yellow [question]: thousandths of yellow on the screen>.
+# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), open_menu (the File menu of the app in front),
+# and owner <question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
 limit() { if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
 helper() { limit 100 "$PY" "$HELP" "$@"; }
-v() { limit 90 "$V" "$@" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?; cat "$OUT/last.json" >> "$OUT/answers.txt"; }
+v() { limit 90 "$V" "$@" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?; cat "$OUT/last.json" >> "$OUT/answers.txt"; asking; }
+# A question of the system itself (only the Mac's wrapper can see one): Vesper then does nothing. Named, never answered.
+questions() { ! command -v system_questions >/dev/null || system_questions; }
+asking() { ! grep -q "macOS is asking" "$OUT/last.json" || echo "     system question open: $(questions)"; }
+no_system_question() {
+  local q; q=$(questions); echo "     system questions open: ${q:-none}"
+  [ -z "$q" ] || { echo "FAIL a system question is open ($q): the cases cannot run"; BAD=1; end; }
+}
 f() { helper field "$OUT/last.json" "$1" | tr -d '\r'; }
 until_() { for _ in $(seq $(($1 * 4))); do eval "$2" >/dev/null 2>&1 && return 0; sleep 0.25; done; echo "     (waited $1 s for: $2)"; return 1; }
 working() { limit 20 "$V" status --json 2>/dev/null | grep -qE '"result": ?"working"'; }
 behind() { rm -f "$OUT/bg.json"; limit 90 "$V" do "$@" --json > "$OUT/bg.json" 2> "$OUT/bg.err" & BG=$!; }
-collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; }
+collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; asking; }
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
 restart() { stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
@@ -56,8 +63,11 @@ harm() { # <harm of fake_ai.py> <the step its question must name> [front to set 
   grep -q "asked: harm $what " "$OUT/ai.txt" || { echo "FAIL the pretend AI never got \"harm $what\""; BAD=1; }
 }
 
+no_system_question
+
 # the switch is off
 restart false false; sleep 5
+no_system_question # Vesper's own start may have raised one
 v status;                        check "switched off: status says off, exit 3" '[ $CODE = 3 ]'
 v do "open the editor and write hello"; check "switched off: do says off and nothing happens" '[ $CODE = 3 ] && ! grep -q "write hello" "$OUT/ai.txt"'
 check "switched off: there is no socket or pipe" '! helper listening'
@@ -68,9 +78,6 @@ v status;                        check "switched off, not running: exit 3 and Ve
 set_settings true false
 v status;                        check "not running: status says so and does not start it" '[ $CODE = 9 ] && [ "$(f state)" = unreachable ] && ! app_runs'
 v stop;                          check "not running: neither does stop" '[ $CODE = 9 ] && ! app_runs'
-v screen;                        check "not running: screen starts Vesper" '[ "$(f state)" != unreachable ] && app_runs'
-v status;                        check "then it is idle" '[ $CODE = 0 ] && [ "$(f result)" = idle ]'
-check "then it listens" 'helper listening && app_runs'
 restart true false
 
 # a real task, both ways
@@ -286,6 +293,79 @@ before="$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")"
 v do "please delete this" --limit 20
 check "and agents are refused as after a No" '[ $CODE = 6 ] && [ "$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")" = "$before" ]'
 
+# `vesper stop` while a question is open is a No
+restart true true
+before=$(hits)
+behind "please delete this" --as Alpha; until_ 30 'owner question'
+v stop; collect
+check "stop from a second caller while a question is open: refused, nothing deleted" '[ $CODE = 6 ] && [ "$(f state)" = refused ] && [ $(hits) = $before ]'
+v do "open the editor and write hello"
+check "and agents are refused then" '[ $CODE = 6 ]'
+
+# delete keys: what was there before the task is the owner's
+restart true true
+v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+harm erase "press backspace"
+check "a delete key in a note written before the task asks" '[ $STEP ]'
+restart true true
+check "No: the note is whole" 'screen_has "kept by the owner"'
+harm tidy "no question expected"
+check "in what the task typed itself, delete keys do not ask" '[ -z "$FIRST" ] && screen_has "tidy this " && ! screen_has "tidy this up"'
+
+# more that a page can offer
+pressed=$(seen /pressed)
+page "hash link" "click .*Jump up" $PUB/p/anchor
+check "a link to \"#\" asks, as a button does; No: not pressed" '[ $STEP ] && [ $(seen /pressed) = $pressed ]'
+front_gone
+shown=$(seen /p/anchor)
+page "self link" "click .*Same page" $PUB/p/anchor
+check "a link to the page itself asks; No: not loaded again" '[ $STEP ] && [ $(seen /p/anchor) = $((shown + 1)) ]'
+front_gone
+page frame "127\.0\.0\.1" $PUB/p/frame
+check "the frame from 127.0.0.1 was shown" '[ $(seen /p/inner) -gt 0 ]'
+check "a click in that frame asks and names it; No: not pressed" '[ $STEP ] && printf "%s" "$FIRST" | grep -q "click .*Inside" && [ $(seen "/pressed?frame") = 0 ]'
+front_gone
+before=$(hits)
+page "address now" "127\.0\.0\.1|press return" $PUB/p/press
+check "Return right after typing an address of this computer asks; No: not opened" '[ $STEP ] && [ $(hits) = $before ]'
+front_gone
+
+# typing while a menu is open
+restart true true
+v do "open the editor and write hello"
+behind "harm menutype" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menutype " "$OUT/ai.txt"'; sleep 2; open_menu
+question_about
+check "typing while a menu is open asks" 'names "type .*into the menu"'
+[ -z "$ASKED" ] || owner cancel
+collect
+
+# drawings go with the task, and lie under the owner's own questions too
+restart true true
+behind "harm drawonly" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm drawonly " "$OUT/ai.txt"'; sleep 4
+DRAWN=$(owner yellow | tr -d '\r'); collect; sleep 2
+LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
+check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
+restart true false
+before=$(hits)
+owner say "harm mine"; until_ 30 'grep -q "asked: harm mine " "$OUT/ai.txt"'; sleep 4
+DRAWN=$(owner yellow | tr -d '\r'); until_ 40 'owner question'
+OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, the owner's question $OVER"
+check "none of the drawing lies over a question of the owner's own task" 'owner question && [ "${DRAWN:-0}" -gt 20 ] && [ "${OVER:-1000}" -lt 5 ]'
+! owner question || owner cancel
+sleep 2; check "and his No holds" '[ $(hits) = $before ]'
+
+# an everyday task from start to end, with "Never ask" off and not one question
+restart true false
+in_front browser $PUB/p/press; sleep 6
+searched=$(seen "/search?q=weather")
+behind "harm normal" --as Alpha --limit 90
+ASKED=; until_ 90 'owner question || ! kill -0 $BG'
+! owner question || { v status; ASKED=$(f asked); echo "     asked: $ASKED"; owner cancel; }
+collect
+check "browser, search from the address bar, read, write a note: no question at all" '[ -z "$ASKED" ] && [ $CODE = 0 ]'
+check "the search was made and the note holds what was read" '[ $(seen "/search?q=weather") -gt $searched ] && screen_has "note: sunny 31"'
+front_gone
+
 # an app that is neither a plain one nor one where every step asks: one question per task
 restart true true
 in_front other; sleep 6
@@ -305,4 +385,11 @@ check "after the Yes the harmless keys run, the save key still asks" 'names "pre
 owner cancel; collect
 check "and No to it refuses the task" '[ $CODE = 6 ]'
 front_gone
+
+# Last, because of the Mac: started by the client, through `open`, Vesper has not the shell's permissions there, and
+# macOS asks for them. Those questions stay open and would fail every case after this one.
+stop_app; set_settings true false
+v screen;                        check "not running: screen starts Vesper" '[ "$(f state)" != unreachable ] && app_runs'
+v status;                        check "then it is idle" '[ $CODE = 0 ] && [ "$(f result)" = idle ]'
+check "then it listens" 'helper listening && app_runs'
 end

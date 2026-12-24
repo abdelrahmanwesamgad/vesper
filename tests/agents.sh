@@ -24,6 +24,7 @@ public_gone() {
 open_menu() { owner menu; }
 OWNER=$RUNNER_TEMP/owner; swiftc -swift-version 5 owner.swift -o "$OWNER" || exit 1
 owner() { limit 30 "$OWNER" "$@"; }
+system_questions() { owner prompts; }
 set_settings() { # <switch> <never ask>
   defaults write local.vesper ai web; defaults write local.vesper aiAddress http://127.0.0.1:8765/v1; defaults write local.vesper aiModel fake
   defaults write local.vesper "$SWITCH_KEY" -bool "$1"; defaults write local.vesper bypass -bool "$2"
