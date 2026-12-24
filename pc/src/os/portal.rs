@@ -244,7 +244,11 @@ async fn open(token: &str) -> Result<Door, String> {
         tasks.spawn(serve(conn.clone(), session.clone(), board.clone(), signals));
         board
     });
-    Ok(Door { conn, session, board, _tasks: tasks })
+    let door = Door { conn, session, board, _tasks: tasks };
+    if super::gnome() {
+        door.free_shift().await;
+    }
+    Ok(door)
 }
 
 /// The permission from last time. In a file of its own: "vesper do" uses it up and leaves a new one while the app runs.
@@ -501,6 +505,15 @@ impl Door {
         };
         self.send(method, (&self.session, Options::new(), number as i32, down as u32)).await
     }
+    /// GNOME presses shift itself for a capital, and forgets to let it go when the permission ends right then: from there on
+    /// every ":" is a ";". Only the release of a character that needs shift lets it go. This key has one, and types nothing.
+    async fn free_shift(&self) {
+        const PAUSE: u32 = 0xff13;
+        const BREAK: u32 = 0xff6b;
+        for (sym, down) in [(PAUSE, true), (BREAK, false), (PAUSE, false)] {
+            let _ = self.key(Key::Sym(sym), down).await;
+        }
+    }
     fn run<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
         let bus = super::bus().ok_or(super::NO_A11Y)?;
         bus.rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), work).await }).unwrap_or_else(|_| {
@@ -578,18 +591,25 @@ impl Door {
         let board = self.board.as_ref().ok_or("your desktop takes only the letters of the keyboard layout that is on from me. If others worked before, log out and in again")?;
         let content: Arc<[u8]> = text.as_bytes().into();
         let fetched = || board.fetched.load(Ordering::SeqCst);
-        let piece = Self::run(async {
+        // while the old content goes back, the desktop would take that for the newer one
+        let piece = loop {
+            let mut before = lock(&board.before);
+            if !board.returning.load(Ordering::SeqCst) {
+                before.1 += 1;
+                break before.1;
+            }
+            drop(before);
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        Self::run(async {
             // what lies there now is Vesper's own from the last time, or something new from another app
             let new = if lock(&board.theirs).is_empty() { None } else { Some(self.theirs(board).await.ok_or(KEPT)?) };
             let ours = lock(&board.ours).clone();
-            let piece = {
+            {
                 let mut before = lock(&board.before);
                 before.0 = new.or(before.0.take()).or(Some(ours));
-                before.1 += 1;
-                before.1
-            };
-            self.put(board, TEXT.iter().map(|k| (k.to_string(), content.clone())).collect()).await?;
-            Ok(piece)
+            }
+            self.put(board, TEXT.iter().map(|k| (k.to_string(), content.clone())).collect()).await
         })?;
         // GNOME and KDE keep a copy of what is new on the clipboard: that is not the app
         std::thread::sleep(Duration::from_millis(60));
@@ -602,9 +622,13 @@ impl Door {
         let (door, board) = (self.clone(), board.clone());
         super::bus().ok_or(super::NO_A11Y)?.rt.spawn(async move {
             tokio::time::sleep(Duration::from_millis(600)).await;
-            let old = Some(lock(&board.before)).filter(|b| b.1 == piece).and_then(|b| b.0.clone());
+            let old = {
+                let before = lock(&board.before);
+                let old = before.0.clone().filter(|_| before.1 == piece);
+                board.returning.fetch_or(old.is_some(), Ordering::SeqCst);
+                old
+            };
             if let Some(old) = old {
-                board.returning.store(true, Ordering::SeqCst);
                 if !super::kde() || clip::offer(old.clone()).is_none() {
                     let _ = door.put(&board, old).await;
                 }

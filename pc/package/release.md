@@ -6,6 +6,8 @@
 
 **New in 0.4.1**
 - "Hey Vesper" is heard more often, in every language. Before, it could be missed after a quiet moment.
+- Linux with GNOME: if the permission ended in the middle of a capital letter, ":" became ";" and "|" became "\\" from then on. Not any more.
+- Linux: a text typed right after another one could be missing, and Vesper could say that accessibility is not installed although it is.
 
 **New in 0.4.0**
 - Speak Arabic, German, Spanish, French, Italian, Portuguese or Russian to Vesper: choose your language in the menu "I speak". It then downloads one more speech model, once: about 140 MB for Arabic, about 670 MB for the others together. The sound of your voice stays on your computer; the words go to the AI you chose, as before. "Hey Vesper" is the same in every language; if it misses the name, use Ctrl+Alt+Space.
