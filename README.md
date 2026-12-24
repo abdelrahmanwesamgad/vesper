@@ -8,7 +8,7 @@
 
 You say or type what you want. Vesper looks at the screen, asks the AI you chose what to do, and shows with its own pointer where it works. Your mouse pointer mostly stays where it is; scrolling and some clicks move it.
 
-**[Install](#install)** · [Use](#use) · [Choose the AI](#choose-the-ai) · [Safety and privacy](#safety-and-privacy) · [Known gaps](#status-and-known-gaps) · [License](#license)
+**[Install](#install)** · [Use](#use) · [Agents](#let-your-ai-agents-use-vesper) · [Choose the AI](#choose-the-ai) · [Safety and privacy](#safety-and-privacy) · [Known gaps](#status-and-known-gaps) · [License](#license)
 
 ## What it does
 - **Works in your apps**: clicks, types, picks menu items, arranges windows, opens folders and settings.
@@ -83,6 +83,30 @@ Try: *"open Calculator and work out 93 times 7"*, *"point at the search box"*, *
 <p align="center"><img src="docs/settings.png" width="420" alt="Vesper settings: avatar and colors, start by name, language, shortcut, AI, risky steps, automatic updates and version"></p>
 
 **Automatic updates**: Vesper checks this repository a minute after it starts and every 6 hours, builds a newer version, checks it and swaps itself while you are not using it. This runs new code from here without asking you each time. It needs an Apple Development certificate, because without one macOS would ask for all permissions again. A build with your own commits is never replaced. To update once by hand, right-click the avatar > **Check for updates**. On Windows and Linux Vesper downloads the [newest release](https://github.com/abdelrahmanwesamgad/vesper/releases/latest) instead, compares its SHA-256 with the one GitHub gives and tries it before it swaps. If you installed the `.deb`, install the newer one yourself.
+
+## Let your AI agents use Vesper
+Other programs on this computer, such as Claude Code, Codex or Antigravity, can give Vesper a task or ask what is on the screen. It is off until you turn on **Let other programs control Vesper** in the settings. Vesper then listens on a local socket or pipe for your user only, never on the network.
+
+| Command | What it does |
+|---|---|
+| `vesper do "open TextEdit and write hello"` | runs one task; `--limit 120` seconds, `--as NAME` for the caller's name |
+| `vesper screen` | the text of the window in front |
+| `vesper status` | idle, working or waiting for your answer |
+| `vesper stop` | ends the task of an agent, never your own |
+
+`--json` gives the whole answer. `vesper mcp` offers the same four to MCP clients. Add it once:
+
+```bash
+claude mcp add --scope user vesper -- vesper mcp   # Claude Code
+codex mcp add vesper -- vesper mcp                 # Codex
+agy mcp add vesper vesper mcp                      # Antigravity
+```
+
+Where `vesper` is not found, write the whole path in its place: `/Applications/Vesper.app/Contents/MacOS/Vesper` on a Mac, `%LOCALAPPDATA%\Programs\Vesper\Vesper.exe` on Windows, `~/.local/bin/vesper` on Linux without the `.deb`. Codex gives a tool 60 seconds by default; for longer tasks raise `tool_timeout_sec` in `~/.codex/config.toml`.
+
+While an agent works, Vesper shows its name with **Stop**; a click on the avatar or Esc twice also ends the task. Risky steps of an agent always ask you, also with "Never ask before risky steps" on, and so do some more: typing into a terminal, keys and clicks in the system settings, opening downloaded files. Only one task runs at a time. The requests are logged in `agents.log` beside Vesper's log.
+
+**What this cannot protect against:** a program that runs as you can change Vesper's settings file, the switch included, or press keys and click without Vesper. The questions depend on the same check as yours, which [can miss some cases](#status-and-known-gaps). And an agent gets what `vesper screen` reads, so turn the switch on only if you would let that agent see your screen.
 
 ## Choose the AI
 **Right-click the avatar > Settings… > AI.** Without a choice, Vesper takes the first one installed, in this order: Codex, Claude, Antigravity.
