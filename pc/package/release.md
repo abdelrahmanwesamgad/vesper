@@ -4,8 +4,13 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
-**New in 0.4.8**
-- Apps open at once with the small words people say too: "Öffne die Notizen", "ouvre le calendrier", "abre o Safari", "открой музыку", "Takvimi aç". So do folders and pages of the settings: "abre la carpeta de descargas", "ouvre les réglages du son". And searches: "busca recetas en Google". And "geh zu YouTube", "vuelve a Chrome". And windows: "Fenster nach links", "fenêtre à droite".
+**New in 0.4.8**: more works at once, without the AI, in Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish
+- Apps with the small words people say too: "Öffne die Notizen", "ouvre le calendrier", "открой музыку", "Takvimi aç". On a computer in Arabic, Vesper now finds apps by their Arabic names.
+- Folders and pages of the settings: "abre la carpeta de descargas", "ouvre les réglages du son".
+- Going somewhere: "geh zu YouTube", "vuelve a Chrome", "افتح يوتيوب".
+- Searches: "busca recetas en Google", "cerca ricette su Google".
+- Windows: "Fenster nach links", "fenêtre à droite".
+- About 40 more ways to say the short commands, and wrong ones removed: in Turkish, "sesi aç" and "küçült" can mean two things, so the AI decides.
 
 **New in 0.4.7**
 - Turkish: "İptal" answers Vesper's question with no, and short commands that begin with "İ" work.

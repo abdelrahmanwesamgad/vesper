@@ -15,10 +15,10 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 - **Points and explains**: circles, arrows, labels and sketches on the screen, with lines that look hand-drawn.
 - **Changes its drawings piece by piece**: "make the sun bigger", "move the text to an empty spot", "take away the rain". The rest stays.
 - **Answers questions** about a whole web page, a text document, a PDF in Preview or the text you selected.
-- **Asks first** before sending, deleting, buying or overwriting. [It can miss some cases](#status-and-known-gaps).
+- **Asks first** before sending, deleting, buying or overwriting. Answer with a click, or say yes or no while you talk with it. [It can miss some cases](#status-and-known-gaps).
 - **Keeps listening**: after one command it is ready for the next, until you say "bye bye".
 - **Ignores talk that is not for it**: the AI is told to do nothing when it picks up other people's conversation.
-- **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up". It knows them in all nine languages of its menus: "nouvel onglet", "Öffne Chrome", "انسخ".
+- **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up". It knows them in all nine languages of its menus: "nouvel onglet", "Öffne die Notizen", "busca recetas en Google", "انسخ".
 
 Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac you can speak every language of Apple's speech recognition; on Windows and Linux English, Arabic, German, Spanish, French, Italian, Portuguese and Russian (menu **I speak**). Typed commands can be in any language your AI knows.
 
