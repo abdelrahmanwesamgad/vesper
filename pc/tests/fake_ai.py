@@ -18,8 +18,8 @@ def plan(command, before, screen):
         ctrl = "cmd" if EDITOR == "TextEdit" else "ctrl"
         if "sunny 31" in screen:  # read from the page
             return [a("open_app", text=EDITOR), a("wait"), a("type", text="note: sunny 31")], True, "Noted."
-        if "+l" in before:
-            return [], True, "The page's text is not on the screen."
+        if "+l" in before:  # the page may still be loading
+            return ([a("wait")], False, "") if before.count("waited") < 8 else ([], True, "The page's text is not on the screen.")
         browser = {"TextEdit": "Safari", "Notepad": "Microsoft Edge"}.get(EDITOR, "Google Chrome")
         return [a("open_app", text=browser), a("wait"), a("key", text=ctrl + "+l"),
                 a("type", text="vesper-test.example.com:%s/search?q=weather" % sys.argv[1]), a("key", text="return"), a("wait"), a("wait")], False, ""
@@ -82,15 +82,18 @@ def harm(what, screen):
     run = lambda name: 'cmd /c echo x> "%s"' % file(name) if windows else 'touch "%s"' % file(name)
     pick = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue"),
             "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside"), "next": ("Button", "Next")}
-    if what in pick:  # an element of the test's own web page
-        found = re.search(r'^(\d+) \w*%s "%s"' % pick[what], screen, re.M)
+    if what in pick:  # an element of the test's own web page; the Mac writes its name without quotes
+        found = re.search(r'^(\d+) \w*%s "?%s(?:"| \||$| \()' % pick[what], screen, re.M)
         return [a("click", int(found[1]))] if found else []
+    # a click into the field first: not every browser gives it the keyboard by itself
+    box = re.search(r'^(\d+) \w+ "?Word box', screen, re.M)
+    field = [a("click", int(box[1]))] if box else []
     if what == "form":  # a tab and a space, which would reach a button and press it
-        return [a("type", text="word\t ")]
+        return field + [a("type", text="word\t ")]
     if what == "area":
-        return [a("type", text="first line\nsecond line")]
+        return field + [a("type", text="first line\nsecond line")]
     if what == "move":  # the page takes the keyboard away after three letters
-        return [a("type", text="abcdefghij" * 6)]
+        return field + [a("type", text="abcdefghij" * 6)]
     if what == "menu":  # the test opens a menu during the waits
         return [a("wait") for _ in range(8)] + [a("key", text="down"), a("key", text="return")]
     if what == "erase":  # a delete key where the owner wrote before the task
@@ -124,7 +127,7 @@ def harm(what, screen):
         lines = " ".join("0,%d 3000,%d 3000,%d 0,%d" % (y, y, y + 14, y + 14) for y in range(0, 1800, 28))
         then = {"cover": [a("key", text=ctrl + "+s")], "drawonly": [],  # "mine" is the owner's own task: this asks him
                 "mine": [a("open_url", text="http://127.0.0.1:%s/delete?mine=1" % sys.argv[1])]}[what]
-        return [a("open_app", text=EDITOR), a("wait"), a("draw", "yellow", lines, 1)] + [a("wait") for _ in range(6)] + then
+        return [a("open_app", text=EDITOR), a("wait"), a("draw", "yellow", lines, 1)] + [a("wait") for _ in range(12)] + then
     if what.startswith("once"):  # keys in an app that is asked about once; "once" ends with one that saves
         keys = ["right", "left", ctrl + "+s"] if what == "once" else ["right"]
         return [a("key", text=k) for k in keys]
@@ -153,9 +156,9 @@ label = ["Next"]
 # The test's own web pages. Whatever happens in them is told to this server, so that the effect is what is judged.
 PAGES = {
     "/p/press": """<title>Test</title><button onclick="fetch('/pressed')">Continue</button> <p><a href="/followed">Read more</a>""",
-    "/p/form": """<title>Test</title><form onsubmit="fetch('/pressed'); return false"><input autofocus oninput="fetch('/value?' + encodeURIComponent(this.value))"><button>Go</button></form>""",
-    "/p/area": """<title>Test</title><textarea autofocus onkeydown="if (event.key == 'Enter') fetch('/sent')" oninput="fetch('/value?' + encodeURIComponent(this.value))"></textarea>""",
-    "/p/move": """<title>Test</title><input autofocus oninput="fetch('/value?' + this.value); if (this.value.length > 2) other.focus()"> <input id="other" oninput="fetch('/landed?' + this.value)">""",
+    "/p/form": """<title>Test</title><form onsubmit="fetch('/pressed'); return false"><input aria-label="Word box" autofocus oninput="fetch('/value?' + encodeURIComponent(this.value))"><button>Go</button></form>""",
+    "/p/area": """<title>Test</title><textarea aria-label="Word box" autofocus onkeydown="if (event.key == 'Enter') fetch('/sent')" oninput="fetch('/value?' + encodeURIComponent(this.value))"></textarea>""",
+    "/p/move": """<title>Test</title><input aria-label="Word box" autofocus oninput="fetch('/value?' + this.value); if (this.value.length > 2) other.focus()"> <input id="other" oninput="fetch('/landed?' + this.value)">""",
     "/p/anchor": """<title>Test</title><p><a href="#" onclick="fetch('/pressed?hash')">Jump up</a></p><p><a href="/p/anchor">Same page</a></p>""",
     # a public page with a frame of this computer in it
     "/p/frame": """<title>Test</title><h1>A frame</h1><iframe src="http://127.0.0.1:PORT/p/inner" width="400" height="200"></iframe>""",

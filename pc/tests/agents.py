@@ -6,6 +6,8 @@ python agents.py where | listening                 the socket or pipe; exit 0 if
 python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
 python agents.py say <words>                       the owner types a command of his own
 python agents.py type <words>                      the owner types where the keyboard is
+python agents.py uid                               Unix: who runs this helper
+python agents.py copyall                           the owner selects all, copies it and lets the selection go
 python agents.py front                             the title of the window in front
 python agents.py window <title>                    exit 0 if a window with this title is on the screen
 python agents.py raise <title>                     Windows: a click on that window's title, so that it gets the keyboard
@@ -367,6 +369,16 @@ if __name__ == "__main__":
         say(rest[0])
     elif what == "type":
         type_words(rest[0])
+    elif what == "uid":
+        print("runs as", os.getuid())
+    elif what == "copyall":
+        if WINDOWS:
+            import ctypes
+            for key, up in ((0x11, 0), (0x41, 0), (0x41, 2), (0x43, 0), (0x43, 2), (0x11, 2), (0x27, 0), (0x27, 2)):
+                ctypes.windll.user32.keybd_event(key, 0, up, 0)
+                time.sleep(0.05)
+        else:
+            subprocess.run(["xdotool", "key", "ctrl+a", "ctrl+c", "Right"], check=True)
     elif what == "front":
         sys.stdout.reconfigure(encoding="utf-8")
         print(front())
