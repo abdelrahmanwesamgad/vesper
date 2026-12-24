@@ -25,9 +25,10 @@ func avatar() {
     guard let bat = bats.first(where: { $0.width == 64 && $0.height == 64 }) else { print("no avatar"); exit(1) }
     click(CGPoint(x: bat.midX, y: bat.midY))
 }
-func key(_ code: CGKeyCode, _ typed: String = "") {
+func key(_ code: CGKeyCode, _ typed: String = "", _ flags: CGEventFlags = []) {
     for down in [true, false] {
         let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+        e.flags = flags
         if !typed.isEmpty { let u = Array(typed.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u) }
         e.post(tap: .cghidEventTap)
         usleep(30_000)
@@ -88,6 +89,11 @@ case "yellow":
             .filter { $0.width < screen * 0.8 && $0.height > 30 }
         print(own.count < 2 ? 1000 : own.map { yellow($0.insetBy(dx: $0.width / 4, dy: $0.height / 4)) }.max()!)
     } else if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
+case "copyall": // select all, copy, and the selection let go
+    key(0, "", .maskCommand); key(8, "", .maskCommand); key(124)
+case "menus": // windows at the level of an open menu
+    let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    print(list.filter { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }.count)
 case "front": // the title of the window in front
     let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)
     print(at(app, "AXFocusedWindow").flatMap { at($0 as! AXUIElement, "AXTitle") as? String } ?? "")
