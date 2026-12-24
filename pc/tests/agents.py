@@ -6,6 +6,10 @@ python agents.py where | listening                 the socket or pipe; exit 0 if
 python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
 python agents.py say <words>                       the owner types a command of his own
 python agents.py type <words>                      the owner types where the keyboard is
+python agents.py front                             the title of the window in front
+python agents.py window <title>                    exit 0 if a window with this title is on the screen
+python agents.py raise <title>                     Windows: a click on that window's title, so that it gets the keyboard
+python agents.py menus                             how many menus are open (Linux: windows that no manager places)
 python agents.py escape                            Windows: Esc, once
 python agents.py menu                              Windows: Alt+F in the window in front
 python agents.py yellow [question|vesper]          thousandths that are yellow: the screen, the question, Vesper's small windows
@@ -179,15 +183,43 @@ def send_unicode(scan, flags):  # keybd_event cannot send a character, SendInput
     ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(i))
 
 
+def grab(x, y, w, h):
+    """Windows: the area of the screen as BGRA bytes, rows from the top."""
+    import ctypes
+    from ctypes import wintypes
+    u, g = ctypes.windll.user32, ctypes.windll.gdi32
+    u.GetDC.restype = g.CreateCompatibleDC.restype = g.CreateCompatibleBitmap.restype = g.SelectObject.restype = ctypes.c_void_p
+    g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+    g.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    g.BitBlt.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+    g.GetDIBits.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+    u.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    g.DeleteObject.argtypes = g.DeleteDC.argtypes = [ctypes.c_void_p]
+    screen = u.GetDC(None)
+    copy = g.CreateCompatibleDC(screen)
+    bitmap = g.CreateCompatibleBitmap(screen, w, h)
+    g.SelectObject(copy, bitmap)
+    g.BitBlt(copy, 0, 0, w, h, screen, x, y, 0x40CC0020)  # SRCCOPY | CAPTUREBLT
+    info = (ctypes.c_int32 * 10)(40, w, -h, 1 | 32 << 16)  # BITMAPINFOHEADER; a negative height: top row first
+    data = ctypes.create_string_buffer(4 * w * h)
+    got = g.GetDIBits(copy, bitmap, 0, h, data, info, 0)
+    g.DeleteObject(bitmap)
+    g.DeleteDC(copy)
+    u.ReleaseDC(None, screen)
+    if got != h:
+        raise OSError("the screen cannot be read")
+    return data.raw
+
+
 def yellow(x, y, w, h):
     is_yellow = lambda r, g, b: r > 200 and g > 160 and b < 110
     spots = [(i, j) for j in range(0, h, 5) for i in range(0, w, 5)]
     if WINDOWS:
-        import ctypes
-        screen = ctypes.windll.user32.GetDC(0)
+        data = grab(x, y, w, h)
         def rgb(i, j):
-            c = ctypes.windll.gdi32.GetPixel(screen, x + i, y + j)
-            return c & 255, c >> 8 & 255, c >> 16 & 255
+            o = 4 * (j * w + i)
+            return data[o + 2], data[o + 1], data[o]
     else:
         import gi
         gi.require_version("Gdk", "3.0")
@@ -220,12 +252,44 @@ def vesper_windows():
 
         u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look), 0)
     else:
-        run = lambda *c: subprocess.run(c, capture_output=True, text=True).stdout
-        for pid in run("pgrep", "-x", "vesper").split():
-            for window in run("xdotool", "search", "--onlyvisible", "--pid", pid).split():
-                g = dict(re.findall(r"(Absolute upper-left X|Absolute upper-left Y|Width|Height):\s+(-?\d+)", run("xwininfo", "-id", window)))
-                found.append(tuple(int(g[n]) for n in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")))
+        found = unplaced()
     return [f for f in found if f[2] < wide and f[3] > 30]
+
+
+def unplaced():
+    """Linux: (left, top, width, height) of the visible windows that no window manager places (Vesper's own, open menus)."""
+    run = lambda *c: subprocess.run(c, capture_output=True, text=True).stdout
+    found = []
+    for window in re.findall(r"^\s+(0x[0-9a-f]+) ", run("xwininfo", "-root", "-children"), re.M):
+        about = run("xwininfo", "-id", window)
+        if "Override Redirect State: yes" in about and "IsViewable" in about:
+            g = dict(re.findall(r"(Absolute upper-left X|Absolute upper-left Y|Width|Height):\s+(-?\d+)", about))
+            box = tuple(int(g[n]) for n in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height"))
+            if box[2] > 1 and box[3] > 1:
+                found.append(box)
+    return found
+
+
+def titled(title):
+    """Windows: the handle of the visible window with this title, or None."""
+    import ctypes
+    u = ctypes.windll.user32
+    u.FindWindowW.restype = ctypes.c_void_p
+    u.IsWindowVisible.argtypes = [ctypes.c_void_p]
+    h = u.FindWindowW(None, title)
+    return h if h and u.IsWindowVisible(h) else None
+
+
+def front():
+    if not WINDOWS:
+        return subprocess.run(["xdotool", "getactivewindow", "getwindowname"], capture_output=True, text=True).stdout.strip()
+    import ctypes
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    u.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    name = ctypes.create_unicode_buffer(300)
+    u.GetWindowTextW(u.GetForegroundWindow(), name, 300)
+    return name.value
 
 
 def screen_size():
@@ -303,6 +367,35 @@ if __name__ == "__main__":
         say(rest[0])
     elif what == "type":
         type_words(rest[0])
+    elif what == "front":
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(front())
+    elif what == "window":
+        if WINDOWS:
+            sys.exit(not titled(rest[0]))
+        sys.exit(subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^%s$" % rest[0]], capture_output=True).returncode)
+    elif what == "raise":
+        import ctypes
+        from ctypes import wintypes
+        u, h, r = ctypes.windll.user32, titled(rest[0]), wintypes.RECT()
+        if not h:
+            sys.exit(1)
+        u.SetProcessDPIAware()
+        u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        u.GetWindowRect(h, ctypes.byref(r))
+        click((r.left + r.right) // 2, r.top + 12)
+        time.sleep(0.3)
+        sys.exit(front() != rest[0])
+    elif what == "menus":
+        if WINDOWS:
+            import ctypes
+            u = ctypes.windll.user32
+            u.FindWindowW.restype = ctypes.c_void_p
+            u.IsWindowVisible.argtypes = [ctypes.c_void_p]
+            h = u.FindWindowW("#32768", None)
+            print(int(bool(h and u.IsWindowVisible(h))))
+        else:
+            print(len(unplaced()))
     elif what == "escape":
         import ctypes
         for up in (0, 2):

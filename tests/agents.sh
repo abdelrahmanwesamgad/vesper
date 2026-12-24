@@ -1,9 +1,10 @@
 #!/bin/bash
 # Agents controlling Vesper on the Mac, with the installed app: tests/agents.sh [folder for results]
+# A second word runs one group of the cases only: core harm web pages text.
 # It changes Vesper's settings and takes over the screen: only on GitHub's Macs. The cases are in pc/tests/agents-cases.sh.
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for GitHub's Macs"; exit 2; }
 cd "$(dirname "$0")" || exit 1
-V=/Applications/Vesper.app/Contents/MacOS/Vesper; OUT=${1:-$RUNNER_TEMP/agents}; mkdir -p "$OUT"
+V=/Applications/Vesper.app/Contents/MacOS/Vesper; OUT=${1:-$RUNNER_TEMP/agents}; GROUP=${2:-}; mkdir -p "$OUT"
 PY=python3; EDITOR_NAME=TextEdit; HELP=$PWD/../pc/tests/agents.py; AI_PY=$PWD/../pc/tests/fake_ai.py
 for app in /Applications/Safari.app /System/Applications/Dictionary.app; do [ -d $app ] || { echo "FAIL $app is not on this Mac"; exit 1; }; done
 DATA="$HOME/Library/Application Support/Vesper"; AGENTS_LOG=$HOME/Library/Logs/agents.log
@@ -22,6 +23,7 @@ public_gone() {
   set -f; sudo -n networksetup -setproxybypassdomains "$SERVICE" $BYPASS; set +f
 }
 open_menu() { owner menu; }
+browser_gone() { pkill -9 -x Safari; sleep 1; }
 OWNER=$RUNNER_TEMP/owner; swiftc -swift-version 5 owner.swift -o "$OWNER" || exit 1
 owner() { limit 30 "$OWNER" "$@"; }
 system_questions() { owner prompts; }

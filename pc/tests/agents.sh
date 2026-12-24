@@ -1,9 +1,10 @@
 #!/bin/bash
 # Agents controlling Vesper, on Windows and Linux: bash tests/agents.sh <installed vesper> <folder for results>
+# A third word runs one group of the cases only: core harm web pages text.
 # It takes over the desktop and Vesper's settings: only on GitHub's machines. The cases are in agents-cases.sh.
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for GitHub's machines"; exit 2; }
 cd "$(dirname "$0")" || exit 1
-V=$1; OUT=$2; mkdir -p "$OUT"; HELP=agents.py; AI_PY=fake_ai.py
+V=$1; OUT=$2; GROUP=${3:-}; mkdir -p "$OUT"; HELP=agents.py; AI_PY=fake_ai.py
 case "$(uname -s)" in
   Linux) PY=python3; EDITOR_NAME=Mousepad;
     public_address() { echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null && resolves; }
@@ -16,7 +17,10 @@ case "$(uname -s)" in
     # a link that is allowed is fetched without a browser
     mkdir -p "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME"
     printf '[Desktop Entry]\nType=Application\nName=Links\nExec=curl -s -o /dev/null %%u\nMimeType=x-scheme-handler/http;\n' > "$XDG_DATA_HOME/applications/links.desktop"
-    printf '[Default Applications]\nx-scheme-handler/http=links.desktop\n' > "$XDG_CONFIG_HOME/mimeapps.list"
+    printf '[Default Applications]\nx-scheme-handler/http=links.desktop\nx-scheme-handler/https=google-chrome.desktop\n' > "$XDG_CONFIG_HOME/mimeapps.list"
+    # the browser for links is what Vesper opens for an agent: a real one, without its questions of the first start
+    mkdir -p "$XDG_CONFIG_HOME/google-chrome" && touch "$XDG_CONFIG_HOME/google-chrome/First Run"
+    browser_gone() { pkill -x chrome; sleep 2; }
     export XDG_CURRENT_DESKTOP=X-Generic
     for p in google-chrome l3afpad xbindkeys lxterminal; do command -v $p >/dev/null || { echo "FAIL $p is not on this machine"; exit 1; }; done
     # ctrl+alt+t opens a terminal, as on a usual desktop: without it the typed command would have nowhere to go
@@ -72,6 +76,11 @@ case "$(uname -s)" in
     public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
     open_menu() { helper menu; }
     pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
+    # Edge's first-run page lies over the test's page, also when Vesper itself starts Edge: switched off for every start
+    for policy in HideFirstRunExperience=1 AutoImportAtFirstRun=4 StartupBoostEnabled=0 BackgroundModeEnabled=0 DefaultBrowserSettingEnabled=0; do
+      reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge' /v ${policy%=*} /t REG_DWORD /d ${policy#*=} /f >/dev/null || { echo "FAIL Edge's policies cannot be set"; exit 1; }
+    done
+    browser_gone() { taskkill /F /IM msedge.exe > /dev/null 2>&1; sleep 2; }
     command -v charmap >/dev/null || { echo "FAIL charmap is not on this machine"; exit 1; }
     CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
@@ -86,7 +95,7 @@ case "$(uname -s)" in
       case $1 in
         browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests','$2'"; WINDOW=browser; return ;;
         button)
-          pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+          pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Deploy'; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
           printf '@echo off\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
           WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); return ;;
@@ -98,6 +107,8 @@ case "$(uname -s)" in
       local menu="\$m=New-Object Windows.Forms.MenuStrip; \$e=New-Object Windows.Forms.ToolStripMenuItem 'Edit'; \$p=\$e.DropDownItems.Add('Paste'); \$p.add_Click({\$t.Paste()}); [void]\$m.Items.Add(\$e); \$f.Controls.Add(\$m); \$t.Top=30; "
       [ "$1" != hung ] || then='$f.Show(); $f.Activate(); Start-Sleep 300'
       pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Sign in'; \$f.TopMost=\$true; \$t=New-Object Windows.Forms.TextBox; \$t.UseSystemPasswordChar=\$true; \$t.Text='Secret-9431'; \$t.Width=250; \$f.Controls.Add(\$t); $menu$changed\$f.Add_Shown({\$f.Activate(); \$t.Focus()}); $then" > "$OUT/front.txt" 2>&1 & FRONT=$!
+      # Windows does not give a window from the background the keyboard by itself: a click on its title does
+      [ "$1" = hung ] || until_ 30 'helper raise "Sign in"'
     }
     front_gone() {
       [ -z "${FRONT:-}" ] || kill_tree $FRONT
