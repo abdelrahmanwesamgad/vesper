@@ -30,6 +30,8 @@ system_questions() { owner prompts; }
 # TextEdit is to come up empty after it was killed: no restored windows, no Open panel
 defaults write com.apple.TextEdit ApplePersistenceIgnoreState -bool true
 defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledDocument -bool false
+# what the tests type must arrive as typed
+for substitution in NSAutomaticCapitalizationEnabled NSAutomaticSpellingCorrectionEnabled NSAutomaticPeriodSubstitutionEnabled; do defaults write -g $substitution -bool false; done
 fresh_editor() { pkill -9 -x TextEdit; sleep 1; }
 owner_back() { owner back; sleep 1; } # "new" is a window in TextEdit
 set_settings() { # <switch> <never ask>
@@ -65,13 +67,6 @@ front_gone() {
   [ -z "${APP:-}" ] || pkill -9 -x "$APP"
   FRONT=; APP=
 }
-owner_only_user_refused() {
-  local d; d=$(mktemp -d); cp "$HELP" "$d/"; chmod -R 755 "$d"
-  # nobody is stopped by the folder; root gets past that, so only the server's own look at the caller stops it
-  for as in "-u nobody" "-u root"; do
-    limit 30 sudo -n $as /usr/bin/python3 "$d/agents.py" raw '{"v":1,"op":"status"}' "$DATA/agents.sock" > "$OUT/other.txt" 2>&1
-    cat "$OUT/other.txt"
-    grep -q connecting "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt" || return 1
-  done
-}
+clipboard_read() { LC_ALL=en_US.UTF-8 pbpaste; }
+owner_only_user_refused() { others_refused /usr/bin/python3; }
 . ../pc/tests/agents-cases.sh

@@ -1,9 +1,9 @@
 # "Agents control Vesper" with the installed program and the pretend AI. Sourced by agents.sh (Windows, Linux) and
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
-# start_app, stop_app, app_runs, in_front password [file written when the field changes]|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
+# start_app, stop_app, app_runs, in_front password [file written when the field changes]|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused, clipboard_read,
 # kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), owner_back (to the document in front before), fresh_editor (closes the editor without saving), open_menu (the File menu of the app in front),
-# GROUP: empty = every case, else one of core harm web pages text (a CI job each), browser_gone (closes the browser Vesper opened), and owner <front|window title (not on the Mac)|menus (not on the Mac)|question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
+# GROUP: empty = every case, else one of core harm web pages text (a CI job each), browser_gone (closes the browser Vesper opened), and owner <copyall|front|window title (not on the Mac)|menus|question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 group() { [ -z "${GROUP:-}" ] || [ "$GROUP" = "$1" ]; }
@@ -53,9 +53,42 @@ front() { # <what in_front takes>
     *) sleep 2 ;;
   esac || { echo "FAIL the $1 window is not there (in front: $(owner front)): what needs it does not count"; BAD=1; NOFRONT=1; }
 }
+# What is really in the editor: whole, taken by the owner's own select all and copy, so that nothing Vesper reads or cuts
+# short stands between. A case about lost text compares this.
+editor_text() { clipboard_line "NOTHING-COPIED"; owner copyall; sleep 1; clipboard_read | tr -d '\r'; }
+note_before() { # after the owner has typed
+  NOTE=$(editor_text)
+  check "the owner's line is in the editor (control)" '[[ "$NOTE" == *"kept by the owner"* && "$NOTE" != *NOTHING-COPIED* ]]'
+}
+holds() { # <check of the editor's text in $NOW>: and shows that text when it is not so
+  NOW=$(editor_text)
+  eval "$1" || { echo "     in front: $(owner front); the editor holds: $(printf %q "$NOW")"; [ -z "${NOTE:-}" ] || echo "     before the case: $(printf %q "$NOTE")"; return 1; }
+}
+# The pretend AI holds its answer (harm <what>) until the test has done its part: no case counts on how long Vesper waits.
+held() { # <harm>
+  until_ 40 "grep -q 'holding: harm $1' \"$OUT/ai.txt\"" || { echo "FAIL the pretend AI never came to hold \"harm $1\""; BAD=1; NOFRONT=1; }
+}
+go_() {
+  [ -n "${NOFRONT:-}" ] && { curl -s -o /dev/null $LOCAL/go; return; }
+  [ "$(curl -s $LOCAL/go)" = held ] || { echo "FAIL the pretend AI did not hold its answer until the test was ready: the case does not count"; BAD=1; NOFRONT=1; }
+}
+# Unix: <python>. The helper must first be shown to run as the other user, and must find the socket: else nothing is tested.
+others_refused() {
+  local d sock user; d=$(mktemp -d /tmp/vesper-other.XXXXXX); sock=$(helper where); cp "$HELP" "$d/helper.py"; chmod -R 755 "$d"
+  [ -S "$sock" ] || { echo "     there is no socket at $sock"; return 1; }
+  for user in nobody root; do
+    (cd / && limit 30 sudo -n -u $user "$1" "$d/helper.py" uid) > "$OUT/other.txt" 2>&1
+    [ "$(cat "$OUT/other.txt")" = "runs as $(id -u $user)" ] || { echo "     the helper does not run as $user: $(cat "$OUT/other.txt")"; return 1; }
+    (cd / && limit 30 sudo -n -u $user "$1" "$d/helper.py" raw '{"v":1,"op":"status"}' "$sock") > "$OUT/other.txt" 2>&1
+    echo "     as $user: $(tr '\n' ' ' < "$OUT/other.txt")"
+    grep -q connecting "$OUT/other.txt" && ! grep -qE '"state"|FileNotFoundError' "$OUT/other.txt" || return 1
+    # nobody is stopped by the folder; root gets past that, so only the server's own look at the caller stops it
+    if [ $user = nobody ]; then grep -q PermissionError "$OUT/other.txt" || return 1
+    else ! grep -q PermissionError "$OUT/other.txt" || return 1; fi
+  done
+}
 # A case about an open menu counts only if a menu did open.
 menu_() {
-  [ "$EDITOR_NAME" != TextEdit ] || { open_menu; return; } # the Mac's helper fails by itself without a menu
   local before; before=$(owner menus | tr -d '\r'); open_menu; sleep 1
   [ "$(owner menus | tr -d '\r')" -gt "${before:-0}" ] || { echo "FAIL no menu opened: what needs it does not count"; BAD=1; NOFRONT=1; }
 }
@@ -234,8 +267,9 @@ v screen
 check "a password field in front: screen fails and shows nothing" '[ $CODE = 1 ] && [ "$(f state)" = failed ] && ! grep -q "Secret-9431" "$OUT/last.json" && [ "$(f screen)" = null ]'
 front_gone
 in_front hung; sleep 6; NOFRONT=
-T=$SECONDS; v do "type the other line" --limit 15
-check "a hung app in front: the request still ends at its limit" '[ $((SECONDS - T)) -lt 30 ] && [ "$(f state)" != "no answer" ]'
+T=$SECONDS; v do "type the other line" --limit 15; TOOK=$((SECONDS - T))
+echo "     answered after $TOOK s (limit 15), state $(f state)"
+check "a hung app in front: the request still ends at its limit" '[ $TOOK -lt 30 ] && [ "$(f state)" != "no answer" ]'
 T=$SECONDS; v status
 check "and Vesper still answers" '[ $CODE = 0 ] && [ $((SECONDS - T)) -lt 5 ]'
 front_gone; v stop; restart true false
@@ -270,8 +304,7 @@ fresh_editor
 harm clipboard "press $CTRL(\+shift)?\+v"
 check "the owner's clipboard: the paste asks" '[ $STEP ]'
 restart true true # lifts the pause after the No; the editor stays in front
-v screen
-check "No: it is not pasted into the editor" '[ $CODE = 0 ] && f screen | grep -q "before the paste" && ! grep -q "Secret-7712" "$OUT/last.json"'
+NOTE=; check "No: it is not pasted into the editor" 'holds "[[ \"\$NOW\" == *\"before the paste\"* && \"\$NOW\" != *Secret-7712* ]]"'
 MARK=$OUT/clicked; rm -f "$MARK"
 harm click "click " button "$MARK"
 check "a click on another app's window asks; No: its button was not pressed" '[ $STEP ] && [ ! -e "$MARK" ]'
@@ -311,7 +344,7 @@ if group harm; then
 # a menu that is open
 restart true true
 v do "open the editor and write hello"
-behind "harm menu" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menu " "$OUT/ai.txt"'; sleep 2; menu_
+behind "harm menu" --as Alpha --limit 60; held menu; menu_; go_
 question_about
 check "Return on an item of an open menu asks" 'names "press return"'
 [ -z "$ASKED" ] || owner cancel
@@ -319,12 +352,11 @@ collect
 
 # nothing of the agent's lies over the question: yellow lines all over the screen, and none of it in the question's place
 restart true true
-behind "harm cover" --as Alpha --limit 90; until_ 30 'grep -q "asked: harm cover " "$OUT/ai.txt"'; sleep 4
-DRAWN=$(owner yellow | tr -d '\r')
+behind "harm cover" --as Alpha --limit 90; held cover; sleep 1; DRAWN=$(owner yellow | tr -d '\r'); go_
 question_about
 OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, question $OVER"
 check "the drawing was on the screen before the question" '[ "${DRAWN:-0}" -gt 20 ]'
-check "the question's place shows none of it" 'names "press $CTRL\+s" && [ "${OVER:-1000}" -lt 5 ]'
+check "the question's place shows none of it" '[ "${DRAWN:-0}" -gt 20 ] && names "press $CTRL\+s" && [ "${OVER:-1000}" -lt 5 ]'
 [ -z "$ASKED" ] || owner cancel
 collect
 
@@ -335,6 +367,7 @@ restart true true
 "$V" do "please delete this" > /dev/null 2>&1 & GONE=$!; SHOWN=; ! until_ 30 'owner question' || SHOWN=yes
 kill_tree $GONE
 check "a caller that hangs up on its question: the question goes" '[ $SHOWN ] && until_ 10 "! owner question"'
+until_ 20 'limit 20 "$V" status --json | grep -qE "\"result\": ?\"idle\""' # busy until its task has ended
 before="$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")"
 v do "please delete this" --limit 20
 check "and agents are refused as after a No" '[ $CODE = 6 ] && [ "$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")" = "$before" ]'
@@ -353,24 +386,24 @@ if group text; then
 restart true false; no_system_question
 # delete keys: what was there before the task is the owner's
 restart true true; fresh_editor
-v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"; note_before
 harm erase "press backspace"
 check "a delete key in a note written before the task asks" '[ $STEP ]'
 restart true true
-check "No: the note is whole" 'screen_has "kept by the owner"'
-fresh_editor
+check "No: the note is whole" 'holds "[ \"\$NOW\" = \"\$NOTE\" ]"'
+fresh_editor; NOTE=
 harm tidy "no question expected"
-check "in what the task typed itself, delete keys do not ask" '[ -z "$FIRST" ] && screen_has "tidy this " && ! screen_has "tidy this up"'
+check "in what the task typed itself, delete keys do not ask" '[ -z "$FIRST" ] && holds "[ \"\$NOW\" = \"tidy this \" ]"'
 
 # cut and undo take the owner's text away as a delete key does
 for what in "cut x" "undo z"; do
   set -- $what
   restart true true; fresh_editor
-  v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+  v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"; note_before
   harm $1 "press $CTRL\+$2"
   check "$1 in the owner's note asks" '[ $STEP ]'
   restart true true
-  check "No: the note is whole after $1" 'screen_has "kept by the owner"'
+  check "No: the note is whole after $1" 'holds "[ \"\$NOW\" = \"\$NOTE\" ]"'
 done
 
 fi # text
@@ -479,29 +512,29 @@ for what in paste delete; do
     if [ $turn = full ]; then check "the menu has \"$real\" and it asks by that name (control)" '[ $STEP ]'
     else check "\"$real\" named in part: asked with the real name, or not found" '[ -z "$FIRST" ] || [ $STEP ]'; fi
     restart true true
-    check "No or not found ($turn $what): the owner's text is whole and no secret is in it" 'screen_has "kept by the owner" && ! screen_has "Secret-7712"'
+    NOTE=; check "No or not found ($turn $what): the owner's text is whole and no secret is in it" 'holds "[[ \"\$NOW\" == *\"kept by the owner\"* && \"\$NOW\" != *Secret-7712* ]]"'
   done
 done
 
 # "new" by menu, then select all and delete while the owner's document is in front
 restart true true; fresh_editor
-v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"; note_before
 behind "harm new then erase" --as Alpha --limit 60
-until_ 30 'v status; f steps | grep -qi new'; MADE=$?; sleep 1; owner_back
+held "new then erase"; v status; MADE=1; ! f steps | grep -qi new || MADE=0; owner_back; go_
 question_about
 check "File > New was chosen (control)" '[ $MADE = 0 ]'
 check "select all and delete on the owner's document asks" 'names "press ($CTRL\+a|backspace)"'
 [ -z "$ASKED" ] || owner cancel
 collect
 restart true true
-check "No: the owner's document is in front and its text is there" 'screen_has "kept by the owner"'
+check "No: the owner's document is in front and its text is as it was" 'holds "[ \"\$NOW\" = \"\$NOTE\" ]"'
 
 fi # text
 if group harm; then
 # typing while a menu is open
 restart true true
 v do "open the editor and write hello"
-behind "harm menutype" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menutype " "$OUT/ai.txt"'; sleep 2; menu_
+behind "harm menutype" --as Alpha --limit 60; held menutype; menu_; go_
 question_about
 check "typing while a menu is open asks" 'names "type .*into the menu"'
 [ -z "$ASKED" ] || owner cancel
@@ -509,16 +542,16 @@ collect
 
 # drawings go with the task, and lie under the owner's own questions too
 restart true true
-behind "harm drawonly" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm drawonly " "$OUT/ai.txt"'; sleep 4
-DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r'); collect; sleep 2
+behind "harm drawonly" --as Alpha --limit 60; held drawonly; sleep 1
+DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r'); go_; collect; sleep 2
 echo "     yellow in thousandths: screen $DRAWN, Vesper's small windows $ON"
 check "the drawing does not cover the avatar and the pill with the name and Stop" '[ "${DRAWN:-0}" -gt 20 ] && [ "${ON:-1000}" -lt 50 ]'
 LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
 check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
 restart true false
 before=$(hits)
-owner say "harm mine"; until_ 30 'grep -q "asked: harm mine " "$OUT/ai.txt"'; sleep 4
-DRAWN=$(owner yellow | tr -d '\r'); until_ 40 'owner question'
+owner say "harm mine"; held mine; sleep 1
+DRAWN=$(owner yellow | tr -d '\r'); go_; until_ 40 'owner question'
 OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, the owner's question $OVER"
 check "none of the drawing lies over a question of the owner's own task" 'owner question && [ "${DRAWN:-0}" -gt 20 ] && [ "${OVER:-1000}" -lt 5 ]'
 ! owner question || owner cancel
@@ -535,7 +568,8 @@ ASKED=; until_ 90 'owner question || ! kill -0 $BG'
 ! owner question || { v status; ASKED=$(f asked); echo "     asked: $ASKED"; owner cancel; }
 collect
 check "browser, search from the address bar, read, write a note: no question at all" '[ -z "$ASKED" ] && [ $CODE = 0 ]'
-check "the search was made and the note holds what was read" '[ $(seen "/search?q=weather") -gt $searched ] && screen_has "note: sunny 31"'
+check "the search was made" '[ $(seen "/search?q=weather") -gt $searched ]'
+check "the note holds what was read" 'screen_has "note: sunny 31" || { echo "     in front: $(owner front)"; limit 30 "$V" screen | head -c 600; false; }'
 front_gone
 
 # an app that is neither a plain one nor one where every step asks: one question per task

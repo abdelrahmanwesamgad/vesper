@@ -55,15 +55,8 @@ case "$(uname -s)" in
       [ "${WINDOW:-}" != browser ] || { pkill -x chrome; sleep 2; }
       FRONT=; WINDOW=
     }
-    owner_only_user_refused() {
-      local d sock; d=$(mktemp -d); sock=$(helper where); cp "$HELP" "$d/"; chmod -R 755 "$d"
-      # nobody is stopped by the folder; root gets past that, so only the server's own look at the caller stops it
-      for as in "-u nobody" "-u root"; do
-        limit 30 sudo -n $as "$PY" "$d/agents.py" raw '{"v":1,"op":"status"}' "$sock" > "$OUT/other.txt" 2>&1
-        cat "$OUT/other.txt"
-        grep -q connecting "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt" || return 1
-      done
-    } ;;
+    clipboard_read() { xclip -o -selection clipboard 2>/dev/null; }
+    owner_only_user_refused() { others_refused "$PY"; } ;;
   *) PY=python; EDITOR_NAME=Notepad; export BAT_X=${BAT_X:-512} BAT_Y=${BAT_Y:-36}; DATA="$LOCALAPPDATA/Vesper"
     export MSYS2_ARG_CONV_EXCL='*'
     INTERNET='HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
@@ -89,6 +82,7 @@ case "$(uname -s)" in
     kill_tree() { taskkill /F /T /PID "$(cat /proc/"$1"/winpid)" > /dev/null 2>&1; }
     log_is_private() { [ -s "$AGENTS_LOG" ]; } # the folder's rights see to that on Windows
     native() { cygpath -w "$1"; }
+    clipboard_read() { pwsh -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"; }
     clipboard_line() { pwsh -NoProfile -Command "Set-Clipboard -Value \"${1:-echo from the clipboard}\`r\`n\""; }
     started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
@@ -122,7 +116,7 @@ case "$(uname -s)" in
       local shared; shared=$(cygpath -u "$PUBLIC") # a folder both users can use
       cat > "$shared/vesper-other.ps1" <<PS
 \$o = "\$env:PUBLIC\\vesper-other.txt"
-"connecting" | Set-Content \$o
+"connecting as \$env:USERNAME" | Set-Content \$o
 try { \$p = New-Object IO.Pipes.NamedPipeClientStream('.', '$pipe', 'InOut'); \$p.Connect(5000)
   \$w = New-Object IO.StreamWriter(\$p); \$w.WriteLine('{"v":1,"op":"status"}'); \$w.Flush()
   (New-Object IO.StreamReader(\$p)).ReadLine() | Add-Content \$o
@@ -131,7 +125,8 @@ PS
       limit 60 pwsh -NoProfile -Command "\$c = New-Object Management.Automation.PSCredential('$name', (ConvertTo-SecureString '$pass' -AsPlainText -Force)); Start-Process powershell.exe -Credential \$c -WorkingDirectory \$env:PUBLIC -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path \$env:PUBLIC 'vesper-other.ps1') -Wait"
       tee "$OUT/other.txt" < "$shared/vesper-other.txt"
       net user $name /delete > /dev/null
-      grep -q connecting "$OUT/other.txt" && grep -q refused "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt"
+      # it ran as the other user, found the pipe, and was turned away by the pipe's rights
+      grep -q "connecting as $name" "$OUT/other.txt" && grep -qi denied "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt"
     } ;;
 esac
 PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com
