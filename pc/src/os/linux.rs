@@ -2711,7 +2711,7 @@ pub fn open_url(url: &str) -> Result<String, String> {
 pub fn browser_for_links() -> Option<String> {
     let chosen = std::fs::read_to_string(config().join("mimeapps.list")).ok().and_then(|list| default_for_links(&list).map(str::to_owned));
     let stem = chosen.or_else(|| {
-        let out = Command::new("xdg-settings").args(["get", "default-web-browser"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        let out = Command::new("xdg-mime").args(["query", "default", "x-scheme-handler/https"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
         Some(String::from_utf8(out.stdout).ok()?.trim().strip_suffix(".desktop")?.to_owned())
     })?;
     let e = entries().iter().find(|e| e.stem == stem)?;
