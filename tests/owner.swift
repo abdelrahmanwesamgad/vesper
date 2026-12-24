@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret> [file written when the field changes]|button <file>|menu|back|yellow [question|vesper]|prompts|refuse
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret> [file written when the field changes]|button <file>|menu|back|yellow [question|vesper]|prompts|refuse|menutime
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -60,11 +60,14 @@ func questionPlace() -> CGRect? {
 }
 
 switch args.first {
-case "prompts": // who has a question of the system open; the same names as Vesper's promptOwners. Only looked at.
+case "prompts": // who has a question of the system open, and its words; the same names as Vesper's promptOwners. Only looked at.
     let owners: Set = ["UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent", "universalAccessAuthWarn", "coreautha", "LocalAuthenticationRemoteService"]
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     let open = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String }).intersection(owners)
-    if !open.isEmpty { print(open.sorted().joined(separator: ", ")) }
+    let words = NSWorkspace.shared.runningApplications.filter { open.contains($0.bundleURL?.deletingPathExtension().lastPathComponent ?? $0.localizedName ?? "") }
+        .flatMap { at(AXUIElementCreateApplication($0.processIdentifier), "AXWindows") as? [AXUIElement] ?? [] }.flatMap(all)
+        .flatMap { e in ["AXTitle", "AXValue"].compactMap { at(e, $0) as? String } }.filter { !$0.isEmpty }
+    if !open.isEmpty { print(open.sorted().joined(separator: ", ") + ": " + (words.isEmpty ? "its words cannot be read" : words.joined(separator: " | "))) }
 case "refuse": // macOS asks about the microphone and so on when Vesper starts: Don't Allow, until nothing has come for 6 seconds
     let began = Date()
     var quiet = began
@@ -94,6 +97,30 @@ case "copyall": // select all, copy, and the selection let go
 case "menus": // windows at the level of an open menu
     let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
     print(list.filter { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }.count)
+case "menutime": // how long the File menu of the app in front needs to be in the list of windows, for menuTime in AgentRules.swift
+    func shows() -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.contains { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+    }
+    func wait(_ open: Bool) -> Int? {
+        let from = Date()
+        while Date().timeIntervalSince(from) < 3 { if shows() == open { return Int(Date().timeIntervalSince(from) * 1000) }; usleep(2_000) }
+        return nil
+    }
+    let name = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?", app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)
+    guard let bar = at(app, "AXMenuBar"), let file = (at(bar as! AXUIElement, "AXChildren") as? [AXUIElement])?.first(where: { at($0, "AXTitle") as? String == "File" }) else { print("no File menu in \(name)"); exit(1) }
+    var origin = CGPoint.zero, size = CGSize.zero
+    guard let p = at(file, "AXPosition"), let s = at(file, "AXSize"), AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(s as! AXValue, .cgSize, &size) else { print("the File menu has no place"); exit(1) }
+    for way in ["press", "click"] {
+        var times: [String] = []
+        for _ in 0..<8 {
+            // on a thread of its own: it can come back only when the menu closes
+            Thread.detachNewThread { if way == "press" { AXUIElementPerformAction(file, "AXPress" as CFString) } else { click(CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)) } }
+            times.append(wait(true).map(String.init) ?? "never")
+            usleep(300_000); key(53); _ = wait(false); usleep(300_000)
+        }
+        print("menu in \(name) after a \(way), ms: \(times.joined(separator: " "))")
+    }
 case "app": print(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")
 case "front": // the title of the window in front
     let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication!.processIdentifier)

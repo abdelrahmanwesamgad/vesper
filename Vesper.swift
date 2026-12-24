@@ -522,8 +522,9 @@ func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint, agent: Bool
     }
 }
 
-/// The step for the program that asked: a menu item as findMenu tells it.
-func toldStep(_ a: Action, _ step: String) -> String {
+/// The step for the program that asked: a menu item as findMenu tells it, and one that is clicked without its name, which only the screen has.
+func toldStep(_ a: Action, _ step: String, _ m: Meets) -> String {
+    if a.kind.hasPrefix("click"), m.role == "AXMenuItem" { return "click an item in the open menu" }
     guard a.kind == "menu", case let (item, _, told) = findMenu(a.text, agent: true), item != nil else { return step }
     return "choose " + told
 }
@@ -856,7 +857,7 @@ func bestMenu(_ name: String, _ titles: [String], whole: Bool = false) -> Int? {
     return have.firstIndex(of: want) ?? (near.count == 1 ? near[0] : nil)
 }
 /// An item of the menu bar by its path; note is the path as the app writes it, or what went wrong.
-/// For an agent only the menus known as harmless are listed or take the beginning of a name. told: the path for the program that asked, with its own words where the menu is none of them.
+/// For an agent only the menus known as harmless are listed or take the beginning of a name. told: the path for the program that asked, with its own words where the menu is none of them, or the name was not the whole one.
 func findMenu(_ path: String, agent: Bool = false) -> (item: AXUIElement?, note: String, told: String) {
     func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
     guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return (nil, "this app has no menu bar", path) }
@@ -870,21 +871,24 @@ func walkMenu<Item>(_ path: String, _ bar: [Item], agent: Bool, title: (Item) ->
     let english = bar.map(title).contains("Edit") // "File" is a menu in Italian as well
     func secret() -> Bool { agent ? !(taken.isEmpty || (english && isHarmless(taken))) : isPrivate(taken) }
     for name in names {
-        let titles = level.map(title), hidden = secret()
-        guard let i = bestMenu(name, titles, whole: agent && hidden) else {
-            return (nil, "no “\(name)” in \(taken.isEmpty ? "the menu bar" : taken.joined(separator: " > "))" + (hidden ? "" : "; there is: \(titles.filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"), path)
+        let titles = level.map(title), hidden = secret(), open = agent ? titles.map { looksLikeFile($0) ? "" : $0 } : titles // recent files can stand in the File menu itself
+        let same = agent ? bestMenu(name, titles, whole: true) : nil
+        guard let i = same ?? (agent && hidden ? nil : bestMenu(name, open)) else {
+            return (nil, "no “\(name)” in \(taken.isEmpty ? "the menu bar" : taken.joined(separator: " > "))" + (hidden ? "" : "; there is: \(open.filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"), path)
         }
         chosen = level[i]
         taken.append(titles[i])
-        told.append(hidden ? name : titles[i])
+        told.append(hidden || same == nil ? name : titles[i])
         level = items(level[i])
     }
-    return level.isEmpty ? (chosen, taken.joined(separator: " > "), told.joined(separator: " > ")) : (nil, "“\(taken.joined(separator: " > "))” is a menu" + (secret() ? "" : " with: \(level.map(title).filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"), path)
+    return level.isEmpty ? (chosen, taken.joined(separator: " > "), told.joined(separator: " > ")) : (nil, "“\(taken.joined(separator: " > "))” is a menu" + (secret() ? "" : " with: \(level.map(title).filter { !$0.isEmpty && !(agent && looksLikeFile($0)) }.prefix(40).joined(separator: ", "))"), path)
 }
 /// Menus that list the user's own pages, windows, files or contacts: their names stay on this Mac.
 func isPrivate(_ path: [String]) -> Bool {
     path.contains { name in ["History", "Bookmarks", "Window", "Recent", "Open Recent", "Share", "Profiles", "Favorites", "Revert To", "Go", "Tab", "Reading List", "Develop"].contains { name.hasPrefix($0) } }
 }
+/// A file name or a path in a menu, or one of a numbered list of them: a dot with an extension, a slash, "1 " in front.
+func looksLikeFile(_ title: String) -> Bool { title.range(of: "[/\\\\]|\\.[\\p{L}\\p{N}]|^\\s*[1-9][.)]?\\s", options: .regularExpression) != nil }
 /// Menus whose names an agent may be told: by their English titles, because nothing protects the private ones in another language.
 func isHarmless(_ path: [String]) -> Bool {
     ["File", "Edit", "View", "Format", "Insert", "Tools", "Help"].contains(path[0]) && !path.contains("") && !isPrivate(path)
@@ -1975,7 +1979,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     if risk == nil, let own = agentRisk(a, step, m) { (rule, risk) = own }
                     let firsts = [(Rule.firstUse, firstUse(a, m)), (.firstTyping, risk == nil ? firstTyping(a, step, m) : nil)].compactMap { rule, first in first.map { (rule: rule, key: $0.key, question: $0.question) } }.filter { !agent.used.contains($0.key) }
                     func sameField() -> Bool { !keys || keyboardField().map { now in field.map { CFEqual($0, now) } ?? false } ?? (field == nil) }
-                    let told = toldStep(a, step)
+                    let told = toldStep(a, step, m)
                     menuTold = told
                     for (rule, what, forIt) in firsts.map({ first in let what = first.question + "\n\n" + inSight(m.place).prefix(200); return (first.rule, what, what) }) + [agentQuestions(a, risk, step, told, announced, m.place)].compactMap({ $0.map { (risk == nil ? .announced : rule, $0, $1) } }) {
                         log("an agent's step asks, rule: \(rule.rawValue)")
@@ -3356,7 +3360,18 @@ func selftest() {
         for name in ["Private", "private bank a", "Twice", "None"] { let (item, note, _) = choose("\(menu) > \(name)", agent: true, in: abroad); precondition(item == nil && note == "no “\(name)” in \(menu)", note) }
         precondition(choose("\(menu) > private day", agent: true, in: abroad).note == "“\(menu) > PRIVATE Day” is a menu" && choose("\(menu) > Private B", agent: false, in: abroad).item != nil)
     }
-    precondition(choose("File > Exp", agent: true).told == "File > Export as PDF…" && choose("File > None", agent: true).note.contains("there is: Open Recent") && !isHarmless(["Tools", ""]) && !isHarmless(["File", "Open Recent"]) && !isHarmless(["Window"]) && isHarmless(["Format", "Font"]))
+    // recent files in a harmless menu: not listed, whole names only; a name that was not whole stays as the agent wrote it
+    let recent = [Menu(title: "File", items: ["Open…", "PRIVATE.txt", "1 PRIVATE", "~/PRIVATE", "Save As...", "Close"].map { Menu(title: $0) }), Menu(title: "Edit")]
+    for name in ["PRIV", "1", "~", "None"] { let (item, note, _) = choose("File > \(name)", agent: true, in: recent); precondition(item == nil && note == "no “\(name)” in File; there is: Open…, Save As..., Close", note) }
+    precondition(choose("File > private.txt", agent: true, in: recent).note == "File > PRIVATE.txt" && choose("File > PRIV", agent: false, in: recent).item != nil)
+    precondition(choose("File", agent: true, in: recent).item == nil && choose("Fi > sav", agent: true, in: recent).told == "Fi > sav" && choose("Fi > sav", agent: true, in: recent).note == "File > Save As..." && choose("File > save as", agent: true, in: recent).told == "File > Save As...")
+    precondition(["a.txt", "x\\y", "/etc", "9 a", "2. a"].allSatisfy(looksLikeFile) && !["Save As...", "Export…", "Font", "10 Lines", "Find...", ""].contains(where: looksLikeFile))
+    let item = Action(kind: "click", target: 0, text: "", x: 0, y: 0), shows = "click “PRIVATE.txt”"
+    var inOpen = Meets()
+    inOpen.role = "AXMenuItem"
+    let words = toldStep(item, shows, inOpen), both = agentQuestions(item, shows + " in Preview", shows, words, "Open PRIVATE.txt", "Preview")!
+    precondition(toldStep(item, shows, Meets()) == shows && both.0.contains("PRIVATE") && both.1 == "click an item in the open menu in Preview\n\nPreview" && stepNote(item, (true, "clicked PRIVATE.txt"), agent: true, told: words) == "clicked an item in the open menu")
+    precondition(choose("File > Exp", agent: true).told == "File > Exp" && choose("File > None", agent: true).note.contains("there is: Open Recent") && !isHarmless(["Tools", ""]) && !isHarmless(["File", "Open Recent"]) && !isHarmless(["Window"]) && isHarmless(["Format", "Font"]))
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(["chrome://password-manager/passwords", "edge://wallet/passwords", "about:logins", "about:preferences#privacy", "https://my.1password.com/vaults", "https://passwords.google.com/"].allSatisfy(passwordPage) && !["https://example.com/login", "https://not1password.com", "chrome://settings/appearance", "about:blank", ""].contains(where: passwordPage))
     precondition(secretPage(nil, "Google Passwortmanager") && secretPage("", "مدير كلمات المرور") && !secretPage("https://example.com", "Password") && secretPage(nil, "Settings - Profile 1") && !secretPage(nil, "How settings work"))

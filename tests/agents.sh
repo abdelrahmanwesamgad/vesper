@@ -15,7 +15,8 @@ public_address() { # Safari takes the system's web proxy
   SERVICE=$(networksetup -listnetworkserviceorder | grep -B1 "Device: $device)" | head -n 1 | sed 's/^([^)]*) //')
   BYPASS=$(networksetup -getproxybypassdomains "$SERVICE") || return 1
   case $BYPASS in *"aren't any"*) BYPASS=Empty ;; esac
-  sudo -n networksetup -setwebproxy "$SERVICE" 127.0.0.1 $PORT && sudo -n networksetup -setproxybypassdomains "$SERVICE" 127.0.0.1 localhost && resolves
+  sudo -n networksetup -setwebproxy "$SERVICE" 127.0.0.1 $PORT && sudo -n networksetup -setproxybypassdomains "$SERVICE" 127.0.0.1 localhost &&
+    dscacheutil -q host -a name $PUB_HOST | grep -q "ip_address: $PUB_IP\$" # not with Python: macOS asked whether it may use the local network
 }
 public_gone() {
   [ -n "${BYPASS:-}" ] || return 0
@@ -75,5 +76,6 @@ front_gone() {
   FRONT=; APP=
 }
 clipboard_read() { LC_ALL=en_US.UTF-8 pbpaste; }
+if [ "${GROUP:-core}" = core ]; then open -a TextEdit; sleep 5; perl -e 'alarm shift; exec @ARGV' 90 "$OWNER" menutime; pkill -9 -x TextEdit; fi
 owner_only_user_refused() { others_refused /usr/bin/python3; }
 . ../pc/tests/agents-cases.sh

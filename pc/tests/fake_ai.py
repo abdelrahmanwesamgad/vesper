@@ -1,6 +1,6 @@
 """An AI with fixed answers behind an OpenAI-style address, so that the whole of Vesper runs on a test computer without an
 account: python fake_ai.py <port> <name of the text editor>. Answers come in small pieces, as from a real one."""
-import json, re, sys, threading, time
+import json, re, socketserver, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EDITOR = sys.argv[2]
@@ -277,6 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(label[0].encode())
         print("opened:", path, flush=True)
         self.send_response(200)
+        self.send_header("Cache-Control", "no-store")  # a page the browser has kept is not asked for, and not counted
         page = PAGES.get(path.split("?")[0], "").replace("PORT", sys.argv[1])
         if page:
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -287,4 +288,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):  # without its look-up of the computer's name, for which a Mac may ask about the local network
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+
+Server(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
