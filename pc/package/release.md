@@ -112,4 +112,4 @@
 - Speak Arabic, German, Spanish, French, Italian, Portuguese, Russian, Dutch, Polish or Ukrainian to Vesper: choose your language in the menu "I speak". It then downloads one more speech model, once: about 140 MB for Arabic, about 670 MB for the others together. The sound of your voice stays on your computer; the words go to the AI you chose, as before. "Hey Vesper" is the same in every language; if it misses the name, use Ctrl+Alt+Space.
 - You can answer a question with yes or no in that language.
 
-Windows may say that it does not know this app: "More info", then "Run anyway". The first time it listens it downloads the speech model, about 175 MB. `Vesper.exe` is the program without an installer. The Mac version is in the [README](https://github.com/abdelrahmanwesamgad/vesper#readme).
+Windows may say that it does not know this app: "More info", then "Run anyway". The first time it listens it downloads the speech model, about 175 MB. `Vesper.exe` is the program without an installer; it brings no `vesper` command for terminals. The Mac version is in the [README](https://github.com/abdelrahmanwesamgad/vesper#readme).

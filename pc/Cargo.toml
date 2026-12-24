@@ -6,6 +6,12 @@ license-file = "../LICENSE"
 publish = false
 repository = "https://github.com/abdelrahmanwesamgad/vesper"
 
+# Windows: installed as vesper.com, for terminals (package/vesper.iss). It links none of the app.
+[[bin]]
+name = "vesper-console"
+path = "src/bin/vesper-console.rs"
+test = false
+
 [features]
 trial = [] # `do`, `screen`, `step` and `picture` in the terminal, past the running app and its questions: for the tests, never in a package
 pretend = [] # for tests on Linux: the pretend computer of os/stub.rs in place of the real one

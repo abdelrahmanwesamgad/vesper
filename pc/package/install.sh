@@ -15,3 +15,7 @@ cp vesper "$bin/vesper.new" && mv "$bin/vesper.new" "$bin/vesper" # also while i
 cp icon.png "$icon"
 sed "s|^Exec=.*|Exec=\"$bin/vesper\"|" vesper.desktop > "$entry"
 echo "Vesper is installed. Start it from the list of your apps, or with: $bin/vesper"
+case ":$PATH:" in
+  *":$bin:"*) echo "In a terminal the word is: vesper" ;;
+  *) echo "To type just vesper in a terminal, add $bin to your PATH (many systems do after you log in again)." ;;
+esac

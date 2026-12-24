@@ -36,9 +36,11 @@ impl Vesper {
             return answer("off", OFF);
         }
         request["v"] = json!(1);
-        let mut pipe = match self.connect(hang_up) {
+        // asking after a task, or ending one, is no reason to start Vesper
+        let starts = matches!(request["op"].as_str(), Some("do" | "screen"));
+        let mut pipe = match self.connect(starts, hang_up) {
             Ok(pipe) => pipe,
-            Err(why) => return answer("unreachable", &format!("Could not reach Vesper: {why}")),
+            Err(why) => return answer("unreachable", &why),
         };
         // past its limit Vesper answers by itself; this is for one that hangs
         let until = Instant::now() + Duration::from_secs(request["limit"].as_u64().unwrap_or(0) + 30);
@@ -63,20 +65,23 @@ impl Vesper {
         got.filter(|v| v["state"].as_str().is_some_and(|s| STATES.contains(&s))).unwrap_or_else(|| answer("failed", "Vesper's answer could not be read."))
     }
 
-    fn connect(&self, hang_up: &AtomicBool) -> Result<pipe::Pipe, String> {
+    fn connect(&self, starts: bool, hang_up: &AtomicBool) -> Result<pipe::Pipe, String> {
         use std::io::ErrorKind::{ConnectionRefused, NotFound};
         let (until, mut started) = (Instant::now() + self.wait, false);
         loop {
-            let mut why = "it is not running".to_string();
+            let mut why = "Vesper is not running.".to_string();
             let mut there = false;
             for path in &self.paths {
                 match pipe::connect(path) {
                     Ok(pipe) => return Ok(pipe),
                     Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {}
-                    Err(e) if pipe::busy(&e) => (there, why) = (true, e.to_string()),
+                    Err(e) if pipe::busy(&e) => (there, why) = (true, format!("Could not reach Vesper: {e}")),
                     // something else stands where Vesper belongs: no use in starting or waiting
-                    Err(e) => return Err(e.to_string()),
+                    Err(e) => return Err(format!("Could not reach Vesper: {e}")),
                 }
+            }
+            if !there && !starts {
+                return Err(why);
             }
             if !started && !there {
                 (self.start)();
@@ -469,7 +474,12 @@ pub mod tests {
 
     #[test]
     fn not_running_it_is_started_once_and_waited_for() {
-        assert_eq!(run(&words(&["status"]), &at(folder().join("s"))).2, 9);
+        for op in ["status", "stop"] {
+            let mut vesper = at(folder().join("s"));
+            vesper.start = Box::new(|| panic!("must not be started"));
+            assert_eq!(run(&words(&[op]), &vesper), (String::new(), "Vesper is not running.".into(), 9));
+        }
+        assert_eq!(run(&words(&["screen"]), &at(folder().join("s"))).2, 9);
         let path = folder().join("s");
         let mut vesper = at(path.clone());
         let starts = Arc::new(AtomicUsize::new(0));
@@ -483,7 +493,7 @@ pub mod tests {
                 serve(&path, |_| Some(reply("done", json!({"result": "idle"}))));
             });
         });
-        assert_eq!(run(&words(&["status"]), &vesper).0, "idle");
+        assert_eq!(run(&words(&["do", "x"]), &vesper).0, "idle");
         assert_eq!(starts.load(Ordering::Relaxed), 1);
     }
 
