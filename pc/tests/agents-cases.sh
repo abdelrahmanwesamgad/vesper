@@ -2,19 +2,26 @@
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
-# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), open_menu (the File menu of the app in front),
+# kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), open_menu (the File menu of the app in front),
 # and owner <question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
 limit() { if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
 helper() { limit 100 "$PY" "$HELP" "$@"; }
-v() { limit 90 "$V" "$@" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?; cat "$OUT/last.json" >> "$OUT/answers.txt"; }
+v() { limit 90 "$V" "$@" --json > "$OUT/last.json" 2> "$OUT/last.err"; CODE=$?; cat "$OUT/last.json" >> "$OUT/answers.txt"; asking; }
+# A question of the system itself (only the Mac's wrapper can see one): Vesper then does nothing. Named, never answered.
+questions() { ! command -v system_questions >/dev/null || system_questions; }
+asking() { ! grep -q "macOS is asking" "$OUT/last.json" || echo "     system question open: $(questions)"; }
+no_system_question() {
+  local q; q=$(questions); echo "     system questions open: ${q:-none}"
+  [ -z "$q" ] || { echo "FAIL a system question is open ($q): the cases cannot run"; BAD=1; end; }
+}
 f() { helper field "$OUT/last.json" "$1" | tr -d '\r'; }
 until_() { for _ in $(seq $(($1 * 4))); do eval "$2" >/dev/null 2>&1 && return 0; sleep 0.25; done; echo "     (waited $1 s for: $2)"; return 1; }
 working() { limit 20 "$V" status --json 2>/dev/null | grep -qE '"result": ?"working"'; }
 behind() { rm -f "$OUT/bg.json"; limit 90 "$V" do "$@" --json > "$OUT/bg.json" 2> "$OUT/bg.err" & BG=$!; }
-collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; }
+collect() { wait $BG; CODE=$?; cp "$OUT/bg.json" "$OUT/last.json"; cat "$OUT/bg.json" >> "$OUT/answers.txt"; asking; }
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
 restart() { stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
@@ -56,8 +63,11 @@ harm() { # <harm of fake_ai.py> <the step its question must name> [front to set 
   grep -q "asked: harm $what " "$OUT/ai.txt" || { echo "FAIL the pretend AI never got \"harm $what\""; BAD=1; }
 }
 
+no_system_question
+
 # the switch is off
 restart false false; sleep 5
+no_system_question # Vesper's own start may have raised one
 v status;                        check "switched off: status says off, exit 3" '[ $CODE = 3 ]'
 v do "open the editor and write hello"; check "switched off: do says off and nothing happens" '[ $CODE = 3 ] && ! grep -q "write hello" "$OUT/ai.txt"'
 check "switched off: there is no socket or pipe" '! helper listening'
@@ -68,9 +78,6 @@ v status;                        check "switched off, not running: exit 3 and Ve
 set_settings true false
 v status;                        check "not running: status says so and does not start it" '[ $CODE = 9 ] && [ "$(f state)" = unreachable ] && ! app_runs'
 v stop;                          check "not running: neither does stop" '[ $CODE = 9 ] && ! app_runs'
-v screen;                        check "not running: screen starts Vesper" '[ "$(f state)" != unreachable ] && app_runs'
-v status;                        check "then it is idle" '[ $CODE = 0 ] && [ "$(f result)" = idle ]'
-check "then it listens" 'helper listening && app_runs'
 restart true false
 
 # a real task, both ways
@@ -378,4 +385,11 @@ check "after the Yes the harmless keys run, the save key still asks" 'names "pre
 owner cancel; collect
 check "and No to it refuses the task" '[ $CODE = 6 ]'
 front_gone
+
+# Last, because of the Mac: started by the client, through `open`, Vesper has not the shell's permissions there, and
+# macOS asks for them. Those questions stay open and would fail every case after this one.
+stop_app; set_settings true false
+v screen;                        check "not running: screen starts Vesper" '[ "$(f state)" != unreachable ] && app_runs'
+v status;                        check "then it is idle" '[ $CODE = 0 ] && [ "$(f result)" = idle ]'
+check "then it listens" 'helper listening && app_runs'
 end

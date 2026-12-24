@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret>|button <file>|menu|yellow [question]
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret>|button <file>|menu|yellow [question]|prompts
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -59,6 +59,11 @@ func questionPlace() -> CGRect? {
 }
 
 switch args.first {
+case "prompts": // who has a question of the system open; the same names as Vesper's promptOwners. Looked at, never answered.
+    let owners: Set = ["UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent", "universalAccessAuthWarn", "coreautha", "LocalAuthenticationRemoteService"]
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let open = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String }).intersection(owners)
+    if !open.isEmpty { print(open.sorted().joined(separator: ", ")) }
 case "yellow":
     if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
 case "menu": // the File menu of the app in front
