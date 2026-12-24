@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.19**
+- Windows in other languages: Windows Security ("Windows-Sicherheit" and so on) is known as settings, so Vesper asks before every step there, and the Run box is known by its field instead of its title.
+
 **New in 0.4.18**
 - Windows: the old Control Panel (user accounts, passwords, firewall ...) and its small windows are known as settings, in every language of Windows: Vesper asks before every step there. Before, it took them for the File Explorer.
 
