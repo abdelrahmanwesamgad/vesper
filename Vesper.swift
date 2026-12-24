@@ -1823,7 +1823,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
     var command = command
     var history: [String] = [], read: [String] = []
     var released = gate == nil
-    var failures = 0, reads = 0, begun = false
+    var failures = 0, reads = 0, begun = false, missed: String?
     var talk = Talk()
     /// Our dialog takes the keyboard; give it back before the approved key or text goes out.
     func confirmed(_ what: String, _ place: pid_t) -> Bool {
@@ -2045,13 +2045,14 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
         if let failed {
             if inbox.isEmpty { failures += 1 } // a correction is no failure
             if failures >= 2 { return givenUp(failed, agent: agent != nil) }
+            if agent != nil { missed = failed }
             continue // let the model see the new screen and try another way
         }
         guard let plan, inbox.isEmpty else { continue } // taken over, or the user said more: check and plan again
         if plan.done || (plan.actions.isEmpty && !plan.say.isEmpty) {
-            if plan.actions.isEmpty, isNothing(plan.say) { return "…" } // talk that was not meant for Vesper
+            if missed == nil, plan.actions.isEmpty, isNothing(plan.say) { return "…" } // talk that was not meant for Vesper
             finished(oneLine("\(command) -> \(plan.say)"))
-            return plan.say.isEmpty ? "Done." : plan.say
+            return doneReply(plan.say, missed: missed)
         }
     }
     return "I gave up after 15 steps."
