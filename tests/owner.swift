@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret>|button <file>|menu|yellow [question]|prompts
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret>|button <file>|menu|yellow [question]|prompts|refuse
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -59,11 +59,25 @@ func questionPlace() -> CGRect? {
 }
 
 switch args.first {
-case "prompts": // who has a question of the system open; the same names as Vesper's promptOwners. Looked at, never answered.
+case "prompts": // who has a question of the system open; the same names as Vesper's promptOwners. Only looked at.
     let owners: Set = ["UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent", "universalAccessAuthWarn", "coreautha", "LocalAuthenticationRemoteService"]
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     let open = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String }).intersection(owners)
     if !open.isEmpty { print(open.sorted().joined(separator: ", ")) }
+case "refuse": // macOS asks about the microphone and so on when Vesper starts: Don't Allow, until nothing has come for 6 seconds
+    let began = Date()
+    var quiet = began
+    while Date().timeIntervalSince(quiet) < 6, Date().timeIntervalSince(began) < 100 {
+        for app in NSWorkspace.shared.runningApplications where ["UserNotificationCenter", "universalAccessAuthWarn"].contains(app.bundleURL?.deletingPathExtension().lastPathComponent ?? app.localizedName ?? "") {
+            let parts = (at(AXUIElementCreateApplication(app.processIdentifier), "AXWindows") as? [AXUIElement] ?? []).flatMap(all)
+            guard let no = parts.first(where: { let t = at($0, "AXTitle") as? String ?? ""; return at($0, "AXRole") as? String == "AXButton" && (t.hasPrefix("Don") || t.hasPrefix("Deny")) }) else { continue }
+            print("macOS asks:", parts.compactMap { at($0, "AXValue") as? String }.first { !$0.isEmpty } ?? "?")
+            AXUIElementPerformAction(no, "AXPress" as CFString)
+            quiet = Date()
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3)) // or the list of running apps never changes
+        usleep(200_000)
+    }
 case "yellow":
     if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place)) } else { print(1000) }
 case "menu": // the File menu of the app in front

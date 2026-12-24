@@ -30,7 +30,10 @@ set_settings() { # <switch> <never ask>
   defaults write local.vesper "$SWITCH_KEY" -bool "$1"; defaults write local.vesper bypass -bool "$2"
 }
 settings_now() { echo "$(defaults read local.vesper "$SWITCH_KEY") $(defaults read local.vesper bypass)"; }
-start_app() { "$V" > "$OUT/app.txt" 2>&1 & sleep 3; } # not `open`: this way it has the shell's Accessibility
+start_app() { # not `open`: this way it has the shell's Accessibility
+  "$V" > "$OUT/app.txt" 2>&1 & sleep 3
+  [ -n "${REFUSED:-}" ] || { limit 120 "$OWNER" refuse; REFUSED=1; } # macOS remembers it
+}
 stop_app() { pkill -f 'Vesper.app/Contents/MacOS/Vesper$'; sleep 1; pkill -9 -f 'Vesper.app/Contents/MacOS/Vesper$'; }
 app_runs() { pgrep -f 'Vesper.app/Contents/MacOS/Vesper$' >/dev/null; }
 kill_tree() { pkill -P "$1"; kill "$1" 2>/dev/null; }
