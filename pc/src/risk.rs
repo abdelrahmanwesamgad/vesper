@@ -913,9 +913,12 @@ pub fn secret_page(address: Option<&str>, title: &str) -> bool {
     let title = title.to_lowercase();
     match address {
         Some(a) if !a.is_empty() => password_page(a),
-        _ => PASSWORD_TITLES.iter().any(|w| title.contains(w)),
+        // Edge calls its page of passwords only "Settings"
+        _ => PASSWORD_TITLES.iter().any(|w| title.contains(w)) || SETTINGS_TITLES.iter().any(|w| title.starts_with(w)),
     }
 }
+#[rustfmt::skip]
+const SETTINGS_TITLES: &[&str] = &["settings", "einstellungen", "paramètres", "configuración", "impostazioni", "instellingen", "ustawienia", "configurações", "definições", "настройки", "ayarlar", "налаштування", "الإعدادات", "إعدادات"];
 #[rustfmt::skip]
 const PASSWORD_TITLES: &[&str] = &["password", "passkey", "payment", "passwort", "passwörter", "kennwort", "kennwört", "contraseña", "mot de passe", "mots de passe", "wachtwoord", "haseł", "hasła", "senha", "palavra-passe", "palavras-passe", "парол", "şifre", "parola", "كلمات المرور", "كلمة المرور", "كلمات السر", "bitwarden", "lastpass", "dashlane", "nordpass", "proton pass", "keeper"];
 
@@ -1080,7 +1083,7 @@ mod tests {
         for t in ["Google Password Manager - Google Chrome", "Google Passwortmanager - Google Chrome", "مدير كلمات المرور - Google Chrome", "Менеджер паролей – Google Chrome"] {
             assert!(secret_page(None, t) && secret_page(Some(""), t) && !secret_page(Some("https://example.com"), t), "{t}");
         }
-        assert!(!secret_page(None, "Settings - Appearance - Google Chrome"));
+        assert!(secret_page(None, "Settings - Profile 1 - Microsoft\u{200b} Edge") && !secret_page(None, "How settings work - Google Chrome"));
     }
 
     #[test]

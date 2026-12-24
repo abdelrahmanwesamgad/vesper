@@ -1167,7 +1167,10 @@ pub fn web_page() -> Option<(String, Option<bool>)> {
         let top = front_top(conn).await?;
         let page = document(conn, &top).await?;
         let p: DocumentProxy = proxy(conn, &page).await?;
-        let url = p.get_attribute_value("DocURL").await.ok()?;
+        let mut url = p.get_attribute_value("DocURL").await.unwrap_or_default();
+        if url.is_empty() {
+            url = p.get_attribute_value("URI").await.ok()?; // Chrome
+        }
         Some((url, Some(!info(conn, &page).await.is(State::Busy))))
     })
 }
