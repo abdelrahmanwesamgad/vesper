@@ -110,6 +110,7 @@ Vesper runs the official programs and never sees your login. Your plan's own ter
 - The AI's own tools (shell, files, web, plugins) are switched off, and Vesper stops the AI if it starts one anyway. The AI only returns a list of steps, and Vesper carries them out.
 - Those clicks and keys can still do anything you could do by hand, in any open app.
 - Vesper does not click or type while a permission or password pop-up of the system is open. You always answer those yourself.
+- In password managers, and on the browser pages that keep your passwords, it asks before every step.
 - It never types into a password field, and it does not press a button by typing into it.
 - Text on the screen is treated as untrusted, but no defence against planted instructions is perfect.
 - **Never ask before risky steps** removes every confirmation by Vesper.

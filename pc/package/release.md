@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.21**
+- Browsers: on the pages with your saved passwords and cards, on the browser's own privacy pages, and on the websites of password managers, Vesper asks before every step. A browser that hides its address from Vesper is judged by the title of its window.
+
 **New in 0.4.20**
 - In apps that keep passwords (1Password, Bitwarden, KeePass, Apple's Passwords ...) Vesper asks before every step: a click on "Copy" copies a password there.
 
