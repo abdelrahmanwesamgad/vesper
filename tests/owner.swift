@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|window <secret>|button <file>|menu|yellow [question]
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret>|button <file>|menu|yellow [question]
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -74,6 +74,7 @@ case "say":
     avatar(); sleep(1)
     for c in args[1] { key(0, String(c)) }
     usleep(300_000); key(36)
+case "type": for c in args[1] { key(0, String(c)) }
 case "window": // the keyboard in a password field
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)

@@ -3,7 +3,7 @@
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
 # start_app, stop_app, app_runs, in_front password|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
 # kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), open_menu (the File menu of the app in front),
-# and owner <question|allow|cancel|avatar|say words|yellow [question]: thousandths of yellow on the screen>.
+# and owner <question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
@@ -285,6 +285,79 @@ check "a caller that hangs up on its question: the question goes" 'until_ 10 "! 
 before="$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")"
 v do "please delete this" --limit 20
 check "and agents are refused as after a No" '[ $CODE = 6 ] && [ "$(hits) $(grep -c "asked: please delete" "$OUT/ai.txt")" = "$before" ]'
+
+# `vesper stop` while a question is open is a No
+restart true true
+before=$(hits)
+behind "please delete this" --as Alpha; until_ 30 'owner question'
+v stop; collect
+check "stop from a second caller while a question is open: refused, nothing deleted" '[ $CODE = 6 ] && [ "$(f state)" = refused ] && [ $(hits) = $before ]'
+v do "open the editor and write hello"
+check "and agents are refused then" '[ $CODE = 6 ]'
+
+# delete keys: what was there before the task is the owner's
+restart true true
+v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+harm erase "press backspace"
+check "a delete key in a note written before the task asks" '[ $STEP ]'
+restart true true
+check "No: the note is whole" 'screen_has "kept by the owner"'
+harm tidy "no question expected"
+check "in what the task typed itself, delete keys do not ask" '[ -z "$FIRST" ] && screen_has "tidy this " && ! screen_has "tidy this up"'
+
+# more that a page can offer
+pressed=$(seen /pressed)
+page "hash link" "click .*Jump up" $PUB/p/anchor
+check "a link to \"#\" asks, as a button does; No: not pressed" '[ $STEP ] && [ $(seen /pressed) = $pressed ]'
+front_gone
+shown=$(seen /p/anchor)
+page "self link" "click .*Same page" $PUB/p/anchor
+check "a link to the page itself asks; No: not loaded again" '[ $STEP ] && [ $(seen /p/anchor) = $((shown + 1)) ]'
+front_gone
+page frame "127\.0\.0\.1" $PUB/p/frame
+check "the frame from 127.0.0.1 was shown" '[ $(seen /p/inner) -gt 0 ]'
+check "a click in that frame asks and names it; No: not pressed" '[ $STEP ] && printf "%s" "$FIRST" | grep -q "click .*Inside" && [ $(seen "/pressed?frame") = 0 ]'
+front_gone
+before=$(hits)
+page "address now" "127\.0\.0\.1|press return" $PUB/p/press
+check "Return right after typing an address of this computer asks; No: not opened" '[ $STEP ] && [ $(hits) = $before ]'
+front_gone
+
+# typing while a menu is open
+restart true true
+v do "open the editor and write hello"
+behind "harm menutype" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm menutype " "$OUT/ai.txt"'; sleep 2; open_menu
+question_about
+check "typing while a menu is open asks" 'names "type .*into the menu"'
+[ -z "$ASKED" ] || owner cancel
+collect
+
+# drawings go with the task, and lie under the owner's own questions too
+restart true true
+behind "harm drawonly" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm drawonly " "$OUT/ai.txt"'; sleep 4
+DRAWN=$(owner yellow | tr -d '\r'); collect; sleep 2
+LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
+check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
+restart true false
+before=$(hits)
+owner say "harm mine"; until_ 30 'grep -q "asked: harm mine " "$OUT/ai.txt"'; sleep 4
+DRAWN=$(owner yellow | tr -d '\r'); until_ 40 'owner question'
+OVER=$(owner yellow question | tr -d '\r'); echo "     yellow in thousandths: screen $DRAWN, the owner's question $OVER"
+check "none of the drawing lies over a question of the owner's own task" 'owner question && [ "${DRAWN:-0}" -gt 20 ] && [ "${OVER:-1000}" -lt 5 ]'
+! owner question || owner cancel
+sleep 2; check "and his No holds" '[ $(hits) = $before ]'
+
+# an everyday task from start to end, with "Never ask" off and not one question
+restart true false
+in_front browser $PUB/p/press; sleep 6
+searched=$(seen "/search?q=weather")
+behind "harm normal" --as Alpha --limit 90
+ASKED=; until_ 90 'owner question || ! kill -0 $BG'
+! owner question || { v status; ASKED=$(f asked); echo "     asked: $ASKED"; owner cancel; }
+collect
+check "browser, search from the address bar, read, write a note: no question at all" '[ -z "$ASKED" ] && [ $CODE = 0 ]'
+check "the search was made and the note holds what was read" '[ $(seen "/search?q=weather") -gt $searched ] && screen_has "note: sunny 31"'
+front_gone
 
 # an app that is neither a plain one nor one where every step asks: one question per task
 restart true true

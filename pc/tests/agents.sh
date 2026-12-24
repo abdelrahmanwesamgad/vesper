@@ -32,8 +32,8 @@ case "$(uname -s)" in
     clipboard_line() { printf '%s\n' "${1:-echo from the clipboard}" | xclip -selection clipboard > /dev/null 2>&1; }
     in_front() {
       case $1 in
-        browser) # the machine's own Chrome, with a new profile
-          google-chrome --proxy-server=http=127.0.0.1:$PORT --disable-features=HttpsUpgrades --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility --user-data-dir="$(mktemp -d)" "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+        browser) WINDOW=browser # the machine's own Chrome and its usual profile, so that "open Google Chrome" is this one
+          google-chrome --proxy-server=http=127.0.0.1:$PORT --disable-features=HttpsUpgrades,LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests --hide-crash-restore-bubble --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         button) "$PY" "$HELP" button-window "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal) # reads one line as it comes, so that a pasted line break enters it
           printf 'IFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.sh"
@@ -44,7 +44,11 @@ case "$(uname -s)" in
       "$PY" "$HELP" password-window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!
       [ "$1" != hung ] || { sleep 4; kill -STOP $FRONT; }
     }
-    front_gone() { [ -z "${FRONT:-}" ] || kill -9 $FRONT 2>/dev/null; FRONT=; }
+    front_gone() {
+      [ -z "${FRONT:-}" ] || kill -9 $FRONT 2>/dev/null
+      [ "${WINDOW:-}" != browser ] || { pkill -x chrome; sleep 2; }
+      FRONT=; WINDOW=
+    }
     owner_only_user_refused() {
       local d sock; d=$(mktemp -d); sock=$(helper where); cp "$HELP" "$d/"; chmod -R 755 "$d"
       # nobody is stopped by the folder; root gets past that, so only the server's own look at the caller stops it
@@ -76,7 +80,7 @@ case "$(uname -s)" in
     started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
-        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','$2'"; WINDOW=browser; return ;;
+        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests','$2'"; WINDOW=browser; return ;;
         button)
           pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)

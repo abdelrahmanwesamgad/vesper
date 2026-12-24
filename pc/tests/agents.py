@@ -5,6 +5,7 @@ python agents.py field <file> <key>                one field of an answer
 python agents.py where | listening                 the socket or pipe; exit 0 if it is there
 python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
 python agents.py say <words>                       the owner types a command of his own
+python agents.py type <words>                      the owner types where the keyboard is
 python agents.py menu                              Windows: Alt+F in the window in front
 python agents.py yellow [question]                 thousandths of the screen, or of the question's place, that are yellow
 python agents.py password-window <secret>          Linux: a window with the keyboard in a password field
@@ -141,17 +142,24 @@ def avatar():
 def say(words):
     avatar()
     time.sleep(1)
+    type_words(words)
+    if WINDOWS:
+        import ctypes
+        for up in (0, 2):
+            ctypes.windll.user32.keybd_event(13, 0, up, 0)
+    else:
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+
+
+def type_words(words):
     if WINDOWS:
         import ctypes
         for c in words:
             for up in (0, 2):
                 send_unicode(ord(c), 4 | up)  # 4: the character itself
             time.sleep(0.02)
-        for up in (0, 2):
-            ctypes.windll.user32.keybd_event(13, 0, up, 0)
     else:
         subprocess.run(["xdotool", "type", "--delay", "20", words], check=True)
-        subprocess.run(["xdotool", "key", "Return"], check=True)
 
 
 def send_unicode(scan, flags):  # keybd_event cannot send a character, SendInput can
@@ -253,6 +261,8 @@ if __name__ == "__main__":
         avatar()
     elif what == "say":
         say(rest[0])
+    elif what == "type":
+        type_words(rest[0])
     elif what == "menu":
         import ctypes
         for key, up in ((0x12, 0), (0x46, 0), (0x46, 2), (0x12, 2)):
