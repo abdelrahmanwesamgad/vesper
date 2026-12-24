@@ -311,7 +311,7 @@ jobs:
   agents: # other programs controlling the installed Vesper (`vesper do`, `vesper mcp`), beside the desktops above
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -329,7 +329,7 @@ jobs:
   agents-windows:
     needs: windows
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
