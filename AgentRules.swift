@@ -534,6 +534,9 @@ func freeKey(_ text: String, browser: Bool, finder: Bool, ownCopy: Bool) -> Bool
 }
 /// Menu items that ask, on top of those of riskyMenu. Together the one list of agent-control.md, the same on every system.
 let menuAsks = "\\b(open|save|export|print|import|share|send|developer|console|inspect|source|downloads?|extensions?|javascript|services|scripts?|macros?|terminal|run|go to|plugins?|preferences|settings|speech|clipboard|power off|end task)\\b"
+/// "Open", "Save", "Print" and "Paste" on a button, in the languages of the menu. The same as in guard.rs.
+let fileButtons = "\\b(open|save|print|export|öffnen|speichern|sichern|drucken|ouvrir|enregistrer|imprimer|abrir|guardar|imprimir|salvar|apri|salva|stampa|openen|opslaan|bewaar|afdrukken|otwórz|zapisz|drukuj|aç|kaydet|yazdır|открыть|сохранить|печать|відкрити|зберегти|друк|друкувати)\\b|فتح|افتح|حفظ|احفظ|طباعة|اطبع"
+let pasteButtons = "\\b(paste|einfügen|coller|pegar|incolla|plakken|wklej|colar|yapıştır)\\b|встав|لصق|الصق"
 /// Menu items that change only the text or the view, in an English menu; in another language all of them ask.
 func freeMenu(_ step: String) -> Bool {
     let names = step.replacingOccurrences(of: "choose ", with: "").components(separatedBy: " > ")
@@ -728,7 +731,7 @@ func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> (rule: Rule, question
     if m.browser, !(m.page.map { freePage($0) && m.pageOut } ?? besidePage(a, m)) { return asks(.page) }
     if m.browser, m.inPage, edits(a, step, m), m.page?.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) == nil { return asks(.page) } // an empty page is written by nobody knows whom
     if ["window", "scroll"].contains(a.kind) { return nil }
-    if m.focus.label.lowercased().contains("terminal"), ["key", "type"].contains(a.kind) { return asks(.terminal) }
+    if m.focus.label.lowercased().contains("terminal") { return asks(.terminal) }
     let finder = m.id.lowercased() == "com.apple.finder", clicks = a.kind.hasPrefix("click"), bar = m.browser && !m.inPage
     if let key = menuKey(a, m), a.kind == "key" || wholeKey(key) != nil, !freeKey(key, browser: m.browser, finder: finder, ownCopy: m.ownCopy) { return asks(.key) }
     if m.menuOpen, clicks { return asks(.openMenu) } // whatever part of it is at the point
@@ -755,6 +758,12 @@ func agentRisk(_ a: Action, _ step: String, _ m: Meets) -> (rule: Rule, question
         if clicks { return ["AXTextField", "AXComboBox", "AXRadioButton"].contains(m.role) ? nil : asks(.bar) }
         if press { return asks(.bar) }
         if enter { return m.value.map(leads) ?? asks(.bar) }
+    }
+    // a button by its name; a text that is clicked only gets the keyboard. Return also presses the button of the window, except in a text of many lines
+    let label = clicks ? (["AXTextField", "AXTextArea", "AXComboBox"].contains(m.role) ? "" : step)
+        : [press ? m.focus.label : "", enter && m.focus.role != "AXTextArea" ? m.focus.button : ""].filter { !$0.isEmpty }.joined(separator: " | ")
+    if label.precomposedStringWithCanonicalMapping.range(of: m.ownCopy ? fileButtons : fileButtons + "|" + pasteButtons, options: [.regularExpression, .caseInsensitive]) != nil {
+        return clicks ? asks(.button) : (.button, "press “\(label)” in \(m.app)")
     }
     // Finder does not say what a click opens: only a file in a list is selected and nothing more
     if finder, a.kind == "click_xy" || (clicks && ["AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem"].contains(m.role)) { return asks(.finder) }
@@ -830,6 +839,20 @@ func agentRulesSelftest() {
     }
     // a bar that is not proven to be English: "Edit > Isi-Auto > Kata Sandi…"
     precondition(asks("menu", "", at("Notes") { $0.english = false }, "choose Edit > Isi-Auto > Kata Sandi…") && !asks("menu", "", at("Notes"), "choose Edit > Undo"))
+    // buttons by their names, in the languages of the menu
+    for word in ["Open…", "Save", "PRINT", "Export as PDF", "Speichern", "O\u{308}ffnen", "Enregistrer", "Abrir", "Stampa", "Opslaan", "Zapisz", "Yazdır", "Открыть", "Друкувати", "حفظ", "Paste", "Einfügen", "Paste and Match Style", "Вставить", "لصق"] {
+        let paste = word.range(of: pasteButtons, options: [.regularExpression, .caseInsensitive]) != nil
+        for app in ["Notes", "TextEdit", "WhatsApp"] { for kind in ["click", "click_xy"] {
+            precondition(agentRisk(act(kind, ""), "click “\(word)”", at(app) { $0.role = "AXButton" })?.rule == .button && asks(kind, "", at(app) { ($0.role, $0.ownCopy) = ("AXButton", true) }, "click “\(word)”") == !paste, word)
+        } }
+        for key in ["return", "space"] { precondition(agentRisk(act("key", key), "press " + key, at("Notes", Focus(role: "AXButton", label: word)))?.question == "press “\(word)” in Notes", word) }
+        precondition(asks("key", "return", at("TextEdit", Focus(role: "AXTextField", button: word))) && !asks("key", "return", at("TextEdit", Focus(role: "AXTextArea", button: word))) && !asks("click", "", at("Notes") { $0.role = "AXTextArea" }, "click “\(word)”"), word)
+    }
+    for word in ["Bold", "Reopened", "Copy", "New Note"] { precondition(!asks("click", "", at("Notes") { $0.role = "AXButton" }, "click “\(word)”"), word) }
+    // a field that says it is a terminal: what the task copied does not get in by the menu or a button either
+    for (kind, step) in [("menu", "choose Edit > Paste"), ("click", "click “Bold”"), ("type", "type “x”")] { precondition(agentRisk(act(kind, "x"), step, at("Notes", Focus(role: "AXTextArea", label: "Terminal 1")) { $0.ownCopy = true })?.rule == .terminal, kind) }
+    // leaving an app by its menu
+    for (step, item) in [("Notes > Quit Notes", "cmd+q"), ("Notes > Quit Notes", nil), ("File > Exit", nil), ("File > Quit", nil), ("Window > X", "cmd+q")] { precondition(asks("menu", "", at("Notes") { $0.item = item }, "choose " + step), step) }
     // another app's window under the click
     precondition(agentRisk(act("click_xy", ""), "click “Tool, off”", at("TextEdit") { $0.other = "Tool" })?.question == "click “Tool, off” in Tool" && firstUse(act("click_xy", ""), at("WhatsApp") { $0.other = "WhatsApp" }) == nil)
     precondition(asks("click", "", at("TextEdit") { ($0.role, $0.inPage) = ("AXMenuItem", false) }))
