@@ -21,7 +21,7 @@ pub static FRAMES: Mutex<Vec<String>> = Mutex::new(vec![]);
 pub static HOLDER: Mutex<u64> = Mutex::new(1);
 pub static SELECTED: Mutex<Option<String>> = Mutex::new(Some(String::new()));
 /// The whole paths in the menu bar; None: every one that is asked for.
-pub static MENU: Mutex<Option<[&str; 3]>> = Mutex::new(None);
+pub static MENU: Mutex<Option<Vec<&str>>> = Mutex::new(None);
 /// The words at every place.
 pub static AT: Mutex<String> = Mutex::new(String::new());
 /// The keyboard moves to another field with the first piece that is typed.
@@ -136,6 +136,11 @@ pub fn writing() -> Option<Written> {
         None => Written::new(&all, &selected, ""),
     })
 }
+/// Every window, also those that are not seen.
+pub fn windows() -> Option<Vec<u64>> {
+    WINDOWS.lock().unwrap().clone()
+}
+pub static WINDOWS: Mutex<Option<Vec<u64>>> = Mutex::new(Some(vec![]));
 pub type Tab = u64;
 pub static TABS: Mutex<Option<(Vec<Tab>, usize)>> = Mutex::new(None);
 /// The app does not answer.
@@ -256,14 +261,12 @@ pub fn window(how: &str) -> Result<String, String> {
 }
 /// "Format > Font…": an item of the menu bar of the front app. The error lists the names that exist.
 pub fn menu(path: &str, how: Menu) -> Result<String, String> {
-    let Some(all) = *MENU.lock().unwrap() else { return how.ends(path, path).unwrap_or_else(|| did(format!("menu {path}"))) };
+    let Some(all) = MENU.lock().unwrap().clone() else { return how.ends(path, path).unwrap_or_else(|| did(format!("menu {path}"))) };
     let mut level: Vec<Vec<String>> = all.iter().map(|p| p.split(" > ").map(String::from).collect()).collect();
     let mut way = MenuPath::new(how);
     for (n, name) in path.split('>').map(str::trim).enumerate() {
         let mut titles: Vec<String> = level.iter().filter_map(|p| p.get(n).cloned()).collect();
-        if n == 0 {
-            titles.dedup(); // items of the same menu
-        }
+        titles.dedup(); // items of the same menu
         let title = titles[way.take(name, &titles)?].clone();
         level.retain(|p| p.get(n) == Some(&title));
     }

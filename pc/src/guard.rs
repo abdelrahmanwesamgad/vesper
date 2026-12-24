@@ -139,7 +139,7 @@ pub struct Meets {
 impl Meets {
     /// The app that the step reaches, as Vesper read it.
     fn place(&self) -> &str {
-        self.other.as_deref().unwrap_or(if self.front.app.is_empty() { &self.front.window } else { &self.front.app })
+        self.other.as_deref().unwrap_or(if self.front.app.is_empty() { crate::os::UNKNOWN } else { &self.front.app })
     }
     /// The same with the site, for the question.
     pub fn place_and_site(&self) -> String {
@@ -232,7 +232,7 @@ static FILES: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Menu items that change only the text or the view, in an English menu. In every other language all of them ask.
 static MENU_ASKS: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)\b(open|save|export|print|import|share|send|developer|console|inspect|source|downloads?|extensions?|javascript|services|scripts?|macros?|terminal|run|go to|plugins?|preferences|settings)\b")
+    regex(r"(?i)\b(open|save|export|print|import|share|send|developer|console|inspect|source|downloads?|extensions?|javascript|services|scripts?|macros?|terminal|run|go to|plugins?|preferences|settings|speech|clipboard)\b")
 });
 static PASTES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(paste|einfügen|coller|pegar|incolla|plakken|wklej|colar|yapıştır)\b|встав|لصق|الصق"));
 static COPIES: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(copy|cut)\b"));
@@ -455,6 +455,10 @@ pub fn may_open_menu(a: &Action, field: bool, link: bool) -> bool {
         _ => !field && !link,
     }
 }
+/// Goes to the next menu, or into the one of an item.
+pub fn is_arrow(a: &Action) -> bool {
+    a.kind == "key" && matches!(parse_key(&a.text), Some(("left" | "right" | "up" | "down", _)))
+}
 /// The command for a new document, whose title is often selected, or a new tab.
 pub fn makes_new(a: &Action) -> bool {
     static NEW: LazyLock<Regex> = LazyLock::new(|| regex(r"^File > New\b"));
@@ -606,8 +610,12 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
     if m.other.is_some() || trust(&m.front) == Trust::Each || in_file_dialog(&m.front) || m.focus.label.to_lowercase().contains("terminal") {
         return ask();
     }
+    let click = kind.starts_with("click");
     if kind == "window" {
         return None;
+    }
+    if click && m.menu {
+        return ask(); // the text or the picture in an item is the item
     }
     let key = if kind == "key" { parse_key(&a.text) } else { None };
     // an address that is not known is not an empty tab. These two keys lead out of every page
@@ -626,7 +634,6 @@ pub fn asks(a: &Action, step: &str, m: &Meets) -> Option<String> {
         return None;
     }
     let files = risk::is_file_manager(&m.front.app) || risk::is_file_manager(&stem(&m.front.program));
-    let click = kind.starts_with("click");
     let around = m.target.part == Part::Around;
     if !around && ((m.foreign && replaces(a, &m.focus)) || (!m.only_own && removes(a))) {
         return ask();
@@ -710,6 +717,25 @@ mod tests {
 
     fn front(app: &str, program: &str) -> Front {
         Front { app: app.into(), window: "x".into(), id: 1, program: program.into(), ..Default::default() }
+    }
+
+    /// Sixth review, 5 and 7.
+    #[test]
+    fn pages_without_the_web_and_words_in_menus() {
+        let front = || front("Google Chrome", "/opt/google/chrome/chrome");
+        let focus = Focus { role: "TextArea".into(), writing: true, ..Default::default() };
+        for page in ["about:blank", "about:srcdoc", "data:text/html,x", "file:///home/o/a.html", "chrome://newtab/", "chrome-extension://abc/x.html", "ftp://a.org/", "blob:null/1", "view-source:https://a.org/", ""] {
+            let m = || Meets { front: front(), focus: focus.clone(), page_out: true, only_own: true, target: Target { part: Part::Page(page.into()), role: "TextArea".into(), ..Default::default() }, ..Default::default() };
+            for step in [Action::new("type", "x"), Action::new("key", "x"), Action::new("key", "backspace"), Action::new("key", "ctrl+b"), Action::new("menu", "Edit > Undo")] {
+                assert!(asks(&step, "it", &m()).is_some(), "{page}: {step:?}");
+            }
+        }
+        for word in ["Preferences", "Settings…", "Plugins", "Plugin Manager", "Macros", "New from Clipboard", "Speech", "Open…", "Save", "Export", "Print", "Import", "Share", "Send", "Developer", "Console", "Inspect", "Source", "Downloads", "Extensions", "JavaScript", "Services", "Script", "Terminal", "Run", "Go to"] {
+            for menu in ["File > New", "Edit", "View", "Format"] {
+                assert!(!free_menu(&format!("{menu} > {word}")), "{menu} > {word}");
+            }
+        }
+        assert!(!free_menu("File > New from Clipboard") && !free_menu("File > New From Clipboard") && free_menu("File > New Window") && free_menu("Edit > Undo"));
     }
 
     #[test]

@@ -194,6 +194,12 @@ fn top_windows() -> Vec<isize> {
     list.retain(|&h| unsafe { IsWindowVisible(hwnd(h)) }.as_bool() && !cloaked(h));
     list
 }
+/// Every window, also those that are not seen, to know a new one later.
+pub fn windows() -> Option<Vec<u64>> {
+    let mut list: Vec<isize> = vec![];
+    unsafe { EnumWindows(Some(collect_window), LPARAM(&raw mut list as isize)) }.ok()?;
+    Some(list.into_iter().map(|h| h as u64).collect())
+}
 fn child_windows(of: isize) -> Vec<isize> {
     let mut list: Vec<isize> = vec![];
     let _ = unsafe { EnumChildWindows(Some(hwnd(of)), Some(collect_window), LPARAM(&raw mut list as isize)) };
@@ -998,6 +1004,9 @@ pub fn target(of: Spot) -> Target {
                 return Some(to);
             }
             let kind = unsafe { e.CurrentControlType() }.ok()?;
+            if kind == UIA_MenuItemControlTypeId {
+                to.role = "MenuItem".into(); // the text or the picture in it is the item
+            }
             if kind == UIA_DocumentControlTypeId {
                 pages.push(value(&e));
             } else if kind == UIA_HyperlinkControlTypeId && !pressed && pages.is_empty() {
