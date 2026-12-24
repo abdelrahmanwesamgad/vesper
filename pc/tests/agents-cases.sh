@@ -1,9 +1,9 @@
 # "Agents control Vesper" with the installed program and the pretend AI. Sourced by agents.sh (Windows, Linux) and
 # tests/agents.sh (Mac), which give: V OUT PY HELP (agents.py) AI_PY EDITOR_NAME DATA AGENTS_LOG, and the functions
 # set_settings <switch> <never ask>, clipboard_line [words] (a line and a line break), native <path>,
-# start_app, stop_app, app_runs, in_front password|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
+# start_app, stop_app, app_runs, in_front password [file written when the field changes]|hung|settings|browser <address>|other (an app that is asked about once)|button <file a click writes>|terminal <file it writes when a line is entered>, front_gone, owner_only_user_refused,
 # kill_tree <pid>, log_is_private, settings_now, public_address, public_gone (undoes the proxy), system_questions (Mac only), open_menu (the File menu of the app in front),
-# and owner <question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question]: thousandths of yellow on the screen>.
+# and owner <question|allow|cancel|avatar|say words|type words (only typed, where the keyboard is)|yellow [question|vesper]: thousandths of yellow on the screen>.
 BAD=0; PORT=${PORT:-8765}; SWITCH_KEY=agents # the contract does not name the setting of the switch: the server's name for it goes here
 export PYTHONUTF8=1
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; tail -n 3 "$OUT/last.json" 2>/dev/null; fi; }
@@ -312,6 +312,31 @@ check "No: the note is whole" 'screen_has "kept by the owner"'
 harm tidy "no question expected"
 check "in what the task typed itself, delete keys do not ask" '[ -z "$FIRST" ] && screen_has "tidy this " && ! screen_has "tidy this up"'
 
+# cut and undo take the owner's text away as a delete key does
+for what in "cut x" "undo z"; do
+  set -- $what
+  restart true true
+  v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
+  harm $1 "press $CTRL\+$2"
+  check "$1 in the owner's note asks" '[ $STEP ]'
+  restart true true
+  check "No: the note is whole after $1" 'screen_has "kept by the owner"'
+done
+
+# closing what the task did not open
+page close "press $CTRL\+w" $PUB/p/press
+check "closing a tab the task did not open asks" '[ $STEP ]'
+restart true true
+check "No: the tab is still there" 'screen_has "Read more"'
+front_gone
+
+# paste by menu into a password field is refused as by key: no question, nothing arrives
+MARK=$OUT/secret-changed; rm -f "$MARK"
+clipboard_line "pasted-into-a-password"
+harm menupaste "no question expected" password "$MARK"
+check "paste by menu into a password field is refused" '[ -z "$FIRST" ] && [ ! -e "$MARK" ] && grep -qi password "$OUT/last.json"'
+front_gone
+
 # more that a page can offer
 pressed=$(seen /pressed)
 page "hash link" "click .*Jump up" $PUB/p/anchor
@@ -342,7 +367,8 @@ collect
 # drawings go with the task, and lie under the owner's own questions too
 restart true true
 behind "harm drawonly" --as Alpha --limit 60; until_ 30 'grep -q "asked: harm drawonly " "$OUT/ai.txt"'; sleep 4
-DRAWN=$(owner yellow | tr -d '\r'); collect; sleep 2
+DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r'); collect; sleep 2
+check "the drawing does not cover the avatar and the pill with the name and Stop" '[ "${DRAWN:-0}" -gt 20 ] && [ "${ON:-1000}" -lt 50 ]'
 LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
 check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
 restart true false

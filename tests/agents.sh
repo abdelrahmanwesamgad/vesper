@@ -50,7 +50,7 @@ in_front() {
     other) open -a Dictionary; APP=Dictionary; return ;;
     settings) open -a "System Settings"; APP="System Settings"; return ;;
   esac
-  "$OWNER" window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!
+  "$OWNER" window Secret-9431 ${2:+"$2"} > "$OUT/front.txt" 2>&1 & FRONT=$!
   [ "$1" != hung ] || { sleep 4; kill -STOP $FRONT; }
 }
 front_gone() {

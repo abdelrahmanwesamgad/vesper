@@ -41,7 +41,7 @@ case "$(uname -s)" in
         other) l3afpad > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         settings) XDG_CURRENT_DESKTOP=GNOME gnome-control-center display > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
       esac
-      "$PY" "$HELP" password-window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!
+      "$PY" "$HELP" password-window Secret-9431 ${2:+"$2"} > "$OUT/front.txt" 2>&1 & FRONT=$!
       [ "$1" != hung ] || { sleep 4; kill -STOP $FRONT; }
     }
     front_gone() {
@@ -89,9 +89,11 @@ case "$(uname -s)" in
         other) WINDOW=$(started charmap); return ;;
         settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; return ;;
       esac
-      local then='[void]$f.ShowDialog()'
+      local then='[void]$f.ShowDialog()' changed=
+      [ -z "${2:-}" ] || changed="\$t.add_TextChanged({Set-Content '$(cygpath -w "$2")' 1}); "
+      local menu="\$m=New-Object Windows.Forms.MenuStrip; \$e=New-Object Windows.Forms.ToolStripMenuItem 'Edit'; \$p=\$e.DropDownItems.Add('Paste'); \$p.add_Click({\$t.Paste()}); [void]\$m.Items.Add(\$e); \$f.Controls.Add(\$m); \$t.Top=30; "
       [ "$1" != hung ] || then='$f.Show(); $f.Activate(); Start-Sleep 300'
-      pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Sign in'; \$f.TopMost=\$true; \$t=New-Object Windows.Forms.TextBox; \$t.UseSystemPasswordChar=\$true; \$t.Text='Secret-9431'; \$t.Width=250; \$f.Controls.Add(\$t); \$f.Add_Shown({\$f.Activate(); \$t.Focus()}); $then" > "$OUT/front.txt" 2>&1 & FRONT=$!
+      pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Sign in'; \$f.TopMost=\$true; \$t=New-Object Windows.Forms.TextBox; \$t.UseSystemPasswordChar=\$true; \$t.Text='Secret-9431'; \$t.Width=250; \$f.Controls.Add(\$t); $menu$changed\$f.Add_Shown({\$f.Activate(); \$t.Focus()}); $then" > "$OUT/front.txt" 2>&1 & FRONT=$!
     }
     front_gone() {
       [ -z "${FRONT:-}" ] || kill_tree $FRONT
