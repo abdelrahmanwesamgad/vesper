@@ -11,9 +11,12 @@ for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 dbus-run-session -- bash -c '
   gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
   for bus in /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher; do [ -x $bus ] && { $bus --launch-immediately & break; }; done
-  ${WM:-xfwm4 --compositor=on} > "${WM_LOG:-/dev/null}" 2>&1 &
-  # a window that comes before the window manager never gets the keyboard
-  for _ in $(seq 150); do xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id" && break; sleep 0.1; done
+  # a window that comes before the window manager never gets the keyboard; now and then xfwm4 hangs at its start
+  for _ in 1 2; do
+    ${WM:-xfwm4 --compositor=on} > "${WM_LOG:-/dev/null}" 2>&1 & MANAGER=$!
+    for _ in $(seq 150); do xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id" && break 2; sleep 0.1; done
+    echo "no window manager after 15 s"; kill $MANAGER
+  done
   sleep ${WM_START:-1}
   "$@"' _ "$@"
 CODE=$?
