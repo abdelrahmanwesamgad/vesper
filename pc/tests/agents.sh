@@ -9,7 +9,11 @@ case "$(uname -s)" in
   Linux) PY=python3; EDITOR_NAME=Mousepad;
     public_address() { echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null && resolves; }
     public_gone() { :; } # the browser gets the proxy as its own flag
-    fresh_editor() { pkill -9 -x mousepad; sleep 1; }
+    # Killed, Mousepad asks at its next start whether to restore, and that question lies in front: switched off
+    gsettings set org.xfce.mousepad.preferences.file session-restore never
+    [ "$(gsettings get org.xfce.mousepad.preferences.file session-restore)" = "'never'" ] || { echo "FAIL Mousepad's session restore cannot be switched off"; exit 1; }
+    # its document must be in front, not a dialog: a document's title ends in "- Mousepad"
+    fresh_editor() { pkill -9 -x mousepad; sleep 1; mousepad > /dev/null 2>&1 & until_ 30 'helper front | grep -q -- " - Mousepad$"' || { echo "FAIL Mousepad's document is not in front (in front: $(helper front))"; BAD=1; }; }
     owner_back() { xdotool key ctrl+Prior; sleep 1; } # "new" is a tab in Mousepad
     open_menu() { xdotool key alt+f; }
     export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
