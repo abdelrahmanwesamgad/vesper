@@ -1,5 +1,5 @@
 #!/bin/bash
-# What works in a Wayland session, on GNOME's own window manager without a monitor: bash tests/wayland.sh <vesper> <folder>
+# What works in a Wayland session, on GNOME's own window manager without a monitor: bash tests/wayland.sh <vesper built with --features trial> <folder>
 cd "$(dirname "$0")" || exit 1
 if [ -z "${VESPER_INSIDE:-}" ]; then
   export VESPER_INSIDE=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1

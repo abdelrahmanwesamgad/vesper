@@ -1,5 +1,5 @@
 #!/bin/bash
-# Speech on the test machines, a computer voice says the commands: bash tests/voice.sh <vesper> <folder for recordings and answers>
+# Speech on the test machines, a computer voice says the commands: bash tests/voice.sh <vesper built with --features trial> <folder for recordings and answers>
 # The speech model comes from the release, as for everyone. On Linux the recordings also reach the running app through a pretend microphone.
 cd "$(dirname "$0")" || exit 1
 V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0

@@ -947,6 +947,43 @@ mod tests {
         when(|| Door::open(o.desk.clone(), o.path.clone()).map(|d| o.door = Some(d)).is_ok());
     }
 
+    #[test]
+    fn the_command_of_the_terminal_finds_it() {
+        use crate::client::Vesper;
+        assert!(Vesper::here().paths.contains(&address().unwrap()));
+        let o = Arc::new(Mutex::new(office()));
+        let path = o.lock().unwrap().path.clone();
+        let client = || Vesper { paths: vec![path.clone()], on: Box::new(|| true), start: Box::new(|| panic!("it runs already")), wait: SILENCE };
+        let hang_up = Arc::new(AtomicBool::new(false));
+        let worker = std::thread::spawn({
+            let o = o.clone();
+            move || {
+                let o = o.lock().unwrap();
+                let (id, text, by, _) = o.work();
+                o.desk.step(id, "typed 5 characters");
+                o.desk.finish(id, Ok(format!("{text}{by}").repeat(3000))); // more than a pipe holds
+                let (id, ..) = o.work();
+                assert_eq!(o.stopped(), id); // by hanging up
+                o.desk.finish(id, Err("Stopped.".into()));
+            }
+        });
+        let a = client().ask(json!({"op": "do", "text": "اكتب مرحبا", "caller": "Claude Code"}), &hang_up);
+        assert_eq!((&a["state"], &a["steps"], &a["by"]), (&json!("done"), &json!(["typed 5 characters"]), &json!("Claude Code")));
+        assert_eq!(a["result"].as_str().unwrap().chars().count(), 3000 * 21);
+        assert_eq!(client().ask(json!({"op": "status"}), &hang_up)["result"], "idle");
+        assert!(client().ask(json!({"op": "screen"}), &hang_up)["screen"].is_string());
+        assert_eq!(client().ask(json!({"op": "do", "text": " "}), &hang_up)["state"], "failed");
+        std::thread::spawn({
+            let hang_up = hang_up.clone();
+            move || {
+                sleep(Duration::from_millis(500));
+                hang_up.store(true, Ordering::SeqCst);
+            }
+        });
+        client().ask(json!({"op": "do", "text": "wait"}), &hang_up);
+        worker.join().unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn only_a_socket_of_its_own() {

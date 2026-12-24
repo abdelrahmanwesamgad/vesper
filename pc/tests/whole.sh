@@ -1,5 +1,5 @@
 #!/bin/bash
-# The whole of Vesper on a real desktop with a pretend AI: bash tests/whole.sh <vesper> <folder for pictures>
+# The whole of Vesper on a real desktop with a pretend AI: bash tests/whole.sh <vesper built with --features trial> <folder for pictures>
 # Needs a display; run by .github/workflows/pc.yml on Windows and Linux. Every check is printed, the exit code says whether all passed.
 cd "$(dirname "$0")" || exit 1
 V=$1; OUT=$2; mkdir -p "$OUT"; BAD=0

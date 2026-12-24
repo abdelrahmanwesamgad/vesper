@@ -1,6 +1,6 @@
 #!/bin/bash
 # Keys, clicks and windows in a Wayland session: GNOME without a monitor, its portal, and a person who says yes once.
-# bash tests/portal.sh <vesper> <folder>; SIZE=2560x1600 SCALE=2 for an enlarged screen
+# bash tests/portal.sh <vesper built with --features trial> <folder>; SIZE=2560x1600 SCALE=2 for an enlarged screen
 cd "$(dirname "$0")" || exit 1
 if [ -z "${VESPER_INSIDE:-}" ]; then
   export VESPER_INSIDE=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1

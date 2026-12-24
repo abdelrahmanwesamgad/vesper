@@ -19,6 +19,10 @@ pub fn text(key: &str) -> String {
 pub fn on(key: &str) -> bool {
     with(|v| v[key].as_bool().unwrap_or(false))
 }
+/// As the file says now, not as it was read before: for a program that runs while the app changes it.
+pub fn on_now(key: &str) -> bool {
+    std::fs::read(file()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v[key].as_bool() == Some(true))
+}
 pub fn list(key: &str) -> Vec<String> {
     with(|v| v[key].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect())
 }

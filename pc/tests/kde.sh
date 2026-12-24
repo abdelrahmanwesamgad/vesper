@@ -1,6 +1,6 @@
 #!/bin/bash
 # The same on KDE: Plasma's window manager and panel without a monitor, its portal, and a person who says no once and then yes.
-# bash tests/kde.sh <vesper> <folder> [scaled|two]: on a monitor with the scale 1.5, or on two of them
+# bash tests/kde.sh <vesper built with --features trial> <folder> [scaled|two]: on a monitor with the scale 1.5, or on two of them
 cd "$(dirname "$0")" || exit 1
 if [ -z "${VESPER_INSIDE:-}" ]; then
   export VESPER_INSIDE=1 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_MENU_PREFIX=plasma- LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1

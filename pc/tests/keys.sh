@@ -1,5 +1,5 @@
 #!/bin/bash
-# X11 with two keyboards, the second one on: bash tests/desktop.sh bash tests/keys.sh <vesper> <folder>
+# X11 with two keyboards, the second one on: bash tests/desktop.sh bash tests/keys.sh <vesper built with --features trial> <folder>
 V=$1; OUT=$2; BAD=0; mkdir -p "$OUT"; exec 2>&1
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; BAD=1; fi; }
 second() { python3 -c '

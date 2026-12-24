@@ -32,7 +32,8 @@ jobs:
           key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
-      - run: cargo build --release --locked
+      - name: Two programs, the one with the commands of the tests and then the one for people
+        run: cargo build --release --locked --features trial && mkdir ../parts && cp target/release/vesper.exe ../parts && cargo build --release --locked
       - run: set -o pipefail; cargo test --release --locked --no-run 2>&1 | tee ../built.txt
       - uses: actions/cache/save@v4 # also when a test fails later
         if: steps.cache.outputs.cache-hit != 'true'
@@ -41,7 +42,7 @@ jobs:
             ~/.cargo/registry
             pc/target
           key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
-      - run: mkdir ../parts && cp "$(sed -n 's/.*Executable.*(\(.*\))/\1/p' ../built.txt | tr '\\' / | tail -1)" ../parts/parts.exe
+      - run: cp "$(sed -n 's/.*Executable.*(\(.*\))/\1/p' ../built.txt | tr '\\' / | tail -1)" ../parts/parts.exe
       - uses: actions/upload-artifact@v4
         with:
           name: parts
@@ -52,10 +53,10 @@ jobs:
         run: cargo test --release --locked desktop -- --ignored --test-threads=1
       - name: The whole of it with a pretend AI
         if: success() || failure()
-        run: bash tests/whole.sh "$PWD/target/release/vesper.exe" "$VESPER_PICTURES"
+        run: bash tests/whole.sh "$PWD/../parts/vesper.exe" "$VESPER_PICTURES"
       - name: Speech
         if: success() || failure()
-        run: bash tests/voice.sh "$PWD/target/release/vesper.exe" "$VESPER_PICTURES/voice"
+        run: bash tests/voice.sh "$PWD/../parts/vesper.exe" "$VESPER_PICTURES/voice"
       - name: What people download
         if: success() || failure()
         run: bash package/make.sh ../packages && bash package/test.sh ../packages
@@ -102,10 +103,10 @@ jobs:
         run: ../parts/parts.exe desktop --ignored --test-threads=1 --nocapture --skip replaces
       - name: The whole of it with a pretend AI
         if: success() || failure()
-        run: bash tests/whole.sh "$PWD/../packages/Vesper.exe" "$VESPER_PICTURES"
+        run: bash tests/whole.sh "$PWD/../parts/vesper.exe" "$VESPER_PICTURES"
       - name: Speech
         if: success() || failure()
-        run: bash tests/voice.sh "$PWD/../packages/Vesper.exe" "$VESPER_PICTURES/voice"
+        run: bash tests/voice.sh "$PWD/../parts/vesper.exe" "$VESPER_PICTURES/voice"
       - name: What people download
         if: success() || failure()
         run: bash package/test.sh ../packages
@@ -134,7 +135,8 @@ jobs:
       - run: bash tests/install.sh xvfb xfwm4 mousepad gnome-calculator gnome-control-center at-spi2-core dbus dbus-x11 x11-utils imagemagick libasound2-dev pkg-config fonts-noto-core fonts-noto-color-emoji libglib2.0-bin libttspico-utils espeak-ng pulseaudio pulseaudio-utils xterm x11-xkb-utils
       - run: mkdir -p "$VESPER_PICTURES"
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable && cargo --version
-      - run: cargo build --release --locked
+      - name: Two programs, the one with the commands of the tests and then the one for people
+        run: cargo build --release --locked --features trial && mkdir ../trial && cp target/release/vesper ../trial && cargo build --release --locked
       - run: cargo test --release --locked --no-run
       - uses: actions/cache/save@v4 # also when a test fails later
         if: steps.cache.outputs.cache-hit != 'true'
@@ -149,16 +151,16 @@ jobs:
         run: bash tests/desktop.sh cargo test --release --locked desktop -- --ignored --test-threads=1
       - name: The whole of it with a pretend AI
         if: success() || failure()
-        run: bash tests/desktop.sh bash tests/whole.sh "$PWD/target/release/vesper" "$VESPER_PICTURES"
+        run: bash tests/desktop.sh bash tests/whole.sh "$GITHUB_WORKSPACE/trial/vesper" "$VESPER_PICTURES"
       - name: Two keyboards
         if: success() || failure()
-        run: bash tests/desktop.sh bash tests/keys.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/keys"
+        run: bash tests/desktop.sh bash tests/keys.sh "$GITHUB_WORKSPACE/trial/vesper" "$VESPER_PICTURES/keys"
       - name: Speech
         if: success() || failure()
-        run: bash tests/desktop.sh bash tests/voice.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/voice"
+        run: bash tests/desktop.sh bash tests/voice.sh "$GITHUB_WORKSPACE/trial/vesper" "$VESPER_PICTURES/voice"
       - name: In a Wayland session
         if: (success() || failure()) && matrix.os == 'ubuntu-24.04'
-        run: sudo apt-get install -qy --no-install-recommends mutter xwayland python3-gi gir1.2-atspi-2.0 && bash tests/wayland.sh "$PWD/target/release/vesper" "$VESPER_PICTURES/wayland"
+        run: sudo apt-get install -qy --no-install-recommends mutter xwayland python3-gi gir1.2-atspi-2.0 && bash tests/wayland.sh "$GITHUB_WORKSPACE/trial/vesper" "$VESPER_PICTURES/wayland"
       - name: Apps that hide themselves in a Wayland session
         if: (success() || failure()) && matrix.os == 'ubuntu-24.04'
         env: {XDG_SESSION_TYPE: wayland, XDG_CURRENT_DESKTOP: GNOME, LIBGL_ALWAYS_SOFTWARE: 1}
@@ -172,6 +174,11 @@ jobs:
           name: packages-linux
           path: packages
       - uses: actions/upload-artifact@v4
+        if: (success() || failure()) && matrix.os == 'ubuntu-22.04'
+        with:
+          name: trial-linux
+          path: trial
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ${{ matrix.os }}
@@ -180,7 +187,7 @@ jobs:
       - name: On the pretend computer # last, so that nothing of it gets into the packages
         if: success() || failure()
         run: cargo test --release --locked --features pretend
-  wayland: # what people download, on desktops that let no program press keys on its own
+  wayland: # on desktops that let no program press keys on its own
     needs: linux
     strategy:
       fail-fast: false
@@ -195,11 +202,16 @@ jobs:
         with:
           name: packages-linux
           path: packages
+      - uses: actions/download-artifact@v5
+        with:
+          name: trial-linux
+          path: trial
+      - run: chmod +x ../trial/vesper
       - run: bash tests/install.sh ../packages/vesper_amd64.deb xterm foot xclip gnome-shell yaru-theme-gnome-shell gnome-control-center gnome-calculator gnome-text-editor at-spi2-core dbus dbus-x11 libglib2.0-bin mutter xwayland python3-gi gir1.2-atspi-2.0 xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk pipewire wireplumber gnome-settings-daemon ${{ matrix.screen == 'enlarged' && 'ibus' || '' }}
       - if: matrix.screen == 'enlarged' # as on a laptop with a sharp screen, and with ibus GNOME writes down which keyboard is on
         run: |
           echo "${{ matrix.os == 'ubuntu-24.04' && 'SIZE=2560x1600 SCALE=2' || 'SIZE=1920x1200 SCALE=1.5' }}" | tr ' ' '\n' >> "$GITHUB_ENV"
-      - run: bash tests/portal.sh /usr/bin/vesper "$VESPER_PICTURES"
+      - run: bash tests/portal.sh "$GITHUB_WORKSPACE/trial/vesper" "$VESPER_PICTURES"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -234,8 +246,13 @@ jobs:
         with:
           name: packages-linux
           path: packages
+      - uses: actions/download-artifact@v5
+        with:
+          name: trial-linux
+          path: trial
+      - run: chmod +x ../trial/vesper
       - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb ${{ matrix.get }} mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick fonts-noto-core fonts-noto-color-emoji libglib2.0-bin xdotool
-      - run: mkdir -p "$VESPER_PICTURES" && WM_LOG="$VESPER_PICTURES/wm.txt" bash tests/desktop.sh bash tests/whole.sh /usr/bin/vesper "$VESPER_PICTURES"
+      - run: mkdir -p "$VESPER_PICTURES" && WM_LOG="$VESPER_PICTURES/wm.txt" bash tests/desktop.sh bash tests/whole.sh "$GITHUB_WORKSPACE/trial/vesper" "$VESPER_PICTURES"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -256,9 +273,14 @@ jobs:
         with:
           name: packages-linux
           path: packages
+      - uses: actions/download-artifact@v5
+        with:
+          name: trial-linux
+          path: trial
+      - run: chmod +x ../trial/vesper
       - run: bash tests/install.sh ../packages/vesper_amd64.deb kwin-wayland plasma-workspace plasma-desktop xdg-desktop-portal-kde xdg-desktop-portal konsole kwrite kcalc pipewire wireplumber at-spi2-core dbus dbus-x11 libglib2.0-bin python3-gi python3-pil gir1.2-atspi-2.0 xwayland wl-clipboard fonts-noto-core fonts-noto-color-emoji file x11-utils libkscreen-bin
       - run: sudo modprobe vgem && sudo udevadm settle && sudo chmod 666 /dev/dri/* # KWin shares no screen without a graphics card
-      - run: bash tests/kde.sh /usr/bin/vesper "$VESPER_PICTURES" ${{ matrix.monitors }}
+      - run: bash tests/kde.sh "$GITHUB_WORKSPACE/trial/vesper" "$VESPER_PICTURES" ${{ matrix.monitors }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
