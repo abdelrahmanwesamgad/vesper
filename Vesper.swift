@@ -1520,7 +1520,7 @@ var changeDrawn: (Int?, String, CGPoint?) -> String? = { _, _, _ in "nothing is 
 let arabicApps = ["الحاسبه": "calculator", "الاله الحاسبه": "calculator", "الملاحظات": "notes", "سفاري": "safari", "كروم": "chrome", "الصور": "photos",
                   "التقويم": "calendar", "الخرائط": "maps", "الموسيقى": "music", "البريد": "mail", "الرسائل": "messages", "التذكيرات": "reminders",
                   "واتساب": "whatsapp", "واتس": "whatsapp", "فايندر": "finder", "المتجر": "app store", "تلغرام": "telegram", "تيليجرام": "telegram",
-                  "يوتيوب": "youtube", "جوجل": "google", "قوقل": "google", "جيميل": "gmail", "فيسبوك": "facebook", "انستقرام": "instagram", "انستجرام": "instagram", "انستغرام": "instagram", "تيك توك": "tiktok", "نتفلكس": "netflix", "نتفليكس": "netflix", "ويكيبيديا": "wikipedia"]
+                  "يوتيوب": "youtube", "جوجل": "google", "قوقل": "google", "غوغل": "google", "гугл": "google", "ютуб": "youtube", "ютьюб": "youtube", "ютюб": "youtube", "сафари": "safari", "сафаре": "safari", "хром": "chrome", "хроме": "chrome", "телеграм": "telegram", "ватсап": "whatsapp", "вотсап": "whatsapp", "جيميل": "gmail", "فيسبوك": "facebook", "انستقرام": "instagram", "انستجرام": "instagram", "انستغرام": "instagram", "تيك توك": "tiktok", "نتفلكس": "netflix", "نتفليكس": "netflix", "ويكيبيديا": "wikipedia"]
 func isArabic(_ s: String) -> Bool { s.unicodeScalars.contains { (0x600...0x6FF).contains($0.value) } }
 func plainArabic(_ s: String) -> String {
     String(s.map { "أإآ".contains($0) ? "ا" : $0 == "ة" ? "ه" : $0 })
@@ -3037,7 +3037,7 @@ func selftest() {
     }
     for p in saidFor["google"]! { precondition(instant(p.replacingOccurrences(of: "{}", with: "xyz"))?.0.text == "https://www.google.com/search?q=xyz", p) }
     for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] { precondition(instant(go)?.0.text == "Safari", go) }
-    precondition(instant("geh zu YouTube")!.0.kind == "open_url" && instant("افتح يوتيوب")?.0.text == "https://www.youtube.com" && instant("اذهب إلى إنستقرام")?.0.text == "https://www.instagram.com" && instant("wechsle zu youtube") == nil && instant("geh zum nächsten bild") == nil)
+    precondition(instant("geh zu YouTube")!.0.kind == "open_url" && instant("افتح يوتيوب")?.0.text == "https://www.youtube.com" && instant("Зайди на ютуб")?.0.text == "https://www.youtube.com" && instant("вернись в сафари")?.0.text == "Safari" && instant("اذهب إلى إنستقرام")?.0.text == "https://www.instagram.com" && instant("wechsle zu youtube") == nil && instant("geh zum nächsten bild") == nil)
     precondition(instant("busca en google") == nil && instant("suche bei google nach") == nil && instant("Suche nach Katzen bei Google, bitte")!.0.text.hasSuffix("=katzen"))
     precondition(instant("İndirilenler klasörünü aç", front: "TextEdit")!.0.text == "my downloads folder" && instant("ouvre les téléchargements", front: "Safari") == nil && instant("افتح التنزيلات", front: "TextEdit")!.0.text == "downloads")
     precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("İleri git", front: "Safari")?.0.text == instant("go forward", front: "Safari")!.0.text && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")

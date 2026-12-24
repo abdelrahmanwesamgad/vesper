@@ -6,8 +6,8 @@
   "go forward": ["forwards", "forward"]
 },
 "de": {
-  "put this window on the left": ["fenster nach links", "fenster links", "das fenster nach links", "dieses fenster nach links", "schieb das fenster nach links", "schiebe das fenster nach links", "fenster auf die linke seite"],
-  "put this window on the right": ["fenster nach rechts", "fenster rechts", "das fenster nach rechts", "dieses fenster nach rechts", "schieb das fenster nach rechts", "schiebe das fenster nach rechts", "fenster auf die rechte seite"],
+  "put this window on the left": ["fenster nach links", "fenster links", "das fenster nach links", "dieses fenster nach links", "schieb das fenster nach links", "schiebt das fenster nach links", "schiebe das fenster nach links", "fenster auf die linke seite"],
+  "put this window on the right": ["fenster nach rechts", "fenster rechts", "das fenster nach rechts", "dieses fenster nach rechts", "schieb das fenster nach rechts", "schiebt das fenster nach rechts", "schiebe das fenster nach rechts", "fenster auf die rechte seite"],
   "go to": ["geh zu", "geh auf", "gehe zu", "gehe auf", "geh zum", "geh zur", "gehe zum", "gehe zur"],
   "switch to": ["wechsle zu", "wechsle zum", "wechsle zur", "wechsel zu", "wechsel zum", "wechsel zur", "zurück zu", "zurück zum", "zurück zur"],
   "google": ["suche {} bei google", "suche nach {} bei google", "such {} bei google", "such nach {} bei google", "suche bei google nach {}", "suche {} auf google", "suche auf google nach {}"],
@@ -339,9 +339,9 @@
 "ar": {
   "put this window on the left": ["حرك النافذة لليسار", "النافذة على اليسار", "حط النافذة على اليسار", "ضع النافذة على اليسار", "حرك النافذة إلى اليسار"],
   "put this window on the right": ["حرك النافذة لليمين", "النافذة على اليمين", "حط النافذة على اليمين", "ضع النافذة على اليمين", "حرك النافذة إلى اليمين"],
-  "go to": ["اذهب إلى", "اذهب الى", "روح على"],
+  "go to": ["اذهب إلى", "أذهب إلى", "اذهب الى", "روح على"],
   "switch to": ["انتقل إلى", "انتقل الى", "ارجع إلى", "ارجع الى"],
-  "google": ["ابحث عن {} في جوجل", "ابحث في جوجل عن {}", "ابحث عن {} في google", "ابحث في google عن {}", "ابحث عن {} في قوقل", "ابحث في قوقل عن {}"],
+  "google": ["ابحث عن {} في جوجل", "ابحث في جوجل عن {}", "ابحث عن {} في google", "ابحث في google عن {}", "ابحث عن {} في قوقل", "ابحث في قوقل عن {}", "ابحث عن {} في غوغل", "ابحث في غوغل عن {}"],
   "open my downloads folder": ["مجلد التنزيلات"],
   "open my documents folder": ["المستندات", "مجلد المستندات"],
   "open my desktop folder": ["سطح المكتب"],

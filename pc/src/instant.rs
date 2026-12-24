@@ -45,6 +45,7 @@ const SETTINGS_PAGES: &[&str] = &[
     "printer",
 ];
 
+/// Speech writes foreign names in the letters of the language.
 fn arabic_app(plain: &str) -> Option<&'static str> {
     Some(match plain {
         "الحاسبه" | "حاسبه" | "الاله الحاسبه" | "اله حاسبه" => "calculator",
@@ -54,10 +55,10 @@ fn arabic_app(plain: &str) -> Option<&'static str> {
         "الطرفيه" | "طرفيه" | "التيرمينال" | "تيرمينال" | "موجه الاوامر" | "باورشل" => "terminal",
         "الرسام" | "رسام" => "paint",
         "الاعدادات" | "اعدادات" => "settings",
-        "كروم" => "chrome",
+        "كروم" | "хром" | "хроме" => "chrome",
         "ايدج" => "edge",
         "فايرفوكس" => "firefox",
-        "سفاري" => "safari",
+        "سفاري" | "сафари" | "сафаре" => "safari",
         "الصور" => "photos",
         "التقويم" => "calendar",
         "الخرائط" => "maps",
@@ -65,11 +66,11 @@ fn arabic_app(plain: &str) -> Option<&'static str> {
         "البريد" => "mail",
         "الرسائل" => "messages",
         "التذكيرات" => "reminders",
-        "واتساب" | "واتس" => "whatsapp",
+        "واتساب" | "واتس" | "ватсап" | "вотсап" => "whatsapp",
         "المتجر" => "store",
-        "تلغرام" | "تيليجرام" | "تليجرام" => "telegram",
-        "يوتيوب" => "youtube",
-        "جوجل" | "قوقل" => "google",
+        "تلغرام" | "تيليجرام" | "تليجرام" | "телеграм" => "telegram",
+        "يوتيوب" | "ютуб" | "ютьюб" | "ютюб" => "youtube",
+        "جوجل" | "قوقل" | "غوغل" | "гугл" => "google",
         "جيميل" => "gmail",
         "فيسبوك" => "facebook",
         "انستقرام" | "انستجرام" | "انستغرام" => "instagram",
@@ -721,10 +722,11 @@ mod tests {
         for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка"), ("Takvimi aç", "Takvim"), ("müziği aç", "Müzik"), ("Hesap makinesini'ni aç", "Hesap Makinesi"), ("Safari'yi aç", "Safari"), ("Safariyi açar mısın", "Safari")] {
             assert_eq!(instant(go, "", &apps(&["Notizen", "Calendrier", "Safari", "Calculadora", "Музыка", "Takvim", "Müzik", "Hesap Makinesi"])).unwrap().0.text, app, "{go}");
         }
-        for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "ve a safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] {
+        for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "ve a safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "вернись в сафари", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] {
             assert_eq!(instant(go, "", &apps(&["Safari"])).unwrap().0.text, "Safari", "{go}");
         }
         assert_eq!(instant("اذهب إلى إنستقرام", "", &apps(&[])).unwrap().0.text, "https://www.instagram.com");
+        assert_eq!(instant("Зайди на ютуб.", "", &apps(&[])).unwrap().0.text, "https://www.youtube.com");
         assert_eq!(instant("geh zu YouTube", "", &apps(&[])).unwrap().0.kind, "open_url");
         assert!(["wechsle zu youtube", "geh zum nächsten bild", "vuelve a home"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
         assert_eq!(instant("افتح التقويم", "", &apps(&["التقويم"])).unwrap().0.text, "التقويم");
