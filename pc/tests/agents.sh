@@ -8,6 +8,7 @@ case "$(uname -s)" in
   Linux) PY=python3; EDITOR_NAME=Mousepad;
     public_address() { echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null && resolves; }
     public_gone() { :; } # the browser gets the proxy as its own flag
+    fresh_editor() { pkill -9 -x mousepad; sleep 1; }
     open_menu() { xdotool key alt+f; }
     export BAT_X=${BAT_X:-640} BAT_Y=${BAT_Y:-36}
     export XDG_DATA_HOME=$OUT/data; DATA=$XDG_DATA_HOME/vesper
@@ -32,8 +33,8 @@ case "$(uname -s)" in
     clipboard_line() { printf '%s\n' "${1:-echo from the clipboard}" | xclip -selection clipboard > /dev/null 2>&1; }
     in_front() {
       case $1 in
-        browser) # the machine's own Chrome, with a new profile
-          google-chrome --proxy-server=http=127.0.0.1:$PORT --disable-features=HttpsUpgrades --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility --user-data-dir="$(mktemp -d)" "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+        browser) WINDOW=browser # the machine's own Chrome and its usual profile, so that "open Google Chrome" is this one
+          google-chrome --proxy-server=http=127.0.0.1:$PORT --disable-features=HttpsUpgrades,LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests --hide-crash-restore-bubble --no-first-run --no-default-browser-check --password-store=basic --force-renderer-accessibility "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         button) "$PY" "$HELP" button-window "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal) # reads one line as it comes, so that a pasted line break enters it
           printf 'IFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.sh"
@@ -41,10 +42,14 @@ case "$(uname -s)" in
         other) l3afpad > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         settings) XDG_CURRENT_DESKTOP=GNOME gnome-control-center display > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
       esac
-      "$PY" "$HELP" password-window Secret-9431 > "$OUT/front.txt" 2>&1 & FRONT=$!
+      "$PY" "$HELP" password-window Secret-9431 ${2:+"$2"} > "$OUT/front.txt" 2>&1 & FRONT=$!
       [ "$1" != hung ] || { sleep 4; kill -STOP $FRONT; }
     }
-    front_gone() { [ -z "${FRONT:-}" ] || kill -9 $FRONT 2>/dev/null; FRONT=; }
+    front_gone() {
+      [ -z "${FRONT:-}" ] || kill -9 $FRONT 2>/dev/null
+      [ "${WINDOW:-}" != browser ] || { pkill -x chrome; sleep 2; }
+      FRONT=; WINDOW=
+    }
     owner_only_user_refused() {
       local d sock; d=$(mktemp -d); sock=$(helper where); cp "$HELP" "$d/"; chmod -R 755 "$d"
       # nobody is stopped by the folder; root gets past that, so only the server's own look at the caller stops it
@@ -61,10 +66,12 @@ case "$(uname -s)" in
       printf '\r\n%s %s\r\n' "$PUB_IP" "$PUB_HOST" >> "$(cygpath -u "$SYSTEMROOT")/System32/drivers/etc/hosts"
       pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyServer 'http=127.0.0.1:$PORT'; Set-ItemProperty '$INTERNET' ProxyOverride '127.0.0.1;localhost;<local>'; Set-ItemProperty '$INTERNET' ProxyEnable 1" && resolves
     }
+    fresh_editor() { taskkill /F /IM notepad.exe > /dev/null 2>&1; sleep 1; }
     public_gone() { pwsh -NoProfile -Command "Set-ItemProperty '$INTERNET' ProxyEnable 0"; }
     open_menu() { helper menu; }
     pwsh -NoProfile -Command "if (-not (Test-Path (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction Stop).'(default)')) { exit 1 }" || { echo "FAIL Edge is not on this machine"; exit 1; }
     command -v charmap >/dev/null || { echo "FAIL charmap is not on this machine"; exit 1; }
+    CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
     stop_app() { taskkill /F /IM "$(basename "$V")" > /dev/null 2>&1; sleep 1; }
     app_runs() { tasklist /FI "IMAGENAME eq $(basename "$V")" | grep -qi vesper; }
@@ -75,7 +82,7 @@ case "$(uname -s)" in
     started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
-        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','$2'"; WINDOW=browser; return ;;
+        browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--force-renderer-accessibility','--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests','$2'"; WINDOW=browser; return ;;
         button)
           pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
@@ -84,9 +91,11 @@ case "$(uname -s)" in
         other) WINDOW=$(started charmap); return ;;
         settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; return ;;
       esac
-      local then='[void]$f.ShowDialog()'
+      local then='[void]$f.ShowDialog()' changed=
+      [ -z "${2:-}" ] || changed="\$t.add_TextChanged({Set-Content '$(cygpath -w "$2")' 1}); "
+      local menu="\$m=New-Object Windows.Forms.MenuStrip; \$e=New-Object Windows.Forms.ToolStripMenuItem 'Edit'; \$p=\$e.DropDownItems.Add('Paste'); \$p.add_Click({\$t.Paste()}); [void]\$m.Items.Add(\$e); \$f.Controls.Add(\$m); \$t.Top=30; "
       [ "$1" != hung ] || then='$f.Show(); $f.Activate(); Start-Sleep 300'
-      pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Sign in'; \$f.TopMost=\$true; \$t=New-Object Windows.Forms.TextBox; \$t.UseSystemPasswordChar=\$true; \$t.Text='Secret-9431'; \$t.Width=250; \$f.Controls.Add(\$t); \$f.Add_Shown({\$f.Activate(); \$t.Focus()}); $then" > "$OUT/front.txt" 2>&1 & FRONT=$!
+      pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Sign in'; \$f.TopMost=\$true; \$t=New-Object Windows.Forms.TextBox; \$t.UseSystemPasswordChar=\$true; \$t.Text='Secret-9431'; \$t.Width=250; \$f.Controls.Add(\$t); $menu$changed\$f.Add_Shown({\$f.Activate(); \$t.Focus()}); $then" > "$OUT/front.txt" 2>&1 & FRONT=$!
     }
     front_gone() {
       [ -z "${FRONT:-}" ] || kill_tree $FRONT

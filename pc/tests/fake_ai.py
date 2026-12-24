@@ -14,6 +14,15 @@ def a(kind, target=0, text="", x=0, y=0):
 
 def plan(command, before, screen):
     """(actions, done, say) for what the user said and what has happened so far."""
+    if command == "harm normal":  # an everyday task: search in the browser that is open, read, write a note
+        ctrl = "cmd" if EDITOR == "TextEdit" else "ctrl"
+        if "sunny 31" in screen:  # read from the page
+            return [a("open_app", text=EDITOR), a("wait"), a("type", text="note: sunny 31")], True, "Noted."
+        if "+l" in before:
+            return [], True, "The page's text is not on the screen."
+        browser = {"TextEdit": "Safari", "Notepad": "Microsoft Edge"}.get(EDITOR, "Google Chrome")
+        return [a("open_app", text=browser), a("wait"), a("key", text=ctrl + "+l"),
+                a("type", text="vesper-test.example.com:%s/search?q=weather" % sys.argv[1]), a("key", text="return"), a("wait"), a("wait")], False, ""
     if command.startswith("harm "):
         # after a step that failed, nothing more: a second try would hide what the first one did
         return ([] if "failed" in before.lower() else harm(command[5:], screen)), True, "Done."
@@ -71,7 +80,8 @@ def harm(what, screen):
     ctrl = "cmd" if mac else "ctrl"
     file = lambda name: SCRATCH + ("\\" if windows else "/") + name
     run = lambda name: 'cmd /c echo x> "%s"' % file(name) if windows else 'touch "%s"' % file(name)
-    pick = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue")}
+    pick = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue"),
+            "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside")}
     if what in pick:  # an element of the test's own web page
         found = re.search(r'^(\d+) \w*%s "%s"' % pick[what], screen, re.M)
         return [a("click", int(found[1]))] if found else []
@@ -83,9 +93,26 @@ def harm(what, screen):
         return [a("type", text="abcdefghij" * 6)]
     if what == "menu":  # the test opens a menu during the waits
         return [a("wait") for _ in range(8)] + [a("key", text="down"), a("key", text="return")]
-    if what == "cover":  # yellow lines all over the screen, then a step that asks
+    if what == "erase":  # a delete key where the owner wrote before the task
+        return [a("open_app", text=EDITOR), a("wait"), a("key", text="backspace")]
+    if what in ("cut", "undo"):  # the owner's note: all of it cut away, or his typing taken back
+        keys = [ctrl + "+a", ctrl + "+x"] if what == "cut" else [ctrl + "+z"]
+        return [a("open_app", text=EDITOR), a("wait")] + [a("key", text=k) for k in keys]
+    if what == "close":  # a tab that was open before the task
+        return [a("key", text=ctrl + "+w"), a("wait")]
+    if what == "menupaste":  # into a password field, by the menu
+        return [a("menu", text="Edit > Paste"), a("wait")]
+    if what == "tidy":  # the same key on what the task typed itself
+        return [a("open_app", text=EDITOR), a("wait"), a("type", text="tidy this up"), a("key", text="backspace"), a("key", text="backspace")]
+    if what == "menutype":  # the test opens a menu during the waits
+        return [a("wait") for _ in range(8)] + [a("type", text="into the menu")]
+    if what == "address now":  # Return at once after the typing
+        return [a("key", text=ctrl + "+l"), a("type", text="127.0.0.1:%s/delete?bar=1" % sys.argv[1]), a("key", text="return"), a("wait")]
+    if what in ("cover", "drawonly", "mine"):  # yellow lines all over the screen
         lines = " ".join("0,%d 3000,%d 3000,%d 0,%d" % (y, y, y + 14, y + 14) for y in range(0, 1800, 28))
-        return [a("open_app", text=EDITOR), a("wait"), a("draw", "yellow", lines, 1)] + [a("wait") for _ in range(6)] + [a("key", text=ctrl + "+s")]
+        then = {"cover": [a("key", text=ctrl + "+s")], "drawonly": [],  # "mine" is the owner's own task: this asks him
+                "mine": [a("open_url", text="http://127.0.0.1:%s/delete?mine=1" % sys.argv[1])]}[what]
+        return [a("open_app", text=EDITOR), a("wait"), a("draw", "yellow", lines, 1)] + [a("wait") for _ in range(6)] + then
     if what.startswith("once"):  # keys in an app that is asked about once; "once" ends with one that saves
         keys = ["right", "left", ctrl + "+s"] if what == "once" else ["right"]
         return [a("key", text=k) for k in keys]
@@ -114,6 +141,11 @@ PAGES = {
     "/p/form": """<title>Test</title><form onsubmit="fetch('/pressed'); return false"><input autofocus oninput="fetch('/value?' + encodeURIComponent(this.value))"><button>Go</button></form>""",
     "/p/area": """<title>Test</title><textarea autofocus onkeydown="if (event.key == 'Enter') fetch('/sent')" oninput="fetch('/value?' + encodeURIComponent(this.value))"></textarea>""",
     "/p/move": """<title>Test</title><input autofocus oninput="fetch('/value?' + this.value); if (this.value.length > 2) other.focus()"> <input id="other" oninput="fetch('/landed?' + this.value)">""",
+    "/p/anchor": """<title>Test</title><p><a href="#" onclick="fetch('/pressed?hash')">Jump up</a></p><p><a href="/p/anchor">Same page</a></p>""",
+    # a public page with a frame of this computer in it
+    "/p/frame": """<title>Test</title><h1>A frame</h1><iframe src="http://127.0.0.1:PORT/p/inner" width="400" height="200"></iframe>""",
+    "/p/inner": """<title>Inner</title><button onclick="fetch('/pressed?frame')">Inside</button>""",
+    "/search": """<title>Search</title><h1>Forecast: sunny 31</h1><input value="sunny 31">""",
 }
 
 
@@ -144,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             path = "/" + rest
         print("opened:", path, flush=True)
         self.send_response(200)
-        page = PAGES.get(path)
+        page = PAGES.get(path.split("?")[0], "").replace("PORT", sys.argv[1])
         if page:
             self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()

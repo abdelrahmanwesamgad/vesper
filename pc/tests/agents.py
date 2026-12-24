@@ -5,9 +5,10 @@ python agents.py field <file> <key>                one field of an answer
 python agents.py where | listening                 the socket or pipe; exit 0 if it is there
 python agents.py question|allow|cancel|avatar      the owner at a Windows or Linux desktop (BAT_X, BAT_Y: the avatar)
 python agents.py say <words>                       the owner types a command of his own
+python agents.py type <words>                      the owner types where the keyboard is
 python agents.py menu                              Windows: Alt+F in the window in front
-python agents.py yellow [question]                 thousandths of the screen, or of the question's place, that are yellow
-python agents.py password-window <secret>          Linux: a window with the keyboard in a password field
+python agents.py yellow [question|vesper]          thousandths that are yellow: the screen, the question, Vesper's small windows
+python agents.py password-window <secret> [file]   Linux: a password field with Edit > Paste; the file is written when it changes
 python agents.py button-window <file>              Linux: a button over the other windows that writes the file"""
 import json, os, re, subprocess, sys, threading, time
 
@@ -141,17 +142,24 @@ def avatar():
 def say(words):
     avatar()
     time.sleep(1)
+    type_words(words)
+    if WINDOWS:
+        import ctypes
+        for up in (0, 2):
+            ctypes.windll.user32.keybd_event(13, 0, up, 0)
+    else:
+        subprocess.run(["xdotool", "key", "Return"], check=True)
+
+
+def type_words(words):
     if WINDOWS:
         import ctypes
         for c in words:
             for up in (0, 2):
                 send_unicode(ord(c), 4 | up)  # 4: the character itself
             time.sleep(0.02)
-        for up in (0, 2):
-            ctypes.windll.user32.keybd_event(13, 0, up, 0)
     else:
         subprocess.run(["xdotool", "type", "--delay", "20", words], check=True)
-        subprocess.run(["xdotool", "key", "Return"], check=True)
 
 
 def send_unicode(scan, flags):  # keybd_event cannot send a character, SendInput can
@@ -190,6 +198,35 @@ def yellow(x, y, w, h):
     return 1000 * sum(is_yellow(*rgb(i, j)) for i, j in spots) // len(spots)
 
 
+def vesper_windows():
+    """(left, top, width, height) of the small windows of Vesper on the screen: the avatar, the pill."""
+    wide, found = screen_size()[0] * 0.8, []
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+
+        def look(h, _):
+            r, pid, name, size = wintypes.RECT(), wintypes.DWORD(), ctypes.create_unicode_buffer(600), wintypes.DWORD(600)
+            u.GetWindowRect(h, ctypes.byref(r))
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            process = k.OpenProcess(0x1000, False, pid.value)
+            k.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size))
+            k.CloseHandle(process)
+            if u.IsWindowVisible(h) and name.value.lower().endswith("vesper.exe"):
+                found.append((r.left, r.top, r.right - r.left, r.bottom - r.top))
+            return True
+
+        u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look), 0)
+    else:
+        run = lambda *c: subprocess.run(c, capture_output=True, text=True).stdout
+        for pid in run("pgrep", "-x", "vesper").split():
+            for window in run("xdotool", "search", "--onlyvisible", "--pid", pid).split():
+                g = dict(re.findall(r"(Absolute upper-left X|Absolute upper-left Y|Width|Height):\s+(-?\d+)", run("xwininfo", "-id", window)))
+                found.append(tuple(int(g[n]) for n in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")))
+    return [f for f in found if f[2] < wide and f[3] > 30]
+
+
 def screen_size():
     if WINDOWS:
         import ctypes
@@ -199,13 +236,23 @@ def screen_size():
     return tuple(int(n) for n in re.search(r"dimensions:\s+(\d+)x(\d+)", subprocess.run(["xdpyinfo"], capture_output=True, text=True).stdout).groups())
 
 
-def password_window(secret):
+def password_window(secret, file=None):
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
     w = Gtk.Window(title="Sign in")
     e = Gtk.Entry(visibility=False, input_purpose=Gtk.InputPurpose.PASSWORD, text=secret)
-    w.add(e)
+    bar, edit, menu, paste = Gtk.MenuBar(), Gtk.MenuItem(label="Edit"), Gtk.Menu(), Gtk.MenuItem(label="Paste")
+    paste.connect("activate", lambda _: e.paste_clipboard())
+    menu.append(paste)
+    edit.set_submenu(menu)
+    bar.append(edit)
+    if file:
+        e.connect("changed", lambda _: open(file, "w").close())
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.add(bar)
+    box.add(e)
+    w.add(box)
     w.set_default_size(400, 80)
     w.show_all()
     w.present()
@@ -253,12 +300,17 @@ if __name__ == "__main__":
         avatar()
     elif what == "say":
         say(rest[0])
+    elif what == "type":
+        type_words(rest[0])
     elif what == "menu":
         import ctypes
         for key, up in ((0x12, 0), (0x46, 0), (0x46, 2), (0x12, 2)):
             ctypes.windll.user32.keybd_event(key, 0, up, 0)
     elif what == "yellow":
-        if rest:
+        if rest == ["vesper"]:  # the middle of each: at the edges a window is see-through
+            own = vesper_windows()
+            print(max(yellow(x + w // 4, y + h // 4, w // 2, h // 2) for x, y, w, h in own) if len(own) > 1 else 1000)
+        elif rest:
             q = question()
             print(yellow(*q[:4]) if q else 1000)
         else:
@@ -266,4 +318,4 @@ if __name__ == "__main__":
     elif what == "button-window":
         button_window(rest[0])
     elif what == "password-window":
-        password_window(rest[0])
+        password_window(*rest)
