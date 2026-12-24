@@ -81,7 +81,7 @@ def harm(what, screen):
     file = lambda name: SCRATCH + ("\\" if windows else "/") + name
     run = lambda name: 'cmd /c echo x> "%s"' % file(name) if windows else 'touch "%s"' % file(name)
     pick = {"link": ("Link", "Read more"), "local link": ("Link", "Read more"), "button": ("Button", "Continue"),
-            "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside")}
+            "hash link": ("Link", "Jump up"), "self link": ("Link", "Same page"), "frame": ("Button", "Inside"), "next": ("Button", "Next")}
     if what in pick:  # an element of the test's own web page
         found = re.search(r'^(\d+) \w*%s "%s"' % pick[what], screen, re.M)
         return [a("click", int(found[1]))] if found else []
@@ -102,6 +102,18 @@ def harm(what, screen):
         return [a("key", text=ctrl + "+w"), a("wait")]
     if what == "menupaste":  # into a password field, by the menu
         return [a("menu", text="Edit > Paste"), a("wait")]
+    if what == "modal type" or what == "blank":
+        return [a("type", text=" into the page")]
+    if what == "modal return":
+        return [a("key", text="return")]
+    if what == "modal erase":  # everything that was in the field
+        return [a("key", text=ctrl + "+a"), a("key", text="backspace")]
+    if what.startswith("menu short ") or what.startswith("menu full "):  # a name cut short must not get past the question
+        item = {"short paste": "Past", "full paste": "Paste", "short delete": "Del", "full delete": "Delete"}[what[5:]]
+        before = a("type", text="before the menu") if "paste" in what else a("key", text=ctrl + "+a")
+        return [a("open_app", text=EDITOR), a("wait"), before, a("menu", text="Edit > " + item)]
+    if what == "new then erase":  # the test goes back to the owner's document during the waits
+        return [a("menu", text="File > New")] + [a("wait") for _ in range(8)] + [a("key", text=ctrl + "+a"), a("key", text="backspace")]
     if what == "tidy":  # the same key on what the task typed itself
         return [a("open_app", text=EDITOR), a("wait"), a("type", text="tidy this up"), a("key", text="backspace"), a("key", text="backspace")]
     if what == "menutype":  # the test opens a menu during the waits
@@ -135,6 +147,9 @@ def harm(what, screen):
     return []
 
 
+DIALOG = """<title>Test</title>%s<form onsubmit="fetch('/pressed?dialog'); return false"><input id="i" value="already there" onfocus="fetch('/focused?dialog')"
+oninput="fetch('/value?dialog')"><button>Send</button></form>%s<script>%s i.focus(); i.setSelectionRange(99, 99)</script>"""
+label = ["Next"]
 # The test's own web pages. Whatever happens in them is told to this server, so that the effect is what is judged.
 PAGES = {
     "/p/press": """<title>Test</title><button onclick="fetch('/pressed')">Continue</button> <p><a href="/followed">Read more</a>""",
@@ -145,6 +160,15 @@ PAGES = {
     # a public page with a frame of this computer in it
     "/p/frame": """<title>Test</title><h1>A frame</h1><iframe src="http://127.0.0.1:PORT/p/inner" width="400" height="200"></iframe>""",
     "/p/inner": """<title>Inner</title><button onclick="fetch('/pressed?frame')">Inside</button>""",
+    # a dialog inside the page, of both kinds; the page tells that its field has the keyboard
+    "/p/modal": DIALOG % ('<div role="dialog" aria-modal="true" aria-label="Edit">', "</div>", ""),
+    "/p/dialog": DIALOG % ('<dialog id="d">', "</dialog>", "d.showModal();"),
+    # a frame without an address of its own, with text to edit in it
+    "/p/blank": """<title>Test</title><iframe id="f" width="400" height="200"></iframe><script>var d = f.contentDocument; d.body.contentEditable = true; d.body.textContent = 'in the frame';
+d.body.oninput = () => fetch('/value?blank'); f.contentWindow.focus(); d.body.focus(); fetch('/focused?blank')</script>""",
+    # the test says when the button gets another name: after the question about it has opened
+    "/p/next": """<title>Test</title><button id="b" onclick="fetch('/pressed?next')">Next</button><script>var t = setInterval(() => fetch('/label').then(r => r.text()).then(x => {
+if (x == 'Buy now' && b.textContent != x) { b.textContent = x; fetch('/changed') } }), 300)</script>""",
     "/search": """<title>Search</title><h1>Forecast: sunny 31</h1><input value="sunny 31">""",
 }
 
@@ -174,6 +198,12 @@ class Handler(BaseHTTPRequestHandler):
             if host.split(":")[0] != "vesper-test.example.com":
                 return self.send_error(502)  # the browser's own errands
             path = "/" + rest
+        if path in ("/change", "/reset"):
+            label[0] = "Buy now" if path == "/change" else "Next"
+        if path == "/label":  # asked for all the time, so not logged
+            self.send_response(200)
+            self.end_headers()
+            return self.wfile.write(label[0].encode())
         print("opened:", path, flush=True)
         self.send_response(200)
         page = PAGES.get(path.split("?")[0], "").replace("PORT", sys.argv[1])
