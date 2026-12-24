@@ -235,3 +235,18 @@ fn the_old_settings_are_known() {
         assert_eq!(crate::risk::guards_privacy(&page.app, &page.window), asks, "{what}: {page:?}");
     }
 }
+
+/// By its program, as its window is called "Windows-Sicherheit" in German.
+#[test]
+#[ignore]
+fn windows_security_is_known_in_every_language() {
+    start().unwrap();
+    assert!(shell_open("windowsdefender:".into()));
+    wait(15000, || program(foreground()).1 == "sechealthui");
+    let (front, exe) = (front(), program(foreground()).1);
+    println!("{front:?}, program {exe}, class {}", class_of(foreground()));
+    assert_eq!(app_name(&exe, None), "Windows Security");
+    assert_eq!(crate::risk::plain_name("Windows-Sicherheit".into(), &[&app_name(&exe, None)]), "Windows Security");
+    assert!(crate::risk::guards_privacy(&front.app, &front.window));
+    press("alt+f4").unwrap();
+}

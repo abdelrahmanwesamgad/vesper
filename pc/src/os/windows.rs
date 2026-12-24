@@ -254,6 +254,7 @@ fn app_name(exe: &str, description: Option<String>) -> String {
         "powershell" => "Windows PowerShell",
         "pwsh" => "PowerShell",
         "systemsettings" => "Settings",
+        "sechealthui" => "Windows Security", // its window has a name in every language
         "searchhost" | "searchapp" => "Search",
         "startmenuexperiencehost" => "Start",
         _ => "",
