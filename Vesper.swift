@@ -1519,7 +1519,8 @@ var changeDrawn: (Int?, String, CGPoint?) -> String? = { _, _, _ in "nothing is 
 /// As people say and dictate them; compared without hamza and the final ه/ة.
 let arabicApps = ["الحاسبه": "calculator", "الاله الحاسبه": "calculator", "الملاحظات": "notes", "سفاري": "safari", "كروم": "chrome", "الصور": "photos",
                   "التقويم": "calendar", "الخرائط": "maps", "الموسيقى": "music", "البريد": "mail", "الرسائل": "messages", "التذكيرات": "reminders",
-                  "واتساب": "whatsapp", "واتس": "whatsapp", "فايندر": "finder", "المتجر": "app store", "تلغرام": "telegram", "تيليجرام": "telegram"]
+                  "واتساب": "whatsapp", "واتس": "whatsapp", "فايندر": "finder", "المتجر": "app store", "تلغرام": "telegram", "تيليجرام": "telegram",
+                  "يوتيوب": "youtube", "جوجل": "google", "قوقل": "google", "جيميل": "gmail", "فيسبوك": "facebook", "انستقرام": "instagram", "انستجرام": "instagram", "انستغرام": "instagram", "تيك توك": "tiktok", "نتفلكس": "netflix", "نتفليكس": "netflix", "ويكيبيديا": "wikipedia"]
 func isArabic(_ s: String) -> Bool { s.unicodeScalars.contains { (0x600...0x6FF).contains($0.value) } }
 func plainArabic(_ s: String) -> String {
     String(s.map { "أإآ".contains($0) ? "ا" : $0 == "ة" ? "ه" : $0 })
@@ -1666,7 +1667,7 @@ private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !back) ?? ownApp(said.lowercased(), arabic ? "ar" : Texts.language), !(back && app == "Home") { return act("open_app", app, "\(app) is open.") }
     let sites = ["youtube": "www.youtube.com", "gmail": "mail.google.com", "google": "www.google.com", "wikipedia": "www.wikipedia.org", "github": "github.com", "reddit": "www.reddit.com",
                  "instagram": "www.instagram.com", "facebook": "www.facebook.com", "netflix": "www.netflix.com", "tiktok": "www.tiktok.com", "linkedin": "www.linkedin.com"]
-    if let site = sites[said.lowercased()], !back { return act("open_url", "https://" + site, "Opening \(said).") }
+    if let site = sites[name], !back { return act("open_url", "https://" + site, "Opening \(said).") }
     if said.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.(com|org|net|io|ai|sa|dev|co)(/\\S*)?$", options: .regularExpression) != nil {
         return act("open_url", "https://" + said, "Opening \(said).")
     }
@@ -3036,7 +3037,7 @@ func selftest() {
     }
     for p in saidFor["google"]! { precondition(instant(p.replacingOccurrences(of: "{}", with: "xyz"))?.0.text == "https://www.google.com/search?q=xyz", p) }
     for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] { precondition(instant(go)?.0.text == "Safari", go) }
-    precondition(instant("geh zu YouTube")!.0.kind == "open_url" && instant("wechsle zu youtube") == nil && instant("geh zum nächsten bild") == nil)
+    precondition(instant("geh zu YouTube")!.0.kind == "open_url" && instant("افتح يوتيوب")?.0.text == "https://www.youtube.com" && instant("اذهب إلى إنستقرام")?.0.text == "https://www.instagram.com" && instant("wechsle zu youtube") == nil && instant("geh zum nächsten bild") == nil)
     precondition(instant("busca en google") == nil && instant("suche bei google nach") == nil && instant("Suche nach Katzen bei Google, bitte")!.0.text.hasSuffix("=katzen"))
     precondition(instant("İndirilenler klasörünü aç", front: "TextEdit")!.0.text == "my downloads folder" && instant("ouvre les téléchargements", front: "Safari") == nil && instant("افتح التنزيلات", front: "TextEdit")!.0.text == "downloads")
     precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("İleri git", front: "Safari")?.0.text == instant("go forward", front: "Safari")!.0.text && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")

@@ -68,6 +68,14 @@ fn arabic_app(plain: &str) -> Option<&'static str> {
         "واتساب" | "واتس" => "whatsapp",
         "المتجر" => "store",
         "تلغرام" | "تيليجرام" | "تليجرام" => "telegram",
+        "يوتيوب" => "youtube",
+        "جوجل" | "قوقل" => "google",
+        "جيميل" => "gmail",
+        "فيسبوك" => "facebook",
+        "انستقرام" | "انستجرام" | "انستغرام" => "instagram",
+        "تيك توك" => "tiktok",
+        "نتفلكس" | "نتفليكس" => "netflix",
+        "ويكيبيديا" => "wikipedia",
         _ => return None,
     })
 }
@@ -446,7 +454,7 @@ fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, Stri
     }
 
     let sl = said.to_lowercase();
-    let site = match sl.as_str() {
+    let site = match arabic_app(&plain_arabic(said)).unwrap_or(sl.as_str()) {
         "youtube" => Some("www.youtube.com"),
         "gmail" => Some("mail.google.com"),
         "google" => Some("www.google.com"),
@@ -716,6 +724,7 @@ mod tests {
         for go in ["Wechsle zu Safari", "retourne sur safari", "vuelve a Safari", "ve a safari", "torna su Safari", "volte para o Safari", "вернись в Safari", "Safari'ye geç", "safariye dön", "ارجع إلى Safari"] {
             assert_eq!(instant(go, "", &apps(&["Safari"])).unwrap().0.text, "Safari", "{go}");
         }
+        assert_eq!(instant("اذهب إلى إنستقرام", "", &apps(&[])).unwrap().0.text, "https://www.instagram.com");
         assert_eq!(instant("geh zu YouTube", "", &apps(&[])).unwrap().0.kind, "open_url");
         assert!(["wechsle zu youtube", "geh zum nächsten bild", "vuelve a home"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
         assert_eq!(instant("افتح التقويم", "", &apps(&["التقويم"])).unwrap().0.text, "التقويم");
