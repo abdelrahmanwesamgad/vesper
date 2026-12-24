@@ -281,10 +281,15 @@ fn in_english(command: &str) -> Vec<String> {
             low = rest.trim_matches([' ', ',']).to_owned();
         }
     }
+    // "busca gatos en google": the pattern that says most, with what stands where it has {}
+    let search = words("google").filter_map(|p| p.split_once("{}")).filter_map(|(a, b)| low.strip_prefix(a)?.strip_suffix(b)).filter(|q| !q.trim().is_empty()).min_by_key(|q| q.len());
+    if let Some(search) = search {
+        return vec![format!("google {search}")];
+    }
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
     let sound = |s: &str| crate::texts::plain(&s.replace(' ', "")).replace("tap", "tab").replace("dap", "tab");
     let heard = sound(&low);
-    let whole = said.iter().find(|(of, all)| of.as_str() != "please" && !of.starts_with("open") && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
+    let whole = said.iter().find(|(of, all)| !["please", "google"].contains(&of.as_str()) && !of.starts_with("open") && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
     if let Some(whole) = whole {
         return vec![whole];
     }
@@ -565,7 +570,7 @@ mod tests {
         // every sentence there means a command that both programs know
         let said = said_for();
         assert!(said.len() > 30);
-        for (of, all) in said.iter().filter(|(of, _)| *of != "please" && !of.starts_with("open")) {
+        for (of, all) in said.iter().filter(|(of, _)| !["please", "google"].contains(&of.as_str()) && !of.starts_with("open")) {
             let front = if of.contains("full screen") { "Notepad" } else { "Google Chrome" };
             let wanted = in_words(of, front, &list).unwrap_or_else(|| panic!("{of}")).0;
             for one in all {
@@ -578,6 +583,10 @@ mod tests {
                 assert_eq!((go.kind.as_str(), go.text.as_str()), ("open_place", &of[5..]), "{one}");
             }
         }
+        for one in said["google"].iter().map(|p| p.replace("{}", "xyz")) {
+            assert_eq!(instant(&one, "", &list).unwrap().0.text, "https://www.google.com/search?q=xyz", "{one}");
+        }
+        assert!(["busca en google", "suche bei google nach", "cerca su google"].iter().all(|s| instant(s, "", &list).is_none()));
         for (one, place) in [("Abre la carpeta de descargas", "my downloads folder"), ("İndirilenler klasörünü aç", "my downloads folder"), ("ouvre les réglages du son", "sound settings"), ("افتح التنزيلات", "downloads")] {
             assert_eq!(instant(one, "Notepad", &list).unwrap().0.text, place, "{one}");
         }

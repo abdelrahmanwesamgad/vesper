@@ -1583,10 +1583,16 @@ func inEnglish(_ command: String) -> [String] {
         if low.hasPrefix(please + " ") || low.hasPrefix(please + ",") { low = low.dropFirst(please.count).trimmingCharacters(in: gap) }
         else if low.hasSuffix(" " + please) || low.hasSuffix("," + please) { low = low.dropLast(please.count).trimmingCharacters(in: gap) }
     }
+    // "busca gatos en google": the pattern that says most, with what stands where it has {}
+    let search = (saidFor["google"] ?? []).filter { p in
+        let part = p.components(separatedBy: "{}")
+        return low.count > p.count - 2 && low.hasPrefix(part[0]) && low.hasSuffix(part[1])
+    }.max { $0.count < $1.count }?.components(separatedBy: "{}")
+    if let search { return ["google " + low.dropFirst(search[0].count).dropLast(search[1].count)] }
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
     func sound(_ s: String) -> String { Texts.plain(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
     let heard = sound(low)
-    if let whole = saidFor.first(where: { $0.key != "please" && !$0.key.hasPrefix("open") && $0.value.contains { sound($0) == heard } }) { return [whole.key] }
+    if let whole = saidFor.first(where: { !["please", "google"].contains($0.key) && !$0.key.hasPrefix("open") && $0.value.contains { sound($0) == heard } }) { return [whole.key] }
     return saidFor["open"]?.filter { low.hasPrefix($0 + " ") }.max { $0.count < $1.count }.map { names(String(low.dropFirst($0.count + 1))) }
         ?? low.range(of: " (aç|açın|açar mısın|başlat)$", options: .regularExpression).map { names(String(low[..<$0.lowerBound])) } ?? []
 }
@@ -3011,13 +3017,15 @@ func selftest() {
     let desk = CGRect(x: 0, y: 40, width: 1000, height: 800), box = CGRect(x: 900, y: 700, width: 400, height: 300)
     precondition(windowFrame("right", box, in: desk) == CGRect(x: 500, y: 40, width: 500, height: 800) && desk.contains(windowFrame("bigger", box, in: desk)!) && windowFrame("sideways", box, in: desk) == nil)
     precondition(instant("Put this window on the left half of the screen.")!.0.text == "left" && instant("move the window to the right")!.0.text == "right")
-    for (english, all) in saidFor where english != "please" && !english.hasPrefix("open") {
+    for (english, all) in saidFor where !["please", "google"].contains(english) && !english.hasPrefix("open") {
         let front = english.contains("full screen") ? "TextEdit" : "Safari", wanted = instant(english, front: front)!.0
         for one in all { let does = instant(one, front: front)?.0; precondition(does?.kind == wanted.kind && does?.text == wanted.text, one) }
     }
     for (english, all) in saidFor where english.hasPrefix("open ") {
         for one in all { let does = instant("öffne " + one, front: "TextEdit")?.0; precondition(does?.kind == "open_place" && does?.text == String(english.dropFirst(5)), one) }
     }
+    for p in saidFor["google"]! { precondition(instant(p.replacingOccurrences(of: "{}", with: "xyz"))?.0.text == "https://www.google.com/search?q=xyz", p) }
+    precondition(instant("busca en google") == nil && instant("suche bei google nach") == nil && instant("Suche nach Katzen bei Google, bitte")!.0.text.hasSuffix("=katzen"))
     precondition(instant("İndirilenler klasörünü aç", front: "TextEdit")!.0.text == "my downloads folder" && instant("ouvre les téléchargements", front: "Safari") == nil && instant("افتح التنزيلات", front: "TextEdit")!.0.text == "downloads")
     precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("İleri git", front: "Safari")?.0.text == instant("go forward", front: "Safari")!.0.text && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")
     precondition(saidFor.count > 30 && instant("Kopier das, bitte", front: "TextEdit")!.0.text == "cmd+c" && instant("Öffne Safari", front: "")!.0.text == "Safari")

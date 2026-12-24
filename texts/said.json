@@ -1,10 +1,12 @@
 {
 "en": {
+  "google": ["search google for {}", "search for {} on google", "search {} on google", "look up {} on google"],
   "copy": ["copy this", "copy that"],
   "paste": ["paste this", "paste that", "paste here", "paste it"],
   "go forward": ["forwards", "forward"]
 },
 "de": {
+  "google": ["suche {} bei google", "suche nach {} bei google", "such {} bei google", "such nach {} bei google", "suche bei google nach {}", "suche {} auf google", "suche auf google nach {}"],
   "open my downloads folder": ["downloads ordner", "downloads-ordner", "download-ordner", "download ordner"],
   "open my documents folder": ["dokumente", "dokumente ordner", "dokumente-ordner"],
   "open my desktop folder": ["schreibtisch", "desktop"],
@@ -47,6 +49,7 @@
   "exit full screen": ["vollbild beenden", "vollbild verlassen"]
 },
 "es": {
+  "google": ["busca {} en google", "busca en google {}", "buscar {} en google", "buscar en google {}"],
   "open my downloads folder": ["carpeta descargas", "carpeta de descargas"],
   "open my documents folder": ["documentos", "carpeta documentos", "carpeta de documentos"],
   "open my desktop folder": ["escritorio"],
@@ -89,6 +92,7 @@
   "exit full screen": ["salir de pantalla completa", "sal de pantalla completa"]
 },
 "fr": {
+  "google": ["cherche {} sur google", "recherche {} sur google", "cherche sur google {}", "recherche sur google {}"],
   "open my downloads folder": ["dossier téléchargements", "dossier de téléchargements"],
   "open my documents folder": ["documents", "dossier documents"],
   "open my desktop folder": ["bureau"],
@@ -132,6 +136,7 @@
   "exit full screen": ["quittez le plein écran", "quitte le plein écran", "quitter le plein écran"]
 },
 "it": {
+  "google": ["cerca {} su google", "cerca su google {}"],
   "open my downloads folder": ["cartella download", "cartella dei download"],
   "open my documents folder": ["documenti", "cartella documenti"],
   "open my desktop folder": ["scrivania"],
@@ -174,6 +179,7 @@
   "exit full screen": ["esci da schermo intero"]
 },
 "pt": {
+  "google": ["pesquise {} no google", "pesquisa {} no google", "pesquisar {} no google", "procure {} no google", "busque {} no google", "pesquise no google {}", "procure no google {}"],
   "open my downloads folder": ["pasta downloads", "pasta de downloads"],
   "open my documents folder": ["documentos", "pasta documentos", "pasta de documentos"],
   "open my desktop folder": ["área de trabalho"],
@@ -215,6 +221,7 @@
   "exit full screen": ["sair da tela cheia", "sai da tela cheia"]
 },
 "ru": {
+  "google": ["найди {} в гугле", "найди в гугле {}", "найди {} в google", "найди в google {}", "поищи {} в гугле", "поищи в гугле {}", "поищи {} в google", "поищи в google {}", "загугли {}"],
   "open my downloads folder": ["папку загрузки", "папку загрузок"],
   "open my documents folder": ["документы", "папку документы"],
   "open my desktop folder": ["рабочий стол"],
@@ -258,6 +265,7 @@
   "exit full screen": ["выйди из полноэкранного режима"]
 },
 "tr": {
+  "google": ["google'da {} ara", "{} google'da ara"],
   "open my downloads folder": ["indirilenler klasörü"],
   "open my documents folder": ["belgeler", "belgeler klasörü"],
   "open my desktop folder": ["masaüstü"],
@@ -299,6 +307,7 @@
   "exit full screen": ["tam ekrandan çık"]
 },
 "ar": {
+  "google": ["ابحث عن {} في جوجل", "ابحث في جوجل عن {}", "ابحث عن {} في google", "ابحث في google عن {}", "ابحث عن {} في قوقل", "ابحث في قوقل عن {}"],
   "open my downloads folder": ["مجلد التنزيلات"],
   "open my documents folder": ["المستندات", "مجلد المستندات"],
   "open my desktop folder": ["سطح المكتب"],
