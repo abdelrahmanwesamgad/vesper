@@ -99,7 +99,7 @@ case "$(uname -s)" in
           printf '@echo off\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
           WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); return ;;
         other) WINDOW=$(started charmap); until_ 30 'helper raise "Character Map"'; return ;;
-        settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; return ;;
+        settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; until_ 30 'helper raise "Settings"'; return ;;
       esac
       local then='[void]$f.ShowDialog()' changed=
       [ -z "${2:-}" ] || changed="\$t.add_TextChanged({Set-Content '$(cygpath -w "$2")' 1}); "
@@ -138,7 +138,7 @@ PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com
 AGENTS_LOG=$DATA/agents.log; VESPER_LOG=$DATA/vesper.log; SETTINGS=$DATA/settings.json
 start_app() { "$V" > "$OUT/app.txt" 2>&1 & sleep 3; }
 set_settings() { # <switch> <never ask>
-  mkdir -p "$DATA"; printf '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","%s":%s,"never_ask":%s}' "$SWITCH_KEY" "$1" "$2" > "$SETTINGS"
+  mkdir -p "$DATA"; printf '{"ai":"web","web_address":"http://127.0.0.1:8765/v1","web_model":"fake","in_recordings":true,"%s":%s,"never_ask":%s}' "$SWITCH_KEY" "$1" "$2" > "$SETTINGS"
 }
 settings_now() { "$PY" -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s.get(sys.argv[2]), s.get("never_ask"))' "$SETTINGS" "$SWITCH_KEY"; }
 owner() { helper "$@"; }

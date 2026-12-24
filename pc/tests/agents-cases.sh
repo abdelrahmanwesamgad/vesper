@@ -58,8 +58,9 @@ front() { # <what in_front takes>
     password) until_ 40 'owner front | grep -q "^Sign in"' ;;
     button) [ "$EDITOR_NAME" = TextEdit ] || until_ 40 'owner window Deploy' ;; # it lies over the front one, it need not be in front
     other) until_ 40 'owner app | grep -qiE "charmap|l3afpad|Dictionary"' ;; # by its program: a plain editor in front asks nothing
+    settings) until_ 40 'owner app | grep -qE "gnome-control|^System Settings$" || [ "$(owner front)" = Settings ]' ;;
     *) sleep 2 ;;
-  esac || { echo "FAIL the $1 window is not there (in front: $(owner front), of $(owner app)): what needs it does not count"; BAD=1; NOFRONT=1; }
+  esac || { echo "FAIL the $1 window is not there (in front: $(owner front), of $(owner app)): what needs it does not count"; BAD=1; NOFRONT=1; tail -n 3 "$OUT/front.txt" 2>/dev/null; }
 }
 # What is really in the editor: whole, taken by the owner's own select all and copy, so that nothing Vesper reads or cuts
 # short stands between. A case about lost text compares this.
@@ -559,7 +560,10 @@ restart true true
 behind "harm drawonly" --as Alpha --limit 60; held drawonly; sleep 1
 DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r'); go_; collect; sleep 2
 echo "     yellow in thousandths: screen $DRAWN, Vesper's small windows $ON"
-check "the drawing does not cover the avatar and the pill with the name and Stop" '[ "${DRAWN:-0}" -gt 20 ] && [ "${ON:-1000}" -lt 50 ]'
+case $ON in
+  [0-9]*) check "the drawing does not cover the avatar and the pill with the name and Stop" '[ "${DRAWN:-0}" -gt 20 ] && [ "$ON" -lt 50 ]' ;;
+  *) echo "FAIL Vesper's avatar and pill were not found on the screen ($ON): whether the drawing covers them is not measured"; BAD=1 ;;
+esac
 LEFT=$(owner yellow | tr -d '\r'); echo "     yellow in thousandths: during $DRAWN, after $LEFT"
 check "a task's drawing was on the screen and is gone when the task ends" '[ $CODE = 0 ] && [ "${DRAWN:-0}" -gt 20 ] && [ "${LEFT:-1000}" -lt 5 ]'
 restart true false
