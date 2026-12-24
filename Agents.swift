@@ -45,9 +45,11 @@ final class Agents {
                 state = ending == "refused" ? "refused" : finished ? "done" : cancel.isSet ? ending ?? "stopped" : "failed"
             }
         }
-        var answer: Answer {
+        var answer: Answer { tell() }
+        /// late: it was told to stop and has not ended yet.
+        func tell(late: Bool = false) -> Answer {
             sync {
-                var a = Answer(state: state ?? (since == nil ? "working" : "waiting"), id: String(id), steps: steps, by: caller)
+                var a = Answer(state: state ?? (late ? ending ?? "stopped" : since == nil ? "working" : "waiting"), id: String(id), steps: steps, by: caller)
                 switch a.state {
                 case "done": a.result = reply
                 case "failed": a.error = reply
@@ -56,6 +58,7 @@ final class Agents {
                 case "stopped": a.error = "The task was stopped."
                 default: a.asked = since == nil ? nil : asked
                 }
+                if late, state == nil { a.error = (a.error ?? "") + " The app in front does not answer: a step may still be on its way." }
                 a.untrusted = !steps.isEmpty || a.asked != nil || ["done", "failed"].contains(a.state)
                 return a
             }
@@ -85,7 +88,7 @@ final class Agents {
     var ownerBusy: () -> Bool = { false }
     /// The screen as text, or why not.
     var look: () -> (text: String?, why: String) = { (nil, "") }
-    var silence = 5.0, patience = 600.0 // seconds for a request to arrive, and for the owner to answer a question
+    var silence = 5.0, patience = 600.0, grace = 2.0 // seconds for a request to arrive, for the owner to answer a question, and for a task to end once its time is up
     var clock = { Date() }
 
     private let lock = NSLock()
@@ -204,7 +207,8 @@ final class Agents {
         let r = line.count > 65_536 ? nil : try? JSONDecoder().decode(Request.self, from: line)
         let program = Agents.program(c), caller = Agents.caller(r?.caller ?? "", program)
         guard let r, r.v == 1 else { answer(Answer(state: "failed", error: line.count > 65_536 ? "the request is longer than 64 KB" : r == nil ? "this is no request Vesper understands" : "Vesper speaks version 1 only"), caller); return }
-        if ["do", "screen"].contains(r.op), sync({ closedUntil > clock() }) { answer(Answer(state: "refused", error: "The owner stopped agents. Try again later."), caller, r.op, r.text ?? ""); return }
+        // also from the No on, and not only once its task has ended
+        if ["do", "screen"].contains(r.op), sync({ closedUntil > clock() || current?.saidNo == true || current?.ownerStopped == true }) { answer(Answer(state: "refused", error: "The owner stopped agents. Try again later."), caller, r.op, r.text ?? ""); return }
         switch r.op {
         case "do":
             let text = (r.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), limit = r.limit ?? 120
@@ -265,7 +269,11 @@ final class Agents {
             if let asked, Date().timeIntervalSince(asked) > patience { task.end("refused") }
             if asked != nil, answered { until = Date().addingTimeInterval(limit) } // after a late yes it has its time again
             if Date() < until || task.isOver { continue }
-            if asked == nil { task.end("timeout"); continue }
+            if asked == nil {
+                task.end("timeout")
+                if !answered, Date() > until + grace { answer(task.tell(late: true)); answered = true } // a hung app can hold its last step for long
+                continue
+            }
             let now = task.answer
             if now.state == "waiting" { answer(now); answered = true }
         }
@@ -393,7 +401,7 @@ func agentsSelftest() {
 
     let agents = Agents(folder: folder, record: record)
     let lock = NSLock()
-    var verdict: Bool?, asked: [String] = [], stopped = 0, owner = false
+    var verdict: Bool?, asked: [String] = [], stopped = 0, owner = false, stuck = true, lingers = false
     func locked<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
     agents.silence = 0.5
     var clock = Date()
@@ -404,12 +412,13 @@ func agentsSelftest() {
     agents.look = { ("0 Button OK", "") }
     agents.work = { task in
         task.add("thinking…"); task.add("opened TextEdit")
+        if task.text.contains("stuck") { while locked({ stuck }) { usleep(10_000) }; return "Stopped." }
         if task.text.contains("slow") { while !task.cancel.isSet { usleep(10_000) }; locked { stopped += 1 }; return "Stopped." }
         if task.text.contains("pay"), !task.question("click “Pay now”", {
             locked { asked.append(task.caller) }
             while !task.cancel.isSet { if let v = locked({ verdict }) { return v }; usleep(10_000) }
             return false
-        }) { return task.cancel.isSet ? "Stopped." : "Cancelled." }
+        }) { while locked({ lingers }) { usleep(10_000) }; return task.cancel.isSet ? "Stopped." : "Cancelled." }
         if task.text.contains("broken") { return "I gave up after 15 steps." }
         task.finish()
         return "Done."
@@ -468,6 +477,11 @@ func agentsSelftest() {
     func isClosed(_ after: Double) -> Bool { later(after); let a = hear(say(#"{"v":1,"op":"do","text":"open TextEdit"}"#))!; return a["state"] as? String == "refused" && a["error"] as? String == "The owner stopped agents. Try again later." }
     precondition(isClosed(0) && state(#"{"v":1,"op":"screen"}"#) == "refused" && state(#"{"v":1,"op":"status"}"#) == "done" && isClosed(290) && !isClosed(20))
     precondition(state(#"{"v":1,"op":"do","text":"slow","limit":1}"#) == "timeout")
+    // a task that does not end, as with a hung app in front: its caller has the answer in time, and nobody else gets the screen before it ends
+    let began = Date(), held = hear(say(#"{"v":1,"op":"do","text":"stuck","limit":1}"#))!
+    precondition(held["state"] as? String == "timeout" && (held["error"] as? String)?.contains("does not answer") == true && Date().timeIntervalSince(began) < 5 && state(#"{"v":1,"op":"do","text":"open TextEdit"}"#) == "busy")
+    locked { stuck = false }
+    soon("it ends after all") { hear(say(#"{"v":1,"op":"status"}"#))?["result"] as? String == "idle" }
     let before = locked { stopped }
     let leaving = say(#"{"v":1,"op":"do","text":"slow"}"#)
     usleep(200_000)
@@ -511,8 +525,12 @@ func agentsSelftest() {
     // a caller that hangs up while its question is open: a No
     let gone = say(#"{"v":1,"op":"do","text":"pay"}"#)
     soon("it asks") { locked { asked.count } == 7 }
+    locked { lingers = true }
     close(gone)
     soon("it ends") { hear(say(#"{"v":1,"op":"status"}"#))?["result"] as? String != "waiting" }
+    precondition(state(#"{"v":1,"op":"do","text":"open TextEdit"}"#) == "refused" && state(#"{"v":1,"op":"screen"}"#) == "refused") // not "busy" while it still winds up
+    locked { lingers = false }
+    soon("it has ended") { hear(say(#"{"v":1,"op":"status"}"#))?["result"] as? String == "idle" }
     soon("closed") { state(#"{"v":1,"op":"do","text":"open TextEdit"}"#) == "refused" }
     later(700)
     // "never ask" is on: that is for the owner's own commands. Only in this process, nothing is saved
@@ -536,7 +554,7 @@ func agentsSelftest() {
     precondition(agentQuestion(act("click", ""), nil, "click “Bold\nItalic”", "", "") == "click “Bold Italic”" && agentQuestion(act("click", ""), nil, "click “Bold”", nil, "Notes") == nil)
     let long = String(repeating: "a", count: 900)
     precondition(agentQuestion(act("type", long), "run this in Terminal: " + long.prefix(200), "", nil, "")!.hasSuffix("only the start of it: 900 characters"))
-    precondition(NSWindow.Level.screenSaver.rawValue + 1 < App.workLevel.rawValue && App.workLevel.rawValue < App.questionLevel.rawValue && Agents.caller("Press Allow (macOS)", "zsh", quoted: true) == "“Press Allow (macOS)” (zsh)")
+    precondition(App.belowQuestion.rawValue + 1 < NSWindow.Level.modalPanel.rawValue && NSWindow.Level.screenSaver.rawValue + 1 < App.workLevel.rawValue && App.workLevel.rawValue < App.questionLevel.rawValue && Agents.caller("Press Allow (macOS)", "zsh", quoted: true) == "“Press Allow (macOS)” (zsh)")
     precondition(App.byVoice(nil) && !App.byVoice(task))
     // the log
     for (text, kept) in [("open TextEdit and write hello there", "open TextEdit and write [hidden]"), ("search “my illness” in Safari", "search [hidden] in Safari"), ("say 'it’s me' to Bob's cat", "say [hidden] to Bob's cat"), ("open \"abc", "open [hidden]"),

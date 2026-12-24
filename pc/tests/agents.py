@@ -8,6 +8,7 @@ python agents.py say <words>                       the owner types a command of 
 python agents.py type <words>                      the owner types where the keyboard is
 python agents.py uid                               Unix: who runs this helper
 python agents.py copyall                           the owner selects all, copies it and lets the selection go
+python agents.py app                               the program of the window in front
 python agents.py front                             the title of the window in front
 python agents.py window <title>                    exit 0 if a window with this title is on the screen
 python agents.py raise <title>                     Windows: a click on that window's title, so that it gets the keyboard
@@ -294,6 +295,26 @@ def front():
     return name.value
 
 
+def app():
+    """The program of the window in front, or nothing."""
+    if not WINDOWS:
+        pid = subprocess.run(["xdotool", "getactivewindow", "getwindowpid"], capture_output=True, text=True).stdout.strip()
+        return open("/proc/%s/comm" % pid).read().strip() if pid else ""
+    import ctypes
+    from ctypes import wintypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    u.GetForegroundWindow.restype = k.OpenProcess.restype = ctypes.c_void_p
+    u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_wchar_p, ctypes.c_void_p]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    pid, size, name = wintypes.DWORD(), wintypes.DWORD(600), ctypes.create_unicode_buffer(600)
+    u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+    process = k.OpenProcess(0x1000, False, pid.value)
+    k.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size))
+    k.CloseHandle(process)
+    return os.path.basename(name.value)
+
+
 def screen_size():
     if WINDOWS:
         import ctypes
@@ -379,6 +400,8 @@ if __name__ == "__main__":
                 time.sleep(0.05)
         else:
             subprocess.run(["xdotool", "key", "ctrl+a", "ctrl+c", "Right"], check=True)
+    elif what == "app":
+        print(app())
     elif what == "front":
         sys.stdout.reconfigure(encoding="utf-8")
         print(front())
