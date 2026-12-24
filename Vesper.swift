@@ -504,7 +504,7 @@ func isOurs(_ p: CGPoint) -> Bool {
 }
 
 /// What an action will do, in the app's own words.
-func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> String {
+func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint, agent: Bool = false) -> String {
     switch a.kind {
     case "click":
         guard elements.indices.contains(a.target) else { return "click “?”" }
@@ -514,7 +514,7 @@ func nextStep(_ a: Action, _ elements: [Element], _ corner: CGPoint) -> String {
         let label = labelAt(CGPoint(x: CGFloat(a.x) + corner.x, y: CGFloat(a.y) + corner.y))
         return label.isEmpty ? "click at \(a.x), \(a.y)" : "click “\(label)”"
     case "key": return "press \(a.text)"
-    case "menu": let found = findMenu(a.text); return "choose " + (found.item == nil ? a.text : found.note)
+    case "menu": let found = findMenu(a.text, agent: agent); return "choose " + (found.item == nil ? a.text : found.note)
     case "type": return "type “\(a.text.prefix(200))”"
     default: return "\(a.kind) \(a.text.prefix(200))"
     }
@@ -834,31 +834,35 @@ func webArea(_ pid: pid_t = keyboardPid()) -> AXUIElement? {
     }
     return nil
 }
-/// Which of these menu names is meant: the same name without its dots, else the only one that begins with it.
-func bestMenu(_ name: String, _ titles: [String]) -> Int? {
+/// Which of these menu names is meant: the same name without its dots, else the only one that begins with it. whole: only the same name, and only if there is one of it.
+func bestMenu(_ name: String, _ titles: [String], whole: Bool = false) -> Int? {
     func plain(_ s: String) -> String { oneLine(s).lowercased().replacingOccurrences(of: "[.…“”\"]", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces) }
     let want = plain(name), have = titles.map(plain)
     if want.isEmpty { return nil }
+    if whole { return have.filter { $0 == want }.count == 1 ? have.firstIndex(of: want) : nil }
     let near = have.indices.filter { have[$0].hasPrefix(want) }
     return have.firstIndex(of: want) ?? (near.count == 1 ? near[0] : nil)
 }
 /// An item of the menu bar by its path; note is the path as the app writes it, or what went wrong.
-func findMenu(_ path: String) -> (item: AXUIElement?, note: String) {
+/// For an agent the names in private menus must be whole ones: it is told nothing it did not know.
+func findMenu(_ path: String, agent: Bool = false) -> (item: AXUIElement?, note: String) {
     func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
-    func title(_ e: AXUIElement) -> String { oneLine(attr(e, kAXTitleAttribute) as? String ?? "") }
     guard let bar = attr(AXUIElementCreateApplication(keyboardPid()), kAXMenuBarAttribute) else { return (nil, "this app has no menu bar") }
+    // an item holds a menu, that holds the items
+    return walkMenu(path, children(bar as! AXUIElement), agent: agent, title: { oneLine(attr($0, kAXTitleAttribute) as? String ?? "") }, items: { children($0).flatMap(children) })
+}
+func walkMenu<Item>(_ path: String, _ bar: [Item], agent: Bool, title: (Item) -> String, items: (Item) -> [Item]) -> (item: Item?, note: String) {
     let names = path.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     if names.count < 2 { return (nil, "menu needs a path like “Format > Font”") }
-    var level = children(bar as! AXUIElement), chosen: AXUIElement?, taken: [String] = []
+    var level = bar, chosen: Item?, taken: [String] = []
     for name in names {
-        let titles = level.map(title)
-        guard let i = bestMenu(name, titles) else {
-                        let secret = isPrivate(taken)
+        let titles = level.map(title), secret = isPrivate(taken)
+        guard let i = bestMenu(name, titles, whole: agent && secret) else {
             return (nil, "no “\(name)” in \(taken.isEmpty ? "the menu bar" : taken.joined(separator: " > "))" + (secret ? "" : "; there is: \(titles.filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"))
         }
         chosen = level[i]
         taken.append(titles[i])
-        level = children(level[i]).flatMap(children) // an item holds a menu, that holds the items
+        level = items(level[i])
     }
     return level.isEmpty ? (chosen, taken.joined(separator: " > ")) : (nil, "“\(taken.joined(separator: " > "))” is a menu" + (isPrivate(taken) ? "" : " with: \(level.map(title).filter { !$0.isEmpty }.prefix(40).joined(separator: ", "))"))
 }
@@ -1201,7 +1205,7 @@ func perform(_ a: Action, _ elements: [Element], _ cancel: Cancel = Cancel(), _ 
         return (true, "waited")
     case "window": return changeWindow(a.text, cancel)
     case "menu":
-        let found = findMenu(a.text)
+        let found = findMenu(a.text, agent: bound != nil)
         guard let item = found.item else { return (false, found.note) }
         if let judged = bound?.menu, "choose " + found.note != judged.step || shortcut(item) != judged.key { return (false, "the menu changed, nothing was chosen") }
         if attr(item, kAXEnabledAttribute) as? Bool == false { return (false, "“\(found.note)” is greyed out now") }
@@ -1933,21 +1937,21 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     let web = browserInFront(), until = Date().addingTimeInterval(web ? 1 : 0.6)
                     while (a.kind == "type" && !focus().writing) || (web && !keyboardKnown()), !cancel.isSet, Date() < until { usleep(20_000) }
                 }
-                if agent != nil, a.kind == "menu", case let (item, why) = findMenu(a.text), item == nil { // nothing to judge, nothing to ask about
+                if agent != nil, a.kind == "menu", case let (item, why) = findMenu(a.text, agent: true), item == nil { // nothing to judge, nothing to ask about
                     failed = why
                     history.append("FAILED: " + oneLine(why))
                     return false
                 }
                 let seen = agent == nil ? Front() : Front.now, field = agent == nil ? nil : keyboardField()
                 let at = frontPlace()
-                var step = nextStep(a, elements, area.origin)
+                var step = nextStep(a, elements, area.origin, agent: agent != nil)
                 var risk = stepRisk(a, step, at.app, at.window)
                 if risk == nil, touchesWindow(a), secretsInFront() || (named(at.app, browsers) && secretPage(webPage()?.url, at.window)) { risk = "\(step) in \(at.app)" } // "Copy" copies a password there
                 var bound: Bound?, met = Meets()
                 if let agent {
                     let m = meets(a, elements, area.origin, agent), tied = actsOnWindow(a), keys = ["type", "key", "menu"].contains(a.kind)
                     if m.browser, m.inPage, m.page == nil { log("the keyboard's or the click's part has no page around it: \(trail(keyboardField())); by the app: \(trail(focused()))") }
-                    if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin) }
+                    if a.kind == "type" { a = Action(kind: "type", target: a.target, text: typed(a.text, m), x: a.x, y: a.y); step = nextStep(a, elements, area.origin, agent: true) }
                     if risk == nil, m.browser, !named(at.app, browsers) { risk = stepRisk(a, step, "Safari", at.window) } // the owner's rules do not know this one
                     if risk == nil { risk = agentRisk(a, step, m) }
                     let firsts = [firstUse(a, m), risk == nil ? firstTyping(a, step, m) : nil].compactMap { $0 }.filter { !agent.used.contains($0.key) }
@@ -1955,7 +1959,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                     for what in firsts.map({ $0.question + "\n\n" + inSight(m.place).prefix(200) }) + [agentQuestion(a, risk, step, announced, m.place)].compactMap({ $0 }) {
                         if !confirm(what) { cancelled = true; return false }
                         // the question took the keyboard; what it was about must come back as it was
-                        func same() -> Bool { Front.now == seen && sameField() && unchanged(a, m, meets(a, elements, area.origin, agent)) && nextStep(a, elements, area.origin) == step }
+                        func same() -> Bool { Front.now == seen && sameField() && unchanged(a, m, meets(a, elements, area.origin, agent)) && nextStep(a, elements, area.origin, agent: true) == step }
                         let until = Date().addingTimeInterval(1.5)
                         while tied, !same() {
                             if Date() < until { usleep(20_000); continue }
@@ -1971,7 +1975,7 @@ func run(_ command: String, cancel: Cancel = Cancel(), gate: Gate? = nil, agent:
                 } else if let text = announced { risk = text.isEmpty ? step : "\(text)\n\nNext step: \(step)" }
                 announced = nil
                 if let risk, !confirmed(risk, place) { cancelled = true; return false }
-                if ["type", "key", "menu", "window"].contains(a.kind), keyboardPid() != place || (a.kind == "menu" && nextStep(a, elements, area.origin) != step) {
+                if ["type", "key", "menu", "window"].contains(a.kind), keyboardPid() != place || (a.kind == "menu" && nextStep(a, elements, area.origin, agent: agent != nil) != step) {
                     failed = "another window took the keyboard"
                     history.append("FAILED: \(failed!), nothing was typed or chosen")
                     return false
@@ -3305,6 +3309,17 @@ func selftest() {
     precondition(!ready("http://a.co/x", true, 2.5) && ready("http://a.co/x", true, 4) && ready("http://a.co/x", true, 1, to: "https://www.a.co/x/#top"))
     precondition(!ready(nil, nil, 2.5) && !ready("", true, 2.5) && !ready("about:blank", true, 2.5) && ready(nil, nil, 4))
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
+    // private menus: the owner may name an item by its beginning; an agent only whole, and it is told nothing it did not say
+    struct Menu { var title: String, items: [Menu] = [] }
+    let history = Menu(title: "History", items: ["PRIVATE One", "Same", "Same", "Mail…"].map { Menu(title: $0) } + [Menu(title: "PRIVATE Day", items: [Menu(title: "PRIVATE Page")]), Menu(title: "Known", items: [Menu(title: "PRIVATE Page")])])
+    let menus = [Menu(title: "File", items: [Menu(title: "Open Recent", items: [Menu(title: "PRIVATE.txt")]), Menu(title: "Export as PDF…")]), history]
+    func choose(_ path: String, agent: Bool) -> (item: Menu?, note: String) { walkMenu(path, menus, agent: agent, title: \.title, items: \.items) }
+    for (path, note) in [("History > PRIVATE O", "History > PRIVATE One"), ("File > Open Rec > PRIVATE", "File > Open Recent > PRIVATE.txt"), ("History > PRIVATE D > PRIVATE", "History > PRIVATE Day > PRIVATE Page"), ("History > Same", "History > Same")] { precondition(choose(path, agent: false).item != nil && choose(path, agent: false).note == note, path) }
+    for (path, parent) in [("History > P", "History"), ("History > Same", "History"), ("History > None", "History"), ("File > Open Rec > P", "File > Open Recent"), ("Hist > Known > P", "History > Known")] {
+        let (item, note) = choose(path, agent: true)
+        precondition(item == nil && note == "no “\(path.components(separatedBy: " > ").last!)” in \(parent)", note)
+    }
+    precondition(!choose("History > Known", agent: true).note.contains("PRIVATE") && choose("Hist > mail", agent: true).item?.title == "Mail…" && choose("History > PRIVATE One", agent: true).item != nil && choose("File > Exp", agent: true).item?.title == "Export as PDF…")
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(["chrome://password-manager/passwords", "edge://wallet/passwords", "about:logins", "about:preferences#privacy", "https://my.1password.com/vaults", "https://passwords.google.com/"].allSatisfy(passwordPage) && !["https://example.com/login", "https://not1password.com", "chrome://settings/appearance", "about:blank", ""].contains(where: passwordPage))
     precondition(secretPage(nil, "Google Passwortmanager") && secretPage("", "مدير كلمات المرور") && !secretPage("https://example.com", "Password") && secretPage(nil, "Settings - Profile 1") && !secretPage(nil, "How settings work"))

@@ -428,7 +428,7 @@ func meets(_ a: Action, _ elements: [Element], _ corner: CGPoint, _ task: Agents
     m.menuOpen = isMenuOpen()
     m.focus = focus()
     m.ownCopy = task.copied == NSPasteboard.general.changeCount
-    if a.kind == "menu" { m.item = findMenu(a.text).item.flatMap(shortcut) }
+    if a.kind == "menu" { m.item = findMenu(a.text, agent: true).item.flatMap(shortcut) }
     if m.browser { m.page = webPage(m.pid).flatMap { $0.url.isEmpty || $0.url.hasPrefix(vivaldi) ? nil : siteAddress($0.url) } }
     if let e {
         let up = upwards(e)
@@ -654,7 +654,7 @@ func staysHere(_ link: String, _ m: Meets) -> Bool {
 
 /// Whether a step puts what is selected into the clipboard.
 func copies(_ a: Action) -> Bool {
-    let key = a.kind == "key" ? a.text : a.kind == "menu" ? findMenu(a.text).item.flatMap(shortcut) : nil
+    let key = a.kind == "key" ? a.text : a.kind == "menu" ? findMenu(a.text, agent: true).item.flatMap(shortcut) : nil
     return key.flatMap(wholeKey).map { $0.1 == .maskCommand && [7, 8].contains($0.0) } ?? false
 }
 /// The question of the first step in an app that is neither known as harmless nor one where every step asks.
