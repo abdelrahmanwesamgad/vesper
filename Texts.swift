@@ -95,6 +95,7 @@ func answerIn(_ text: String) -> Bool? {
 }
 
 func textsSelftest() {
+    precondition(answerIn("No, thanks.") == false && answerIn("Don’t do it!") == false)
     precondition(answerIn("No!") == false && answerIn("Vesper, stop.") == false && answerIn("yesterday") == nil && answerIn("no problem, yes") == nil && answerIn("") == nil)
     precondition(Texts.languages.allSatisfy { Set(Texts.said("#yes", $0.0)).isDisjoint(with: Texts.said("#no", $0.0) + Texts.said("#no", "en") + Texts.said("#no", "ar")) })
     for (language, said) in [("de", "Stopp!"), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("nl", "Hou op!"), ("pl", "Przestań!"), ("uk", "Зупинись"), ("de", "stop"), ("en", "Cancel"), ("de", "إلغاء")] { precondition(isStop(said, language), said) }

@@ -164,7 +164,7 @@
  "Version": "Version",
  "own build": "own build",
  "#yes": "yes|yeah|yep|allow|go ahead",
- "#no": "no|cancel|stop",
+ "#no": "no|cancel|stop|nope|nah|no no|no thanks|no thank you|don't|do not|don't do it|don't do that|never mind|rather not",
  "#stop": "stop|cancel",
  "#polite": "ok|okay|alright|great|cool|thanks|thank you|and",
  "#bye": "bye|bye bye|goodbye|see you|see you later|see you soon|see you tomorrow|talk to you later|stop listening",

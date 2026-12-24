@@ -164,7 +164,7 @@
  "Version": "Sürüm",
  "own build": "kendi derlemeniz",
  "#yes": "evet|izin ver|onaylıyorum|onayla|devam et",
- "#no": "hayır|iptal|iptal et|dur|vazgeç|yeter",
+ "#no": "hayır|iptal|iptal et|dur|vazgeç|yeter|hayır hayır|hayır teşekkürler|yapma|bunu yapma|istemiyorum|boş ver",
  "#stop": "dur|durdur|yeter|iptal|iptal et|vazgeç|bırak",
  "#polite": "tamam|peki|harika|süper|teşekkürler|teşekkür ederim|sağ ol|ve",
  "#bye": "hoşça kal|görüşürüz|güle güle|bay bay|sonra görüşürüz|yarın görüşürüz|kendine iyi bak|dinlemeyi bırak",

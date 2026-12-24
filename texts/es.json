@@ -164,7 +164,7 @@
  "Version": "Versión",
  "own build": "compilación propia",
  "#yes": "sí|si|sì|sí claro|permitir|permítelo|hazlo",
- "#no": "no|cancelar|cancela|para|detente|déjalo",
+ "#no": "no|cancelar|cancela|para|detente|déjalo|no no|no gracias|mejor no|no lo hagas|alto",
  "#stop": "para|para ya|detente|alto|cancelar|cancela|déjalo|basta",
  "#polite": "ok|okey|vale|bueno|genial|perfecto|gracias|muchas gracias|y",
  "#bye": "adiós|chao|hasta luego|hasta pronto|hasta mañana|hasta la vista|nos vemos|deja de escuchar",

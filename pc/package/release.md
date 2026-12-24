@@ -6,6 +6,7 @@
 
 **New in 0.4.11**
 - Four more spellings that speech recognition gives for Dutch, Polish and Ukrainian commands, and a pause in the middle of a command ("search - on Google …") no longer hides it.
+- More ways to say no to a question, in all twelve languages: "no thanks", "nope", "rather not", "don't do it".
 
 **New in 0.4.10**
 - Vesper asks before many more buttons, in all twelve languages: "Call", "Accept", "Sign", "Start free trial", "Upgrade", "Invite", "Block", "Leave group", "Close account", "Book now", and order buttons in French, Spanish, Italian, Turkish and Arabic that it did not know.

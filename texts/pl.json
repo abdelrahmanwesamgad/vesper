@@ -164,7 +164,7 @@
  "Version": "Wersja",
  "own build": "własna kompilacja",
  "#yes": "tak|zgoda|zezwól|zezwalam|pozwalam|potwierdzam|zrób to|możesz",
- "#no": "nie|anuluj|anului|stop|przestań|nie rób tego|nie zezwalaj|nie pozwalam|zostaw to",
+ "#no": "nie|anuluj|anului|stop|przestań|nie rób tego|nie zezwalaj|nie pozwalam|zostaw to|nie nie|nie dziękuję|lepiej nie|nie rób",
  "#stop": "stop|stój|przestań|anuluj|przerwij|zatrzymaj|zatrzymaj się|dość",
  "#polite": "ok|okej|dobra|dobrze|super|świetnie|dzięki|dziękuję|dziękuję bardzo|i",
  "#bye": "pa|pa pa|do widzenia|na razie|do zobaczenia|do usłyszenia|do jutra|przestań słuchać",

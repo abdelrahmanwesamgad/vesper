@@ -2241,6 +2241,7 @@ mod tests {
         }
         assert!(has(&did(&mut b), "learned hey besper,hey vester"));
         assert_eq!(answer_in("Vesper, stop"), Some(false));
+        assert_eq!((answer_in("No, thanks."), answer_in("Don’t do it!"), answer_in("no problem, yes")), (Some(false), Some(false), None));
         assert_eq!((answer_in("ja"), answer_in("evet"), answer_in("Allow.")), (None, None, Some(true)), "the ear hears English here");
         assert!(drawing_says_it("تم.", true) && !drawing_says_it("Done.", false));
         assert_eq!(names_in(["Amelia, see you, 12:45", "Send", "12:45", "a long line of text that is no name", "Amelia", "Secret | password field"].into_iter()), ["Amelia", "Send"]);

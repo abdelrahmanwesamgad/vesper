@@ -164,7 +164,7 @@
  "Version": "Version",
  "own build": "compilation personnelle",
  "#yes": "oui|ouais|autoriser|autorise|vas y|allez y",
- "#no": "non|annuler|annule|arrête|stop|laisse tomber",
+ "#no": "non|annuler|annule|arrête|stop|laisse tomber|non non|non merci|surtout pas|ne fais pas ça|ne le fais pas",
  "#stop": "arrête|arrêtez|arrêter|arrête toi|arrêtez vous|annule|annulez|annuler|laisse tomber|ça suffit",
  "#polite": "ok|okay|d'accord|très bien|super|génial|cool|merci|merci beaucoup|et",
  "#bye": "au revoir|bye|à plus|à plus tard|à bientôt|à demain|bonne journée|bonne soirée|arrête d'écouter|arrêtez d'écouter",
