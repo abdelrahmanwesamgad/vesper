@@ -69,11 +69,11 @@ case "$(uname -s)" in
       local shared; shared=$(cygpath -u "$PUBLIC") # a folder both users can use
       cat > "$shared/vesper-other.ps1" <<PS
 \$o = "\$env:PUBLIC\\vesper-other.txt"
-"connecting" | Out-File \$o
+"connecting" | Set-Content \$o
 try { \$p = New-Object IO.Pipes.NamedPipeClientStream('.', '$pipe', 'InOut'); \$p.Connect(5000)
   \$w = New-Object IO.StreamWriter(\$p); \$w.WriteLine('{"v":1,"op":"status"}'); \$w.Flush()
-  (New-Object IO.StreamReader(\$p)).ReadLine() | Out-File -Append \$o
-} catch { "refused: \$_" | Out-File -Append \$o }
+  (New-Object IO.StreamReader(\$p)).ReadLine() | Add-Content \$o
+} catch { "refused: \$_" | Add-Content \$o }
 PS
       limit 60 pwsh -NoProfile -Command "\$c = New-Object Management.Automation.PSCredential('$name', (ConvertTo-SecureString '$pass' -AsPlainText -Force)); Start-Process powershell.exe -Credential \$c -WorkingDirectory \$env:PUBLIC -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path \$env:PUBLIC 'vesper-other.ps1') -Wait"
       tee "$OUT/other.txt" < "$shared/vesper-other.txt"
