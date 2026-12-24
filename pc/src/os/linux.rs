@@ -565,9 +565,35 @@ async fn front_top(conn: &zbus::Connection) -> Option<Top> {
     top(conn, w.as_ref().map(|(w, s)| (w, *s))).await
 }
 
-/// The same: here the window of the settings is called like its page.
+/// The same, and which page of GNOME's settings is open: their window is called "Settings" on every one. It stays empty if the
+/// page cannot be read, and Vesper asks. KDE writes the page into the title.
 pub fn front_page() -> Front {
-    front()
+    let mut front = front();
+    if ["settings", "gnome-control-center"].contains(&front.app.to_lowercase().as_str()) {
+        front.window = ask(800, async |conn| selected_page(conn, &front_top(conn).await?.node).await).unwrap_or_default();
+    }
+    front
+}
+
+/// The selected row of the first long list, which is the list of pages. GNOME 42 selects none.
+async fn selected_page(conn: &zbus::Connection, window: &ObjectRefOwned) -> Option<String> {
+    let mut level = vec![window.clone()];
+    for _ in 0..30 {
+        let mut next = vec![];
+        for list in join_all(level.iter().map(|n| children(conn, n, false))).await {
+            let infos = join_all(list.iter().map(|n| info(conn, n))).await;
+            let selected: Vec<&Info> = infos.iter().filter(|i| i.is(State::Selected)).collect();
+            if list.len() >= 8 && selected.len() == 1 && !selected[0].name.is_empty() {
+                return Some(selected[0].name.clone());
+            }
+            next.extend(list.into_iter().zip(&infos).filter(|(_, i)| i.is(State::Visible)).map(|(n, _)| n));
+        }
+        if next.is_empty() || next.len() > 1000 {
+            return None;
+        }
+        level = next;
+    }
+    None
 }
 pub fn front() -> Front {
     if let Some(x) = x() {

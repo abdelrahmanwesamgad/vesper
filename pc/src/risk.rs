@@ -143,9 +143,8 @@ const PLAIN_SETTINGS_ABROAD: &[&str] = &[
 ];
 
 /// Settings pages that cannot grant permissions, change accounts/security, reset or install updates.
+/// Not "Settings": GNOME calls the window so on every page, the one with the users too.
 const PLAIN_SETTINGS: &[&str] = &[
-    "settings",
-    "system settings",
     "appearance",
     "display",
     "displays",
@@ -1004,6 +1003,7 @@ mod tests {
         for page in ["Datenschutz > Bildschirm", "Конфиденциальность > Звук", "System > Wiederherstellung", "Privacy > General", "Konten > System", "System > ", "System", "Система"] {
             assert!(guards_privacy("Settings", page), "{page}");
         }
+        assert!(guards_privacy("Settings", "Settings") && guards_privacy("System Settings", "System Settings"));
         assert!(guards_privacy("Settings", "Einstellungen"));
         assert!(is_risky_place(&Front { app: "File Explorer".into(), window: "Ausführen".into(), ..Default::default() }));
         assert!(guards_privacy("Settings", "Privacy & Security"));

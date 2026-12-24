@@ -187,3 +187,28 @@ fn scrolls_and_takes_a_screenshot() {
     sleep(ms(800));
     assert!(shot("scroll-after.jpg") != before, "nothing moved");
 }
+
+/// GNOME 42 (Ubuntu 22.04) does not say which page is open, so there every page asks.
+#[test]
+#[ignore]
+fn the_settings_tell_their_page() {
+    start().unwrap();
+    let open = || crate::risk::guards_privacy(&front().app, ""); // "Settings", or "Gnome-control-center" on another desktop
+    let guarded = |name: &str| {
+        let mut settings = std::process::Command::new("gnome-control-center").arg(name).env("XDG_CURRENT_DESKTOP", "GNOME").spawn().unwrap();
+        assert!(wait_until(15_000, open), "{name}: {:?}", front());
+        wait_until(4000, || !front_page().window.is_empty());
+        let began = Instant::now();
+        let page = front_page();
+        println!("{name}: {page:?} in {:?}", began.elapsed());
+        settings.kill().unwrap();
+        settings.wait().unwrap();
+        assert!(wait_until(5000, || !open()));
+        (crate::risk::guards_privacy(&page.app, &page.window), page.window)
+    };
+    for name in ["system", "privacy", "online-accounts"] {
+        assert!(guarded(name).0, "{name}");
+    }
+    let (asks, page) = guarded("display");
+    assert!(page.is_empty() || !asks, "{page}");
+}
