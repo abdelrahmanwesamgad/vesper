@@ -211,6 +211,8 @@ private func isMenuOpen() -> Bool {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return windows.contains { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
 }
+/// Seconds until a menu is in the list of windows after the step that opens it. shortcut: a guess, change it to what `owner menutime` measures on GitHub.
+let menuTime = 0.5
 /// Whether a menu is open. Before `until` a no is only believed when it is said again after that.
 func menuShows(until: Date, _ look: () -> Bool) -> Bool {
     while true {
@@ -373,7 +375,7 @@ extension Agents.Task {
         let before = changes ? field.flatMap(reading) : nil, places = opensNew(key) ? Places() : nil
         var wrote = ""
         let r = work { wrote.append($0) }
-        if mayOpenMenu(a, m) { menuUntil = Date().addingTimeInterval(0.5) } // shortcut: not measured, change it when somebody has
+        if mayOpenMenu(a, m) { menuUntil = Date().addingTimeInterval(menuTime) }
         justTyped = a.kind == "type" && !wrote.isEmpty ? wrote : nil
         made = r.ok && key?.0 == 45 && opensNew(key) ? field.map { [$0] } : nil // no field known before: no telling whether the next one is new
         if !["scroll", "window"].contains(a.kind) { selecting = key.map { selects($0) || (selecting && keepsSelection($0)) } ?? false }
