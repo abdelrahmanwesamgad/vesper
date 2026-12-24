@@ -9,6 +9,9 @@ if [ "${OS:-}" = Windows_NT ]; then
   rm -f setup.log # everything in this folder gets published
   "$APP/Vesper.exe" version | grep vesper
   [ -f "$APPDATA/Microsoft/Windows/Start Menu/Programs/Vesper.lnk" ]
+  "$APP/vesper.com" version | grep vesper # the one for terminals: it waits, and passes on output and exit code
+  code=0; "$APP/vesper.com" do || code=$?
+  [ "$code" = 2 ]
   "$APP/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
   for _ in $(seq 30); do [ -e "$APP/Vesper.exe" ] || break; sleep 1; done
   [ ! -e "$APP/Vesper.exe" ]

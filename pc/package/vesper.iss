@@ -31,6 +31,8 @@ Name: "ar"; MessagesFile: "compiler:Languages\Arabic.isl"
 
 [Files]
 Source: "target\release\vesper.exe"; DestDir: "{app}"; DestName: "Vesper.exe"; Flags: ignoreversion
+; `vesper` in cmd and PowerShell: a .com is found before an .exe of the same name
+Source: "target\release\vesper-console.exe"; DestDir: "{app}"; DestName: "vesper.com"; Flags: ignoreversion
 Source: "{#Out}\LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
