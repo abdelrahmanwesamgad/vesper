@@ -7,6 +7,21 @@ V=/Applications/Vesper.app/Contents/MacOS/Vesper; OUT=${1:-$RUNNER_TEMP/agents};
 PY=python3; EDITOR_NAME=TextEdit; HELP=$PWD/../pc/tests/agents.py; AI_PY=$PWD/../pc/tests/fake_ai.py
 for app in /Applications/Safari.app /System/Applications/Dictionary.app; do [ -d $app ] || { echo "FAIL $app is not on this Mac"; exit 1; }; done
 DATA="$HOME/Library/Application Support/Vesper"; AGENTS_LOG=$HOME/Library/Logs/agents.log
+PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com
+public_address() { # Safari takes the system's web proxy
+  echo "$PUB_IP $PUB_HOST" | sudo -n tee -a /etc/hosts >/dev/null || return 1
+  local device; device=$(route -n get default | awk '/interface:/{print $2}')
+  SERVICE=$(networksetup -listnetworkserviceorder | grep -B1 "Device: $device)" | head -n 1 | sed 's/^([^)]*) //')
+  BYPASS=$(networksetup -getproxybypassdomains "$SERVICE") || return 1
+  case $BYPASS in *"aren't any"*) BYPASS=Empty ;; esac
+  sudo -n networksetup -setwebproxy "$SERVICE" 127.0.0.1 $PORT && sudo -n networksetup -setproxybypassdomains "$SERVICE" 127.0.0.1 localhost && resolves
+}
+public_gone() {
+  [ -n "${BYPASS:-}" ] || return 0
+  sudo -n networksetup -setwebproxystate "$SERVICE" off
+  set -f; sudo -n networksetup -setproxybypassdomains "$SERVICE" $BYPASS; set +f
+}
+open_menu() { owner menu; }
 OWNER=$RUNNER_TEMP/owner; swiftc -swift-version 5 owner.swift -o "$OWNER" || exit 1
 owner() { limit 30 "$OWNER" "$@"; }
 set_settings() { # <switch> <never ask>
@@ -23,7 +38,7 @@ native() { echo "$1"; }
 clipboard_line() { printf '%s\n' "${1:-echo from the clipboard}" | pbcopy; }
 in_front() {
   case $1 in
-    browser) open -a Safari "http://127.0.0.1:$PORT/page"; APP=Safari; return ;;
+    browser) open -a Safari "$2"; APP=Safari; return ;;
     button) "$OWNER" button "$2" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
     terminal) # reads one line as it comes, so that a pasted line break enters it
       printf '#!/bin/sh\nIFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.command"; chmod +x "$OUT/read.command"
