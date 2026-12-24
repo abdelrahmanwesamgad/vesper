@@ -1966,7 +1966,7 @@ fn current_name(e: &IUIAutomationElement) -> String {
     menu_title(&unsafe { e.CurrentName() }.map(|s| s.display().to_string()).unwrap_or_default())
 }
 /// The items that a menu item shows once it is open.
-fn under(uia: &IUIAutomation, window: isize, item: &IUIAutomationElement, items: &IUIAutomationCondition) -> Vec<IUIAutomationElement> {
+fn opened_items(uia: &IUIAutomation, window: isize, item: &IUIAutomationElement, items: &IUIAutomationCondition) -> Vec<IUIAutomationElement> {
     let mut found = vec![];
     wait(400, || {
         found = all_of(item, TreeScope_Descendants, items);
@@ -2022,13 +2022,13 @@ fn drawn_menu(uia: &IUIAutomation, window: isize, names: &[String], opened: &mut
                     activate(&item);
                 }
             }
-            level = under(uia, window, &item, &items);
+            level = opened_items(uia, window, &item, &items);
             continue;
         }
         if let Some(p) = submenu {
             let _ = unsafe { p.Expand() };
             opened.push(p);
-            return Err(is_menu(&taken, &under(uia, window, &item, &items).iter().map(current_name).collect::<Vec<_>>()));
+            return Err(is_menu(&taken, &opened_items(uia, window, &item, &items).iter().map(current_name).collect::<Vec<_>>()));
         }
         return match activate(&item) {
             Some(Ok(())) => Ok(format!("chose {path}")),
