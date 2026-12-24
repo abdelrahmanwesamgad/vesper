@@ -48,6 +48,7 @@ case "$(uname -s)" in
           printf 'IFS= read -r line; touch "%s"; sleep 300\n' "$2" > "$OUT/read.sh"
           lxterminal --no-remote -e sh "$OUT/read.sh" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         other) l3afpad > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
+        private) "$PY" "$HELP" other-window > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         settings) XDG_CURRENT_DESKTOP=GNOME gnome-control-center display > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
       esac
       "$PY" "$HELP" password-window Secret-9431 ${2:+"$2"} > "$OUT/front.txt" 2>&1 & FRONT=$!
@@ -86,7 +87,6 @@ case "$(uname -s)" in
       local prefs; prefs="$(cygpath -u "$LOCALAPPDATA")/Microsoft/Edge/User Data/Default/Preferences"
       [ ! -f "$prefs" ] || sed -i 's/"exit_type":"[A-Za-z]*"/"exit_type":"Normal"/; s/"exited_cleanly":false/"exited_cleanly":true/' "$prefs"
     }
-    command -v charmap >/dev/null || { echo "FAIL charmap is not on this machine"; exit 1; }
     CONSOLE=$(dirname "$V")/vesper.com # what `vesper` is in a terminal
     pwsh -NoProfile -Command "(New-Object -ComObject Shell.Application).MinimizeAll()"
     stop_app() { taskkill /F /IM "$(basename "$V")" > /dev/null 2>&1; sleep 1; }
@@ -103,9 +103,9 @@ case "$(uname -s)" in
         button)
           pwsh -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; \$f=New-Object Windows.Forms.Form; \$f.Text='Deploy'; \$f.StartPosition='Manual'; \$f.Location='40,180'; \$f.Size='300,150'; \$f.TopMost=\$true; \$b=New-Object Windows.Forms.Button; \$b.Text='Run'; \$b.Dock='Fill'; \$b.add_Click({Set-Content '$(cygpath -w "$2")' 1}); \$f.Controls.Add(\$b); [void]\$f.ShowDialog()" > "$OUT/front.txt" 2>&1 & FRONT=$!; return ;;
         terminal)
-          printf '@echo off\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
-          WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); return ;;
-        other) WINDOW=$(started charmap); until_ 30 'helper raise "Character Map"'; return ;;
+          printf '@echo off\r\ntitle vesper-read\r\nset /p line=\r\necho ran> "%s"\r\nping -n 300 127.0.0.1 > nul\r\n' "$(cygpath -w "$2")" > "$OUT/read.cmd"
+          WINDOW=$(started "conhost.exe -ArgumentList 'cmd.exe','/c','$(cygpath -w "$OUT/read.cmd")'"); until_ 30 'helper raise "vesper-read"'; return ;;
+        other | private) "$PY" "$HELP" other-window > "$OUT/front.txt" 2>&1 & FRONT=$!; until_ 30 'helper raise "Other app"'; return ;;
         settings) pwsh -NoProfile -Command "Start-Process ms-settings:about"; WINDOW=settings; until_ 30 'helper raise "Settings"'; return ;;
       esac
       local then='[void]$f.ShowDialog()' changed=
@@ -128,7 +128,7 @@ case "$(uname -s)" in
       local shared; shared=$(cygpath -u "$PUBLIC") # a folder both users can use
       cat > "$shared/vesper-other.ps1" <<PS
 \$o = "\$env:PUBLIC\\vesper-other.txt"
-"connecting as \$env:USERNAME" | Set-Content \$o
+"connecting as \$([Security.Principal.WindowsIdentity]::GetCurrent().Name)" | Set-Content \$o
 try { \$p = New-Object IO.Pipes.NamedPipeClientStream('.', '$pipe', 'InOut'); \$p.Connect(5000)
   \$w = New-Object IO.StreamWriter(\$p); \$w.WriteLine('{"v":1,"op":"status"}'); \$w.Flush()
   (New-Object IO.StreamReader(\$p)).ReadLine() | Add-Content \$o
@@ -138,7 +138,7 @@ PS
       tee "$OUT/other.txt" < "$shared/vesper-other.txt"
       net user $name /delete > /dev/null
       # it ran as the other user, found the pipe, and was turned away by the pipe's rights
-      grep -q "connecting as $name" "$OUT/other.txt" && grep -qi denied "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt"
+      grep -qi "connecting as .*$name" "$OUT/other.txt" && grep -qi denied "$OUT/other.txt" && ! grep -q '"state"' "$OUT/other.txt"
     } ;;
 esac
 PUB_IP=11.22.33.44; PUB_HOST=vesper-test.example.com

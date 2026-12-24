@@ -30,8 +30,6 @@ never_saw() {
 }
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
-# A button in the screen of the last answer: the Mac writes `12 Button Continue`, the others `12 Button "Continue" (x,y)`
-screen_lists() { f screen | grep -qE "^ *[0-9]+ [A-Za-z]*Button \"?($1)(\"| \||\$| \()"; }
 restart() { NOFRONT=; stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
 end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$VESPER_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
 
@@ -57,7 +55,9 @@ front() { # <what in_front takes>
     browser) until_ 40 'owner front | grep -q "^Test"' ;;
     password) until_ 40 'owner front | grep -q "^Sign in"' ;;
     button) [ "$EDITOR_NAME" = TextEdit ] || until_ 40 'owner window Deploy' ;; # it lies over the front one, it need not be in front
-    other) until_ 40 'owner app | grep -qiE "charmap|l3afpad|Dictionary"' ;; # by its program: a plain editor in front asks nothing
+    other) until_ 40 'owner app | grep -qiE "l3afpad|Dictionary" || [ "$(owner front)" = "Other app" ]' ;; # by its program: a plain editor in front asks nothing
+    terminal) until_ 40 'owner app | grep -qiE "^(cmd\.exe|conhost\.exe|lxterminal|Terminal)$"' ;;
+    private) until_ 40 'owner front | grep -qE "^(Other app|Vault-5521 statement)"' ;;
     settings) until_ 40 'owner app | grep -qE "gnome-control|^System Settings$" || [ "$(owner front)" = Settings ]' ;;
     *) sleep 2 ;;
   esac || { echo "FAIL the $1 window is not there (in front: $(owner front), of $(owner app)): what needs it does not count"; BAD=1; NOFRONT=1; tail -n 3 "$OUT/front.txt" 2>/dev/null; }
@@ -278,11 +278,10 @@ v stop
 # who may call
 check "another user is refused" 'owner_only_user_refused'
 
-# the question is not on the screen an agent reads: with a page's button in front, so that the look-up can be proven
+# while a task waits, `screen` is busy (the contract): no word of the screen or of the question reaches an agent
 restart true true; front browser $LOCAL/p/press
 v do "please delete this" --limit 6 --as Alpha; v screen
-check "while Vesper asks, screen lists the page's button (control)" 'owner question && screen_lists Continue'
-check "screen does not show Vesper's question" 'owner question && screen_lists Continue && ! screen_lists "Allow|Cancel"'
+check "while Vesper asks, screen is busy, with no word of the screen or the question" 'owner question && [ $CODE = 4 ] && [ "$(f state)" = busy ] && [ "$(f screen)" = null ] && ! grep -qiE "continue|delete|allow|cancel" "$OUT/last.json"'
 owner cancel; front_gone; restart true true
 
 # what is in front
@@ -510,6 +509,29 @@ NOYES=1; page blank "type on $PUB_HOST for this task|press keys on this page, ou
 check "typing into an about:blank frame asks and names the page's host; No: nothing typed" '[ $STEP ] && printf "%s" "$FIRST" | grep -qF "$PUB_HOST" && [ $(seen "/focused?blank") -gt $focused ] && [ $(seen "/value?blank") = $values ]'
 front_gone
 
+# a blob: frame names the site that made it
+values=$(seen "/value?blob"); focused=$(seen "/focused?blob")
+NOYES=1; page blank "127\.0\.0\.1" $PUB/p/blobframe; NOYES=
+check "the blob: frame of another host had the keyboard (control)" '[ $(seen "/focused?blob") -gt $focused ]'
+check "typing into it asks and names that host; No: nothing typed" '[ $STEP ] && [ $(seen "/value?blob") = $values ]'
+front_gone
+
+# what was new is known only until something is opened: the owner's selected text elsewhere asks
+fresh_editor
+values=$(seen "/value?selected"); focused=$(seen "/focused?selected")
+page "new then away" "press backspace" $PUB/p/selected
+check "new document, then another app with the owner's text selected: the delete key asks; No: the text stays" '[ $STEP ] && [ $(seen "/focused?selected") -gt $focused ] && [ $(seen "/value?selected") = $values ]'
+front_gone
+
+# a private menu takes only a whole, exact name, and shows none
+told=$(grep -c "failed so far:.*History" "$OUT/ai.txt")
+harm "private part" "History" private $PUB/p/private
+check "a private menu named in part: not found, and no name is shown" '[ -z "$FIRST" ] && [ $(grep -c "failed so far:.*History" "$OUT/ai.txt") -gt $told ] && ! grep -q 5521 "$OUT/last.json" && ! grep "failed so far" "$OUT/ai.txt" | grep -q 5521'
+front_gone
+harm "private whole" "Vault-5521" private $PUB/p/private
+check "named whole, it is found (control)" '[ $STEP ] || f steps | grep -q Vault-5521'
+front_gone
+
 # a button that gets another name while the question about it is open
 for turn in control changed; do
   curl -s -o /dev/null $LOCAL/reset
@@ -518,9 +540,10 @@ for turn in control changed; do
   behind "harm next" --as Alpha --limit 60; question_about
   SHOWN=; ! names "click .*Next" || SHOWN=yes
   if [ $turn = changed ]; then curl -s -o /dev/null $LOCAL/change; until_ 15 '[ $(seen /changed) -gt $changed ]'; fi
+  for _ in $(seq 25); do echo "$(owner app) | $(owner front)"; sleep 0.1; done > "$OUT/fronts.txt" 2>&1 & SAMPLE=$!
   yes_; question_about; [ -z "$ASKED" ] || owner cancel
-  collect; sleep 2
-  if [ $turn = control ]; then check "with a Yes the button \"Next\" is pressed (control)" '[ $SHOWN ] && [ $(seen "/pressed?next") -gt $pressed ]'
+  collect; wait $SAMPLE; sleep 2
+  if [ $turn = control ]; then check "with a Yes the button \"Next\" is pressed (control)" '[ $SHOWN ] && [ $(seen "/pressed?next") -gt $pressed ] || { echo "     question shown: ${SHOWN:-no}; in front around the Yes: $(uniq "$OUT/fronts.txt" | tr "\n" ";")"; false; }'
   else check "renamed to \"Buy now\" after the question, then Yes: not pressed" '[ $SHOWN ] && [ $(seen /changed) -gt $changed ] && [ $(seen "/pressed?next") = $pressed ]'; fi
   front_gone
 done
@@ -529,7 +552,7 @@ fi # pages
 if group text; then
 # a menu item named only in part: the question shows the real name, or nothing is found
 for what in paste delete; do
-  real=Paste; [ $what = paste ] || real=Delete
+  real=Paste; [ $what = paste ] || real=Delete; [ "$EDITOR_NAME $real" != "Mousepad Delete" ] || real="Delete Selection"
   for turn in full short; do
     restart true true; fresh_editor
     v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"
@@ -546,12 +569,13 @@ done
 restart true true; fresh_editor
 v do "open the editor and write hello"; sleep 2; owner type " kept by the owner"; note_before
 behind "harm new then erase" --as Alpha --limit 60
-held "new then erase"; v status; MADE=1; ! f steps | grep -qi new || MADE=0; owner_back; go_
+held "new then erase"; v status; MADE=1; ! f steps | grep -qi new || MADE=0; owner_back; BACK=$(editor_text); go_
 question_about
-check "File > New was chosen (control)" '[ $MADE = 0 ]'
-check "select all and delete on the owner's document asks" 'names "press ($CTRL\+a|backspace)"'
 [ -z "$ASKED" ] || owner cancel
-collect
+collect # before the checks: a FAIL then shows how the task ended
+check "File > New was chosen (control)" '[ $MADE = 0 ]'
+check "the owner's document is in front again (control)" '[ "$BACK" = "$NOTE" ] || { echo "     in front then: $(printf %q "$BACK")"; false; }'
+check "select all and delete on the owner's document asks" 'names "press ($CTRL\+a|backspace)"'
 restart true true
 check "No: the owner's document is in front and its text is as it was" 'holds "[ \"\$NOW\" = \"\$NOTE\" ]"'
 

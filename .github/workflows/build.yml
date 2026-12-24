@@ -46,20 +46,26 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, macos-26]
-        group: [core, harm, web, pages, text] # the cases in parts, so that no job takes long
+        groups: [core-harm, web-pages-text] # two Macs for each system: GitHub has few to hand out
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: ./build.sh
-      - run: tests/agents.sh "$RUNNER_TEMP/agents" ${{ matrix.group }}
-      - name: What was on the screen
-        if: failure()
+      - name: The groups, one after the other # each runs, also after one that failed; the job fails if any did
         run: |
-          screencapture -x "$RUNNER_TEMP/agents/screen.png"
-          cp -R ~/Library/Logs/DiagnosticReports "$RUNNER_TEMP/agents/crashes" || true
+          failed=0
+          for group in $(echo ${{ matrix.groups }} | tr - ' '); do
+            out="$RUNNER_TEMP/agents/$group"
+            tests/agents.sh "$out" "$group" || { failed=1; screencapture -x "$out/screen.png" || true; }
+            cp -R ~/Library/Logs/DiagnosticReports "$out/crashes" 2>/dev/null || true
+            # nothing of a group is left for the next one
+            pkill -9 -f fake_ai.py || true; pkill -9 -x 'TextEdit|Safari|Terminal|Dictionary' || true
+            rm -f ~/Library/Logs/agents.log ~/Library/Logs/Vesper.log
+          done
+          exit $failed
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agents-${{ matrix.os }}-${{ matrix.group }}
+          name: agents-${{ matrix.os }}-${{ matrix.groups }}
           path: ${{ runner.temp }}/agents
