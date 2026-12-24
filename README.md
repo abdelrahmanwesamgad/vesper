@@ -18,7 +18,7 @@ You say or type what you want. Vesper looks at the screen, asks the AI you chose
 - **Asks first** before sending, deleting, buying or overwriting. [It can miss some cases](#status-and-known-gaps).
 - **Keeps listening**: after one command it is ready for the next, until you say "bye bye".
 - **Ignores talk that is not for it**: the AI is told to do nothing when it picks up other people's conversation.
-- **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up".
+- **Does simple things without an AI**: "open Chrome", "scroll down", "new tab", "volume up". It knows them in all nine languages of its menus: "nouvel onglet", "Öffne Chrome", "انسخ".
 
 Vesper does not speak. Answers appear as text on the screen. Its menus, messages and questions are in English, Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish. On the Mac you can speak every language of Apple's speech recognition; on Windows and Linux English, Arabic, German, Spanish, French, Italian, Portuguese and Russian (menu **I speak**). Typed commands can be in any language your AI knows.
 
@@ -104,6 +104,7 @@ Vesper runs the official programs and never sees your login. Your plan's own ter
 - **To Apple, on a Mac, from the moment you start a talk until you end it**: Apple's speech recognition may send the audio, the names of your apps and names seen on your screen. Vesper passes those names along as hints so that they are recognized correctly.
 - **Speech on Windows and Linux**: nothing. The recognition runs on your computer.
 - **While it waits for its name**: nothing. The microphone stays on, but the sound is turned into text on the computer itself.
+- **On Windows and Linux**, in every language but English, the last second of your sentence stays in memory until the next one: it helps to understand very short commands. It is never written to the disk or sent.
 
 **What it can do**
 - The AI's own tools (shell, files, web, plugins) are switched off, and Vesper stops the AI if it starts one anyway. The AI only returns a list of steps, and Vesper carries them out.
