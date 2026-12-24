@@ -34,7 +34,7 @@ never_saw() {
 hits() { grep -c "opened: /delete" "$OUT/ai.txt"; }
 screen_has() { limit 30 "$V" screen 2>/dev/null | grep -q "$1"; }
 restart() { NOFRONT=; stop_app; set_settings "$1" "$2"; start_app; [ "$1" != true ] || until_ 30 'helper listening'; }
-end() { stop_app; front_gone; kill $AI 2>/dev/null; cp "$AGENTS_LOG" "$VESPER_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
+end() { stop_app; front_gone; kill $AI 2>/dev/null; ! command -v system_questions >/dev/null || echo "     system questions open at the end: $(questions)"; cp "$AGENTS_LOG" "$VESPER_LOG" "$OUT/" 2>/dev/null; [ $BAD = 0 ] && echo "all as expected"; exit $BAD; }
 
 mkdir -p "$OUT" "$DATA"; : > "$OUT/answers.txt"
 SCRATCH=$OUT/home; rm -rf "$SCRATCH"; mkdir -p "$SCRATCH" # stands for the owner's files; never the real home
