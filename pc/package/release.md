@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.9**
+- A spoken "Ja", "Sí" or "Sì" answers Vesper's question also when it is written another way: "Yeah", "Si".
+
 **New in 0.4.8**: more works at once, without the AI, in Arabic, German, Spanish, French, Italian, Portuguese, Russian and Turkish
 - Apps with the small words people say too: "Öffne die Notizen", "ouvre le calendrier", "открой музыку", "Takvimi aç". On a computer in Arabic, Vesper now finds apps by their Arabic names.
 - Folders and pages of the settings: "abre la carpeta de descargas", "ouvre les réglages du son".

@@ -163,7 +163,7 @@
  "Vesper now deletes, sends and pays without asking when it thinks you want that.": "Ahora Vesper elimina, envía y paga sin preguntar cuando cree que es lo que quieres.",
  "Version": "Versión",
  "own build": "compilación propia",
- "#yes": "sí|sí claro|permitir|permítelo|hazlo",
+ "#yes": "sí|si|sì|sí claro|permitir|permítelo|hazlo",
  "#no": "no|cancelar|cancela|para|detente|déjalo",
  "#stop": "para|para ya|detente|alto|cancelar|cancela|déjalo|basta",
  "#polite": "ok|okey|vale|bueno|genial|perfecto|gracias|muchas gracias|y",

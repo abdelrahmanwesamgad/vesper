@@ -163,7 +163,7 @@
  "Vesper now deletes, sends and pays without asking when it thinks you want that.": "Vesper now deletes, sends and pays without asking when it thinks you want that.",
  "Version": "Version",
  "own build": "own build",
- "#yes": "yes|allow|go ahead",
+ "#yes": "yes|yeah|yep|allow|go ahead",
  "#no": "no|cancel|stop",
  "#stop": "stop|cancel",
  "#polite": "ok|okay|alright|great|cool|thanks|thank you|and",
