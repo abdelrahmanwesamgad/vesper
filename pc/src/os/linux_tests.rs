@@ -123,7 +123,7 @@ fn types_at_once_in_a_new_window() {
 #[ignore]
 fn clicks_a_button_in_gtk3() {
     open("Mousepad");
-    println!("{:?}", menu("Search > Find and Replace"));
+    println!("{:?}", menu("Search > Find and Replace", Menu::Choose));
     sleep(ms(800));
     let dialog = front().id;
     click(&button("Close")).unwrap();
