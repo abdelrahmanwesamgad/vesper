@@ -95,9 +95,14 @@ case "$(uname -s)" in
     kill_tree() { taskkill /F /T /PID "$(cat /proc/"$1"/winpid)" > /dev/null 2>&1; }
     log_is_private() { [ -s "$AGENTS_LOG" ]; } # the folder's rights see to that on Windows
     native() { cygpath -w "$1"; }
-    clipboard_read() { pwsh -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"; }
-    clipboard_line() { pwsh -NoProfile -Command "Set-Clipboard -Value \"${1:-echo from the clipboard}\`r\`n\""; }
-    started() { pwsh -NoProfile -Command "(Start-Process $* -PassThru).Id" | tr -d '\r'; }
+    # Three groups once stood still here for 12 minutes: nothing below may wait for ever. What could not be read is not empty.
+    # Through a file: a pipe stays open as long as the program that was started has it.
+    bounded() { # <what it is> <PowerShell>
+      timeout -k 5 30 pwsh -NoProfile -Command "$2" > "$OUT/pwsh.txt" < /dev/null || { echo "     $1: PowerShell gave $? (124: not done in 30 s)" >&2; return 1; }
+    }
+    clipboard_read() { bounded "reading the clipboard" "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw" && cat "$OUT/pwsh.txt" || echo CLIPBOARD-NOT-READ; }
+    clipboard_line() { bounded "writing the clipboard" "Set-Clipboard -Value \"${1:-echo from the clipboard}\`r\`n\""; }
+    started() { bounded "starting $1" "(Start-Process $* -PassThru).Id" && tr -d '\r' < "$OUT/pwsh.txt"; }
     in_front() { # "password": a window with a password field; "hung": its thread then sleeps and answers nobody
       case $1 in
         browser) pwsh -NoProfile -Command "Start-Process msedge -ArgumentList '--no-first-run','--hide-crash-restore-bubble','--force-renderer-accessibility','--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests','$2'"; WINDOW=browser; return ;;
