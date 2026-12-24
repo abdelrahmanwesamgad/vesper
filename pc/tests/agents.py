@@ -256,7 +256,7 @@ def vesper_windows():
         u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look), 0)
     else:
         found = unplaced()
-    return [f for f in found if f[2] < wide and f[3] > 30]
+    return [f for f in found if f[2] < wide and f[3] >= 30]
 
 
 def unplaced():
@@ -420,6 +420,12 @@ if __name__ == "__main__":
         u.GetWindowRect(h, ctypes.byref(r))
         click((r.left + r.right) // 2, r.top + 12)
         time.sleep(0.3)
+        if front() != rest[0]:  # something lay over the title: Windows lets who has just pressed a key move the keyboard
+            for up in (0, 2):
+                u.keybd_event(0x12, 0, up, 0)
+            u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+            u.SetForegroundWindow(h)
+            time.sleep(0.3)
         sys.exit(front() != rest[0])
     elif what == "menus":
         if WINDOWS:
@@ -442,7 +448,7 @@ if __name__ == "__main__":
     elif what == "yellow":
         if rest == ["vesper"]:  # the middle of each: at the edges a window is see-through
             own = vesper_windows()
-            print(max(yellow(x + w // 4, y + h // 4, w // 2, h // 2) for x, y, w, h in own) if len(own) > 1 else 1000)
+            print(max(yellow(x + w // 4, y + h // 4, w // 2, h // 2) for x, y, w, h in own) if len(own) > 1 else "windows found: %d" % len(own))
         elif rest:
             q = question()
             print(yellow(*q[:4]) if q else 1000)
