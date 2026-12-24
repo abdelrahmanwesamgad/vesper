@@ -70,10 +70,12 @@ fn notepad_types_tiles_scrolls_and_is_photographed() {
     assert!(selected_text().contains(text), "{}", selected_text());
 
     // a button clicked by its label: the File menu of the new Notepad, or of the classic one
+    assert!(!menu_open());
     let file = screen.elements.iter().find(|e| e.label.starts_with("File") && (e.role == "MenuItem" || e.role == "Button"));
     println!("{:?}", click(file.expect("no File")));
     sleep(Duration::from_millis(500));
     assert!(read().text.contains("Save"), "the File menu did not open");
+    assert!(menu_open());
     press("esc").unwrap();
 
     for how in ["left", "right"] {
