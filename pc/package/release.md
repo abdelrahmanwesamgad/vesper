@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.7**
+- Turkish: "İptal" answers Vesper's question with no, and short commands that begin with "İ" work.
+
 **New in 0.4.6**
 - Very short commands in Arabic, German, Spanish, French, Italian, Portuguese and Russian are understood more often: Vesper listens to the end of your sentence before once more, so it knows which language it hears. That second of sound stays in memory only.
 - It acts sooner after you stop talking.

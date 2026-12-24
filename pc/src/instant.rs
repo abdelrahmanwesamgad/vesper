@@ -279,7 +279,7 @@ fn in_english(command: &str) -> Option<String> {
         }
     }
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
-    let sound = |s: &str| plain_arabic(&s.replace(' ', "")).replace("tap", "tab").replace("dap", "tab");
+    let sound = |s: &str| crate::texts::plain(&s.replace(' ', "")).replace("tap", "tab").replace("dap", "tab");
     let heard = sound(&low);
     let whole = said.iter().find(|(of, all)| !["please", "open"].contains(&of.as_str()) && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
     whole.or_else(|| words("open").find_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).map(|what| format!("open {what}")))
@@ -534,6 +534,8 @@ mod tests {
         assert_eq!((does("Zurück", "Google Chrome").as_deref(), does("Zurück", "Notepad")), (Some("alt+left"), None));
         assert_eq!((does("Öffne Chrome", "").as_deref(), does("Abre YouTube, por favor", "").as_deref()), (Some("Google Chrome"), Some("https://www.youtube.com")));
         assert_eq!((does("Nächster TAP.", "Google Chrome").as_deref(), does("Stumm schalten", "").as_deref()), (Some("ctrl+tab"), Some("mute")));
+        assert_eq!(does("İleri git", "Google Chrome"), does("ileri git", "Google Chrome"));
+        assert!(does("İleri git", "Google Chrome").is_some());
         assert_eq!((does("أنزل تحت", "").as_deref(), does("Fermez l’onglet", "Google Chrome").as_deref()), (Some("down"), Some("ctrl+w")));
         assert!(["Öffne das Fenster", "annuler", "annulla", "kopieren und einfügen", "bitte", "öffne", ""].iter().all(|s| does(s, "").is_none()));
         assert_eq!(instant("انسخ", "Notepad", &list).unwrap().1, "تم.");

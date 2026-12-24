@@ -13,6 +13,7 @@ const NAMES: &[&str] = &["vesper", "vespers", "vesper's", "vespa", "vespar", "ف
 pub fn spoken_words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .replace('’', "'")
+        .replace('\u{307}', "") // what a Turkish İ leaves behind would cut the word in two
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| !w.is_empty())
         .map(str::to_string)
@@ -699,6 +700,7 @@ mod tests {
         for (l, s) in [("de", "Stopp!"), ("de", "Hör auf."), ("es", "Déjalo"), ("fr", "Arrête-toi !"), ("it", "Basta."), ("pt", "Pare!"), ("ru", "Хватит"), ("tr", "İptal et"), ("de", "stop"), ("de", "إلغاء")] {
             assert!(stop_in(&[l], s), "{l} {s}");
         }
+        assert_eq!(spoken_words("İptal, Vesper"), ["iptal", "vesper"]);
         assert!(["para la música", "nein", "mach weiter", ""].iter().all(|s| !stop_in(&["de", "es"], s)));
         assert!(!is_stop("stop the music"));
         assert!(!is_stop("stop listening"));

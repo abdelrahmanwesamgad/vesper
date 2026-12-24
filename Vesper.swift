@@ -1562,7 +1562,7 @@ func inEnglish(_ command: String) -> String? {
         else if low.hasSuffix(" " + please) || low.hasSuffix("," + please) { low = low.dropLast(please.count).trimmingCharacters(in: gap) }
     }
     // speech writes "Voll Bild", "Nächster TAP", "Vorheriger DAP" and an Arabic alef in four ways
-    func sound(_ s: String) -> String { plainArabic(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
+    func sound(_ s: String) -> String { Texts.plain(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
     let heard = sound(low)
     if let whole = saidFor.first(where: { !["please", "open"].contains($0.key) && $0.value.contains { sound($0) == heard } }) { return whole.key }
     return saidFor["open"]?.first { low.hasPrefix($0 + " ") }.map { "open" + low.dropFirst($0.count) }
@@ -2980,7 +2980,7 @@ func selftest() {
         let front = english.contains("full screen") ? "TextEdit" : "Safari", wanted = instant(english, front: front)!.0
         for one in all { let does = instant(one, front: front)?.0; precondition(does?.kind == wanted.kind && does?.text == wanted.text, one) }
     }
-    precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")
+    precondition(instant("Nächster TAP.", front: "Safari")!.0.text == "ctrl+tab" && instant("Vorheriger DAP", front: "Safari")!.0.text == "ctrl+shift+tab" && instant("İleri git", front: "Safari")?.0.text == instant("go forward", front: "Safari")!.0.text && instant("أنزل تحت", front: "")!.0.text == "down" && instant("Voll Bild", front: "TextEdit")!.0.text == "fullscreen")
     precondition(saidFor.count > 30 && instant("Kopier das, bitte", front: "TextEdit")!.0.text == "cmd+c" && instant("Öffne Safari", front: "")!.0.text == "Safari")
     precondition(instant("Copie ça s’il te plaît", front: "TextEdit")!.0.text == "cmd+c" && ["annuler", "annulla", "Zurück", "Öffne das Fenster"].allSatisfy { instant($0, front: "TextEdit") == nil })
     let sources = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
