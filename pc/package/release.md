@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.24**
+- Linux with Wayland, the usual session of Ubuntu and Fedora: Vesper now also knows there when VS Code, Slack or another such app was already open and hides its window, and says what to do.
+
 **New in 0.4.23**
 - Linux: when Slack or another Flatpak app was already open and hides its window, Vesper knows why and says what to do: quit it completely once (many such apps stay in the tray when you close their window) and let Vesper open it.
 
