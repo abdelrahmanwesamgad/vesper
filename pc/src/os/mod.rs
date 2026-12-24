@@ -234,13 +234,14 @@ fn names_of(titles: &[String]) -> String {
 /// The menu bar in which an item was last found is proven English: "File" and "Edit" are words of other languages, too.
 pub static ENGLISH_BAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The way down from the menu bar, by the titles that the app gives.
-struct MenuPath {
+pub struct MenuPath {
     how: Menu,
     english: bool,
     taken: Vec<String>,
 }
 impl MenuPath {
-    fn new(how: Menu) -> MenuPath {
+    pub fn new(how: Menu) -> MenuPath {
+        ENGLISH_BAR.store(false, std::sync::atomic::Ordering::SeqCst); // only a bar seen in this lookup proves anything
         MenuPath { how, english: false, taken: vec![] }
     }
     /// Whether the names in the menu are neither listed nor found by their beginning. For an agent only those known as harmless

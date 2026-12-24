@@ -2422,6 +2422,15 @@ mod tests {
             let asks = steps.map(|p| probe(true, true, window(1, "Notepad"), field("Text", "TextArea"), vec![Action::new("menu", p)]).0.len()).collect::<Vec<_>>();
             assert_eq!(asks.iter().filter(|n| **n == 0).count(), free, "{bar:?}: {asks:?}");
         }
+        // an English bar, then an app whose bar cannot be read
+        let copy = || probe(true, true, window(1, "Notepad"), field("Text", "TextArea"), vec![Action::new("menu", "Edit > Copy")]);
+        *lock(&os::MENU) = Some(vec!["Edit > Copy", "View > Zoom"]);
+        assert_eq!(copy(), (vec![], vec!["menu Edit > Copy".to_string()]));
+        assert!(os::ENGLISH_BAR.load(Ordering::SeqCst));
+        os::MenuPath::new(os::Menu::Find);
+        assert!(!os::ENGLISH_BAR.load(Ordering::SeqCst), "the bar before proves nothing");
+        *lock(&os::MENU) = Some(vec![]);
+        assert_eq!(copy().1, Vec::<String>::new());
     }
 
     /// Sixth review, 3: only a window that was not there before the command is the task's.
