@@ -6,7 +6,7 @@
 },
 "de": {
   "please": ["bitte", "mal bitte"],
-  "open": ["öffnen sie", "öffne", "starte"],
+  "open": ["öffnen sie den", "öffnen sie die", "öffnen sie das", "öffnen sie meine", "öffnen sie meinen", "öffnen sie mein", "öffne den", "öffne die", "öffne das", "öffne meine", "öffne meinen", "öffne mein", "starte den", "starte die", "starte das", "starte meine", "starte meinen", "starte mein", "öffnen sie", "öffne", "starte"],
   "copy": ["kopieren", "kopier das", "kopiere das"],
   "paste": ["einfügen", "füg das ein", "füge das ein"],
   "undo": ["rückgängig", "rückgängig machen", "mach das rückgängig"],
@@ -41,7 +41,7 @@
 },
 "es": {
   "please": ["por favor"],
-  "open": ["abre", "abrir"],
+  "open": ["abre el", "abre la", "abre los", "abre las", "abre mi", "abre mis", "abrir el", "abrir la", "abrir los", "abrir las", "abrir mi", "abrir mis", "abre", "abrir"],
   "copy": ["copiar", "copia", "copia esto"],
   "paste": ["pegar", "pega", "pega esto"],
   "undo": ["deshacer", "deshaz", "deshaz eso", "deshacer eso"],
@@ -75,7 +75,7 @@
 },
 "fr": {
   "please": ["s'il te plaît", "s'il vous plaît"],
-  "open": ["ouvrez", "lancez", "ouvre", "ouvrir", "lance"],
+  "open": ["ouvrez le", "ouvrez la", "ouvrez les", "ouvrez mon", "ouvrez ma", "ouvrez mes", "lancez le", "lancez la", "lancez les", "lancez mon", "lancez ma", "lancez mes", "ouvre le", "ouvre la", "ouvre les", "ouvre mon", "ouvre ma", "ouvre mes", "ouvrir le", "ouvrir la", "ouvrir les", "ouvrir mon", "ouvrir ma", "ouvrir mes", "lance le", "lance la", "lance les", "lance mon", "lance ma", "lance mes", "ouvrez", "lancez", "ouvre", "ouvrir", "lance"],
   "copy": ["copiez", "copié", "copiez ça", "copie", "copier", "copie ça"],
   "paste": ["collé", "collez", "collez ça", "coller", "colle", "colle ça"],
   "undo": ["annulez la dernière action", "défaire", "annule la dernière action", "annuler la dernière action"],
@@ -110,7 +110,7 @@
 },
 "it": {
   "please": ["per favore", "per piacere"],
-  "open": ["apri", "avvia"],
+  "open": ["apri il", "apri lo", "apri la", "apri i", "apri gli", "apri le", "avvia il", "avvia lo", "avvia la", "avvia i", "avvia gli", "avvia le", "apri", "avvia"],
   "copy": ["copia questo"],
   "paste": ["incolla", "incollare", "incolla questo"],
   "undo": ["annulla l'ultima azione", "annulla modifica"],
@@ -143,7 +143,7 @@
   "exit full screen": ["esci da schermo intero"]
 },
 "pt": {
-  "open": ["abra"],
+  "open": ["abra o", "abra a", "abra os", "abra as", "abre o", "abre a", "abre os", "abre as", "abrir o", "abrir a", "abrir os", "abrir as", "abra", "abre", "abrir"],
   "copy": ["copiar isso", "copia isso"],
   "paste": ["colar", "cola", "cola isso"],
   "undo": ["desfazer", "desfaz", "desfaça", "desfaz isso"],

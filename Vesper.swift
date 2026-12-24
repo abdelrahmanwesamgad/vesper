@@ -1533,6 +1533,30 @@ func pickApp(_ name: String, _ apps: [String], ending: Bool = true) -> String? {
     let ends = Set(apps.filter { $0.lowercased().hasSuffix(" " + name) })
     return ending && ends.count == 1 && name != "settings" ? ends.first : nil
 }
+/// "Музыку" is what you open, "Музыка" is its name.
+func russianName(_ name: String) -> String { name.hasSuffix("у") ? name.dropLast() + "а" : name.hasSuffix("ю") ? name.dropLast() + "я" : name }
+let appFolders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+private var ownNames: [String: [String: String]] = [:] // per language; reading them takes about 30 ms
+/// "Notizen" is Notes in German: every app carries its names. nil if none has this one.
+func ownApp(_ said: String, _ language: String) -> String? {
+    func bare(_ s: String) -> String { Texts.plain(String(s.lowercased().unicodeScalars.filter { !" -\u{AD}\u{200E}\u{200F}".unicodeScalars.contains($0) })) }
+    if language == "en" || said == "ajustes" { return nil } // like "settings": may mean those of the app in front
+    if ownNames[language] == nil {
+        var names: [String: String] = [:]
+        for folder in appFolders {
+            for file in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where file.hasSuffix(".app") {
+                let inside = folder + "/" + file + "/Contents/Resources/", table = NSDictionary(contentsOfFile: inside + "InfoPlist.loctable")
+                for code in language == "pt" ? ["pt_BR", "pt-BR", "pt", "pt_PT"] : [language] {
+                    guard let texts = table?[code] as? [String: Any] ?? NSDictionary(contentsOfFile: inside + code + ".lproj/InfoPlist.strings") as? [String: Any] else { continue }
+                    if let name = (texts["CFBundleDisplayName"] ?? texts["CFBundleName"]) as? String { names[bare(name)] = String(file.dropLast(4)) }
+                    break
+                }
+            }
+        }
+        ownNames[language] = names
+    }
+    return ownNames[language]?[bare(said)] ?? ownNames[language]?[bare(russianName(said))]
+}
 /// "Hey Vesper, can you open Safari please?" is "open Safari".
 func withoutManners(_ command: String) -> String {
     let ends = CharacterSet(charactersIn: " .,!?؟،")
@@ -1565,7 +1589,7 @@ func inEnglish(_ command: String) -> String? {
     func sound(_ s: String) -> String { Texts.plain(s.replacingOccurrences(of: " ", with: "")).replacingOccurrences(of: "tap", with: "tab").replacingOccurrences(of: "dap", with: "tab") }
     let heard = sound(low)
     if let whole = saidFor.first(where: { !["please", "open"].contains($0.key) && $0.value.contains { sound($0) == heard } }) { return whole.key }
-    return saidFor["open"]?.first { low.hasPrefix($0 + " ") }.map { "open" + low.dropFirst($0.count) }
+    return saidFor["open"]?.filter { low.hasPrefix($0 + " ") }.max { $0.count < $1.count }.map { "open" + low.dropFirst($0.count) }
 }
 private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     // dictated Arabic starts with an invisible direction mark
@@ -1613,9 +1637,8 @@ private func inWords(_ command: String, _ front: String) -> (Action, String)? {
     if back, said.lowercased() == "home" { return nil } // the start of a page, not the app Home
     if said.lowercased().hasPrefix("my "), said.lowercased() != "my music" { said = String(said.dropFirst(3)) } // "open my notes" is the app Notes
     let name = arabicApps[plainArabic(said)] ?? said.lowercased()
-    let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-    let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
-    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !back) { return act("open_app", app, "\(app) is open.") }
+    let files = appFolders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }
+    if let app = pickApp(name, ["Finder"] + files.map { String($0.dropLast(4)) }, ending: !low.hasPrefix("go to ") && !back) ?? ownApp(said.lowercased(), arabic ? "ar" : Texts.language) { return act("open_app", app, "\(app) is open.") }
     let sites = ["youtube": "www.youtube.com", "gmail": "mail.google.com", "google": "www.google.com", "wikipedia": "www.wikipedia.org", "github": "github.com", "reddit": "www.reddit.com",
                  "instagram": "www.instagram.com", "facebook": "www.facebook.com", "netflix": "www.netflix.com", "tiktok": "www.tiktok.com", "linkedin": "www.linkedin.com"]
     if let site = sites[said.lowercased()], !back { return act("open_url", "https://" + site, "Opening \(said).") }
@@ -2964,7 +2987,7 @@ func selftest() {
     precondition(bestMenu("Font", ["Font Panel", "Font"]) == 1 && bestMenu("export as pdf", ["Export", "Export as PDF…"]) == 1 && bestMenu("Ex", ["Export", "Exit"]) == nil)
     let pick = Action(kind: "menu", target: 0, text: "", x: 0, y: 0)
     precondition(stepRisk(pick, "choose Format > Wrap to Page", "TextEdit", "") == nil && stepRisk(pick, "choose File > Move to Trash", "Finder", "") != nil && stepRisk(pick, "choose Apple > Restart…", "Finder", "") != nil)
-    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && instant("Could you go and open the Safari")!.0.text == "Safari" && instant("can you go back to safari")!.0.text == "Safari" && instant("go back to youtube") == nil && instant("go back to home") == nil && pickApp("anti-gravity", ["Antigravity"]) == "Antigravity" && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
+    precondition(instant("open my downloads folder")!.0.kind == "open_place" && instant("Open display settings")!.0.kind == "open_place" && instant("open the settings of my car") == nil && instant("Open my Safari")!.0.text == "Safari" && instant("open my github")!.0.kind == "open_url" && instant("open my music") == nil && instant("open my") == nil && ownApp("notizen", "de") == "Notes" && ownApp("festplattendienstprogramm", "de") == "Disk Utility" && ownApp("музыку", "ru") == "Music" && ownApp("calendário", "pt") == "Calendar" && ownApp("ajustes", "pt") == nil && ownApp("notizen", "en") == nil && instant("افتح الطقس")!.0.text == "Weather" && instant("Öffne die Safari")!.0.text == "Safari" && instant("abre o safari")!.0.text == "Safari" && instant("Could you go and open the Safari")!.0.text == "Safari" && instant("can you go back to safari")!.0.text == "Safari" && instant("go back to youtube") == nil && instant("go back to home") == nil && pickApp("anti-gravity", ["Antigravity"]) == "Antigravity" && place("nonsense") == nil && place("my downloads folder")!.url == nil && parseKey(place("the home folder")!.key) != nil && place("my wifi settings") != nil)
     for item in ["choose Safari > Clear History…", "choose File > Share > Messages", "choose Edit > AutoFill > Passwords…", "choose File > Print", "choose TextEdit > Services > Run"] {
         precondition(stepRisk(pick, item, "Safari", "") != nil, item)
     }

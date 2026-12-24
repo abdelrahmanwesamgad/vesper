@@ -239,6 +239,11 @@ fn resolve_app<'a>(said: &str, apps: &'a [String], ending: bool) -> Option<&'a s
     if let Some(found) = pick_app(canonical, apps, ending) {
         return Some(found);
     }
+    // "Музыку" is what you open, "Музыка" is its name
+    let name = low.strip_suffix('у').map(|n| format!("{n}а")).or_else(|| low.strip_suffix('ю').map(|n| format!("{n}я")));
+    if let Some(found) = name.and_then(|n| pick_app(&n, apps, ending)) {
+        return Some(found);
+    }
     for &cand in alias_candidates(canonical, ending) {
         if let Some(found) = pick_app(cand, apps, true) {
             return Some(found);
@@ -282,7 +287,7 @@ fn in_english(command: &str) -> Option<String> {
     let sound = |s: &str| crate::texts::plain(&s.replace(' ', "")).replace("tap", "tab").replace("dap", "tab");
     let heard = sound(&low);
     let whole = said.iter().find(|(of, all)| !["please", "open"].contains(&of.as_str()) && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
-    whole.or_else(|| words("open").find_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).map(|what| format!("open {what}")))
+    whole.or_else(|| words("open").filter_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).min_by_key(|what| what.len()).map(|what| format!("open {what}")))
 }
 
 fn in_words(command: &str, front: &str, apps: &[String]) -> Option<(Action, String)> {
@@ -660,6 +665,9 @@ mod tests {
         assert_eq!(instant("open my github", "", &win).unwrap().0.kind, "open_url");
         for go in ["Could you go and open the Notepad", "can you go back to notepad", "open note-pad"] {
             assert_eq!(instant(go, "", &apps(&["Notepad"])).unwrap().0.text, "Notepad", "{go}");
+        }
+        for (go, app) in [("Öffne die Notizen", "Notizen"), ("ouvre le calendrier", "Calendrier"), ("abre o safari", "Safari"), ("abre la calculadora", "Calculadora"), ("открой музыку", "Музыка")] {
+            assert_eq!(instant(go, "", &apps(&["Notizen", "Calendrier", "Safari", "Calculadora", "Музыка"])).unwrap().0.text, app, "{go}");
         }
         assert!(["go back to youtube", "go back to home", "go back to the list"].iter().all(|s| instant(s, "", &apps(&["Home"])).is_none()));
         assert!(instant("open my", "", &win).is_none() && instant("open my car", "", &win).is_none());

@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.8**
+- Apps open at once with the small words people say too: "Öffne die Notizen", "ouvre le calendrier", "abre o Safari", "открой музыку".
+
 **New in 0.4.7**
 - Turkish: "İptal" answers Vesper's question with no, and short commands that begin with "İ" work.
 - "Open my notes" opens the app at once, without the AI, like "open notes"; so do "go back to Chrome" and "could you go and open Chrome".
