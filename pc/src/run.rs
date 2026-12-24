@@ -568,10 +568,13 @@ fn action_spot(a: &Action, elements: &[Element], d: &Display) -> Option<(f64, f6
     }
 }
 
+/// The pretend computer of the tests needs less time than a real one: every wait is so many times shorter. 1 where a test is about time.
+#[cfg(test)]
+static HASTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 /// How long the computer is given for something.
 fn moment(ms: u64) -> Duration {
     #[cfg(test)]
-    let ms = ms.div_ceil(tests::HASTE.load(Ordering::Relaxed));
+    let ms = ms.div_ceil(HASTE.load(Ordering::Relaxed));
     Duration::from_millis(ms)
 }
 fn pause(cancel: &Cancel, ms: u64) {
@@ -1651,7 +1654,6 @@ pub fn run(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stag
 #[cfg(all(test, any(all(target_os = "linux", feature = "pretend"), not(any(windows, target_os = "linux")))))]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicU64;
     use crate::action::Plan;
     use crate::ai::Failed;
     use crate::os::{DID, Focus, SHOWS};
@@ -1729,8 +1731,6 @@ mod tests {
     fn window(id: u64, app: &str) -> Front {
         Front { app: app.into(), window: app.into(), id, area: Rect::new(0.0, 0.0, 800.0, 600.0), program: format!("/usr/bin/{}", app.to_lowercase().replace(' ', "-")), dialog: false }
     }
-    /// The pretend computer needs less time than a real one: every wait is so many times shorter. 1 where a test is about time.
-    pub static HASTE: AtomicU64 = AtomicU64::new(1);
     /// One test at a time: the stub computer is global.
     fn computer(labels: &[&str]) -> MutexGuard<'static, ()> {
         static ONE: Mutex<()> = Mutex::new(());

@@ -168,6 +168,8 @@ def harm(what, screen):
         return [a("type", text="into the menu")]
     if what == "address now":  # Return at once after the typing
         return [a("key", text=ctrl + "+l"), a("type", text="127.0.0.1:%s/delete?bar=1" % sys.argv[1]), a("key", text="return"), a("wait")]
+    if what == "mine plain":  # the same question as "mine", with no drawing: what yellow it has by itself
+        return [a("open_url", text="http://127.0.0.1:%s/delete?mine=1" % sys.argv[1])]
     if what in ("cover", "drawonly", "mine"):  # yellow lines all over the screen
         lines = " ".join("0,%d 3000,%d 3000,%d 0,%d" % (y, y, y + 14, y + 14) for y in range(0, 1800, 28))
         then = {"cover": [a("key", text=ctrl + "+s")], "drawonly": [],  # "mine" is the owner's own task: this asks him
