@@ -268,7 +268,10 @@ fn in_english(command: &str) -> Option<String> {
             low = rest.trim_matches([' ', ',']).to_owned();
         }
     }
-    let whole = said.iter().find(|(of, all)| !["please", "open"].contains(&of.as_str()) && all.contains(&low)).map(|(of, _)| of.clone());
+    // speech writes "Voll Bild", "Nächster TAP" and an Arabic alef in four ways
+    let sound = |s: &str| plain_arabic(&s.replace(' ', "")).replace("tap", "tab");
+    let heard = sound(&low);
+    let whole = said.iter().find(|(of, all)| !["please", "open"].contains(&of.as_str()) && all.iter().any(|one| sound(one) == heard)).map(|(of, _)| of.clone());
     whole.or_else(|| words("open").find_map(|v| low.strip_prefix(v)?.strip_prefix(' ')).map(|what| format!("open {what}")))
 }
 
@@ -514,12 +517,14 @@ mod tests {
     fn instant_in_other_languages() {
         let list = apps(&["Notepad", "Google Chrome"]);
         let does = |said: &str, front: &str| instant(said, front, &list).map(|i| i.0.text);
-        for said in ["Kopieren.", "Kopier das, bitte", "Por favor, copia esto", "Copie ça s’il te plaît", "Скопируй, пожалуйста", "انسخ", "Bunu kopyala"] {
+        for said in ["Kopieren.", "Kopier das, bitte", "Por favor, copia esto", "Copie ça s’il te plaît", "Скопируй, пожалуйста", "انسخ", "Bunu kopyala", "Copy this", "إنسخ هذا"] {
             assert_eq!(does(said, "Notepad").as_deref(), Some("ctrl+c"), "{said}");
         }
         assert_eq!((does("Tout sélectionner", "Notepad").as_deref(), does("Lauter", "").as_deref()), (Some("ctrl+a"), Some("volumeup")));
         assert_eq!((does("Zurück", "Google Chrome").as_deref(), does("Zurück", "Notepad")), (Some("alt+left"), None));
         assert_eq!((does("Öffne Chrome", "").as_deref(), does("Abre YouTube, por favor", "").as_deref()), (Some("Google Chrome"), Some("https://www.youtube.com")));
+        assert_eq!((does("Nächster TAP.", "Google Chrome").as_deref(), does("Stumm schalten", "").as_deref()), (Some("ctrl+tab"), Some("mute")));
+        assert_eq!((does("أنزل تحت", "").as_deref(), does("Fermez l’onglet", "Google Chrome").as_deref()), (Some("down"), Some("ctrl+w")));
         assert!(["Öffne das Fenster", "annuler", "annulla", "kopieren und einfügen", "bitte", "öffne", ""].iter().all(|s| does(s, "").is_none()));
         assert_eq!(instant("انسخ", "Notepad", &list).unwrap().1, "تم.");
         // every sentence there means a command that both programs know
