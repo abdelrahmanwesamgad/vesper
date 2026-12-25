@@ -123,7 +123,7 @@ These ask too, in every app:
 - pasting what the task did not copy itself;
 - deleting, cutting, undoing, redoing or replacing text the task did not type;
 - closing a tab or window by key or menu, unless the task opened it;
-- typing while a menu is open;
+- typing while a menu is open. On Linux with Wayland nothing tells for sure that none is: there the first typing in a window that the task did not open asks too, and that yes ends when another window comes to the front or after five minutes without a step;
 - a link, clicked in any app, to this computer or a private network.
 
 Nothing is typed into a password field. Each question names the app, and in a browser the site. Drawings are hidden while a question is open. After you stop an agent, agents are refused for 5 minutes; after a No, for 1 minute, or 10 after a second No within 10 minutes. A caller that hangs up on its question, or says `stop` to it, counts as a No. Turning the setting off and on lifts the pause. `agents.log` beside Vesper's log keeps who asked, how long the task was and its first three words.
