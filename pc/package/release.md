@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.26**
+- Windows and Linux: Vesper says that an app is open only when its window is still in front a moment later. Before, a window that closed again at once could count as open.
+
 **New in 0.4.25**: your AI agents can use Vesper
 - AI agents and other programs on your computer can give Vesper a task or ask what is on the screen: `vesper do`, `vesper screen`, `vesper status`, `vesper stop`, or over MCP with `vesper mcp`.
 - It is off until you switch it on. Only your own user can reach it.
