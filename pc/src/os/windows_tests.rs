@@ -63,7 +63,7 @@ fn kinds(n: &Node, depth: usize, lines: &mut Vec<String>) {
 
 #[test]
 #[ignore]
-fn a_window_that_hangs_has_not_said_that_it_has_no_tabs() {
+fn a_window_that_hangs_has_not_said_that_it_has_no_tabs_or_menus() {
     open("Notepad");
     let t = Instant::now();
     assert!(wait(5000, || tabs_in(foreground()).is_some()), "this one answers"); // a fresh Notepad may not yet
@@ -75,7 +75,9 @@ fn a_window_that_hangs_has_not_said_that_it_has_no_tabs() {
         made.send(w.unwrap().0 as isize).unwrap();
         sleep(Duration::from_secs(10)); // it takes no messages
     });
-    assert!(tabs_in(window.recv().unwrap()).is_none());
+    let window = window.recv().unwrap();
+    assert!(tabs_in(window).is_none());
+    assert_eq!(menu_in(window), Some(true), "nothing tells, so it counts as an open menu and Vesper asks");
     press("alt+f4").unwrap();
 }
 

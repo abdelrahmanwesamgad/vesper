@@ -208,7 +208,11 @@ private func isDialog(_ app: AXUIElement) -> Bool {
 }
 /// Menus of any app lie on a level of their own.
 private func isMenuOpen() -> Bool {
-    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    showsMenu(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]])
+}
+/// Without a list, or with an empty one, nothing tells: then it counts as open and Vesper asks.
+func showsMenu(_ windows: [[String: Any]]?) -> Bool {
+    guard let windows, !windows.isEmpty else { return true }
     return windows.contains { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
 }
 /// Seconds until a menu is in the list of windows after the step that opens it. shortcut: a guess, change it to what `owner menutime` measures on GitHub.
@@ -973,6 +977,8 @@ func agentRulesSelftest() {
     precondition(asks("key", "return", at("WhatsApp")) && asks("key", "shift+return", at("WhatsApp")) && asks("type", "a\nb", at("WhatsApp")) && !asks("key", "return", at("TextEdit") { $0.document = "/x/a.txt" }))
     for key in ["return", "space"] { precondition(asks("key", key, at("TextEdit") { $0.menuOpen = true }) && asks("key", key, at("TextEdit", Focus(role: "AXMenuItem"))) && asks("key", key, bar.with { $0.menuOpen = true })) }
     for (kind, text) in [("type", "Restart"), ("type", "x"), ("key", "r"), ("key", "*")] { precondition(asks(kind, text, at("TextEdit") { $0.menuOpen = true }) && asks(kind, text, at("Notes", Focus(role: "AXMenuItem"))), text) }
+    let layer = kCGWindowLayer as String, popUp = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    precondition(showsMenu(nil) && showsMenu([]) && showsMenu([[layer: 0], [layer: popUp]]) && !showsMenu([[layer: 0]]), "a menu, and nothing that tells")
     for key in ["down", "esc"] { precondition(!asks("key", key, at("TextEdit") { $0.menuOpen = true }), key) }
     for app in ["TextEdit", "Safari"] { for role in ["AXStaticText", "AXImage", "AXButton", "AXTextField", ""] { for kind in ["click", "click_xy"] { precondition(agentRisk(act(kind, ""), "click “x”", at(app) { ($0.menuOpen, $0.role) = (true, role) })?.rule == .openMenu, role) } } }
     for key in ["left", "right", "up", "down"] { precondition(mayOpenMenu(act("key", key), at("TextEdit")) && !mayOpenMenu(act("key", "cmd+" + key), at("TextEdit")), key) }

@@ -1415,11 +1415,12 @@ fn menu_window(x: &X) -> Option<bool> {
     Some(top.into_iter().any(|w| prop(x, w, x.atoms._NET_WM_WINDOW_TYPE).iter().any(|kind| menus.contains(kind)) && shown(w)))
 }
 /// On Wayland only the app itself tells. None: it does not. Qt leaves its context menus out of what it shows.
-/// Mousepad (GTK 3) shows both kinds, but that is one app: only GTK 4 is believed when it shows none.
+/// Mousepad (GTK 3) shows both kinds, but that is one app: only GTK 4 is believed when it shows none, and only if it also
+/// shows what has the keyboard. An open menu takes that, and the context menu of a text is not among what GTK 4 shows.
 async fn menu_shown(conn: &zbus::Connection, top: &Top) -> Option<bool> {
     let app = proxy::<AccessibleProxy>(conn, &top.node).await?.parent().await.ok()?; // a context menu can be beside the window
     let mut level = vec![(app, None)];
-    let (mut seen, mut whole) = (0, top.gtk4);
+    let (mut seen, mut whole, mut keyboard) = (0, top.gtk4, false);
     while !level.is_empty() {
         let kids = join_all(level.iter().map(|(n, _)| told_children(conn, n, false))).await;
         let mut next = vec![];
@@ -1438,6 +1439,7 @@ async fn menu_shown(conn: &zbus::Connection, top: &Top) -> Option<bool> {
                 if in_open_menu(i.role, parent) {
                     return Some(true);
                 }
+                keyboard |= i.is(State::Focused);
                 // a page has menus of its own, a long table none
                 if !matches!(i.role, Some(Role::DocumentWeb)) && !i.is(State::ManagesDescendants) {
                     next.push((node, i.role));
@@ -1446,7 +1448,7 @@ async fn menu_shown(conn: &zbus::Connection, top: &Top) -> Option<bool> {
         }
         level = next;
     }
-    (whole && seen > 1).then_some(false)
+    (whole && keyboard && seen > 1).then_some(false)
 }
 /// Whether something that shows, by its role and the one of what it is in, belongs to an open menu. What lies in the bar always shows.
 fn in_open_menu(role: Option<Role>, parent: Option<Role>) -> bool {

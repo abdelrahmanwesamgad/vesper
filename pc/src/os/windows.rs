@@ -1843,7 +1843,9 @@ pub fn menu_open() -> Option<bool> {
     if told.is_ok() && [GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE].into_iter().any(|mode| g.flags.contains(mode)) {
         return Some(true);
     }
-    let h = foreground();
+    menu_in(foreground())
+}
+fn menu_in(h: isize) -> Option<bool> {
     if !answers(h) {
         return Some(true);
     }
