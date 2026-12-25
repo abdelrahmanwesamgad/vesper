@@ -491,7 +491,6 @@ struct Top {
     title: String,
     coords: Coords,
     pid: u32,
-    gtk4: bool,
 }
 
 /// GNOME and Cinnamon themselves: their screen always says that it is active.
@@ -575,7 +574,7 @@ async fn top(conn: &zbus::Connection, front: Option<(&Win, f64)>) -> Option<Top>
         }
     };
     let app_name = info(conn, &app).await.name;
-    Some(Top { node, app_name, title, coords, pid, gtk4 })
+    Some(Top { node, app_name, title, coords, pid })
 }
 
 /// The X window in front with its accessibility frame.
@@ -1414,32 +1413,26 @@ fn menu_window(x: &X) -> Option<bool> {
     let top = x.conn.query_tree(x.root).ok()?.reply().ok()?.children;
     Some(top.into_iter().any(|w| prop(x, w, x.atoms._NET_WM_WINDOW_TYPE).iter().any(|kind| menus.contains(kind)) && shown(w)))
 }
-/// On Wayland only the app itself tells. None: it does not. Qt leaves its context menus out of what it shows.
-/// Mousepad (GTK 3) shows both kinds, but that is one app: only GTK 4 is believed when it shows none, and only if it also
-/// shows what has the keyboard. An open menu takes that, and the context menu of a text is not among what GTK 4 shows.
+/// On Wayland only the app itself tells, and it does not tell of every kind: Qt leaves its context menus out, GTK 3 some of the
+/// window. So one that is shown is open, and never does anything say that there is none.
 async fn menu_shown(conn: &zbus::Connection, top: &Top) -> Option<bool> {
     let app = proxy::<AccessibleProxy>(conn, &top.node).await?.parent().await.ok()?; // a context menu can be beside the window
     let mut level = vec![(app, None)];
-    let (mut seen, mut whole, mut keyboard) = (0, top.gtk4, false);
+    let mut seen = 0;
     while !level.is_empty() {
         let kids = join_all(level.iter().map(|(n, _)| told_children(conn, n, false))).await;
         let mut next = vec![];
         for ((_, parent), kids) in level.into_iter().zip(kids) {
-            let Some(kids) = kids else {
-                whole = false;
-                continue;
-            };
+            let Some(kids) = kids else { continue };
             seen += kids.len();
             if seen > 2000 {
                 return None;
             }
             let infos = join_all(kids.iter().map(|n| info(conn, n))).await;
-            whole &= infos.iter().all(|i| i.role.is_some());
             for (node, i) in kids.into_iter().zip(infos).filter(|(_, i)| i.is(State::Showing)) {
                 if in_open_menu(i.role, parent) {
                     return Some(true);
                 }
-                keyboard |= i.is(State::Focused);
                 // a page has menus of its own, a long table none
                 if !matches!(i.role, Some(Role::DocumentWeb)) && !i.is(State::ManagesDescendants) {
                     next.push((node, i.role));
@@ -1448,7 +1441,7 @@ async fn menu_shown(conn: &zbus::Connection, top: &Top) -> Option<bool> {
         }
         level = next;
     }
-    (whole && keyboard && seen > 1).then_some(false)
+    None
 }
 /// Whether something that shows, by its role and the one of what it is in, belongs to an open menu. What lies in the bar always shows.
 fn in_open_menu(role: Option<Role>, parent: Option<Role>) -> bool {

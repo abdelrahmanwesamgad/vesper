@@ -120,13 +120,10 @@ step '{"kind":"open_app","text":"Text Editor"}'; sleep 4
 step '{"kind":"type","text":"مرحبا 😀 é"}'; sleep 1
 "$T" screen > "$OUT/editor.txt" 2>&1
 check "opens an app that the desktop starts, and writes Arabic and a smiley" 'grep -q "^front app: Text Editor" "$OUT/editor.txt" && grep -q "مرحبا 😀 é" "$OUT/editor.txt"'
-# only the app tells of its menus here, and only GTK 4 is believed when it shows none. The menu of the text is not among what it
-# shows: then nothing may be told ("nothing tells", so an agent's step asks), but never that there is none
-menu_is() { step "{\"kind\":\"key\",\"text\":\"$1\"}"; sleep 1; "$T" menu > "$OUT/menu.txt" 2>&1; echo "after $1: $(cat "$OUT/menu.txt")" >> "$OUT/look.txt"; grep -qxE "menu open: ($2)" "$OUT/menu.txt"; }
-check "no menu is open, and it says so" 'menu_is esc false'
-check "does not say that no menu is open while the one of the text is" 'menu_is shift+f10 "true|nothing tells"'
-check "that one is closed" 'menu_is esc false'
-check "sees the open menu of the window" 'menu_is f10 true && menu_is esc false'
+# only the app tells of its menus here, and not of every kind: one that it shows is open, and never may anything say that there is none
+menu_is() { step "{\"kind\":\"key\",\"text\":\"$1\"}"; sleep 1; "$T" menu > "$OUT/menu.txt" 2>&1; echo "after $1: $(cat "$OUT/menu.txt")" >> "$OUT/look.txt"; grep -qx "menu open: $2" "$OUT/menu.txt"; }
+check "does not claim that no menu is open" 'menu_is esc "nothing tells"'
+check "sees the open menu of the window" 'menu_is f10 true && menu_is esc "nothing tells"'
 # after F10 the keyboard stays on the menu's button, where nothing is typed; a new tab has it in its text
 step '{"kind":"key","text":"ctrl+t"}'; sleep 1
 windows() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "global.display.list_all_windows().filter(w => w.window_type == 0).length"; }

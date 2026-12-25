@@ -162,26 +162,25 @@ fn an_app_that_hangs_has_not_said_that_it_has_no_tabs() {
     assert_eq!(told, None);
 }
 
+/// Ubuntu 22.04, whose Calculator is still made with GTK 3.
+fn old_ubuntu() -> bool {
+    std::fs::read_to_string("/etc/os-release").is_ok_and(|s| s.contains("VERSION_ID=\"22.04\""))
+}
+
 /// What Wayland has instead of the windows of X11. These apps show the same of themselves on both.
 #[test]
 #[ignore]
 fn an_app_tells_of_its_open_menu() {
     let told = || ask(2000, async |conn| menu_shown(conn, &front_top(conn).await?).await);
     open("Calculator");
-    // from version 42 on it is made with GTK 4; Ubuntu 22.04 has 41, with GTK 3, which is not believed when it shows none
-    let gtk4 = ask(2000, async |conn| Some(front_top(conn).await?.gtk4)).unwrap();
-    let old = std::fs::read_to_string("/etc/os-release").is_ok_and(|s| s.contains("VERSION_ID=\"22.04\""));
-    assert_eq!(gtk4, !old);
-    let none = gtk4.then_some(false);
     press("esc").unwrap();
-    assert!(wait_until(3000, || told() == none), "Calculator, no menu: {:?}", told());
+    assert!(wait_until(3000, || told().is_none()), "Calculator, no menu: nothing may say so, {:?}", told());
     press("f10").unwrap();
-    // GTK 3's Calculator does not tell of this menu; "nothing told" counts as open after a key like this one, "none" would not
-    assert!(wait_until(3000, || told() == Some(true)) || !gtk4 && told().is_none(), "Calculator, its menu: {:?}", told());
+    assert!(wait_until(3000, || told() == Some(true)) || old_ubuntu(), "Calculator, its menu: {:?}", told()); // the one made with GTK 3 does not tell
     press("esc").unwrap();
-    assert!(wait_until(3000, || told() == none), "Calculator, closed again: {:?}", told());
+    assert!(wait_until(3000, || told().is_none()), "Calculator, closed again: {:?}", told());
     open("Mousepad");
-    assert_eq!(told(), None, "GTK 3 is not believed");
+    assert_eq!(told(), None);
     press("alt+f").unwrap();
     assert!(wait_until(3000, || told() == Some(true)), "GTK 3: {:?}", told());
     press("esc").unwrap();
@@ -197,7 +196,7 @@ fn an_app_tells_of_its_open_menu() {
 #[ignore]
 fn the_parts_of_a_menu_item_are_the_item() {
     open("Calculator");
-    if !ask(2000, async |conn| Some(front_top(conn).await?.gtk4)).unwrap() {
+    if old_ubuntu() {
         return println!("GTK 3 has no parts in its items");
     }
     let screen = read();

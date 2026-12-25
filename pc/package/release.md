@@ -9,6 +9,7 @@
 - It is off until you switch it on. Only your own user can reach it.
 - Vesper asks you about more of an agent's steps than of your own, also with "Never ask before risky steps" on. Nothing is typed into a password field.
 - Stop or a click on the avatar ends the agent's task.
+- On Linux with Wayland no program can tell for sure that no menu is open. So there Vesper asks you once per task before an agent types in an app that the task did not open itself.
 - It does not protect against everything: read [what it cannot do](https://github.com/abdelrahmanwesamgad/vesper#let-your-ai-agents-use-vesper) first.
 
 **Fixed on Windows**: with the Start menu open, Vesper's text field could close right after it opened, and the rest of what you typed went to the window behind it.
