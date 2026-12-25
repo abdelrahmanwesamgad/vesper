@@ -603,7 +603,10 @@ collect
 # drawings go with the task, and lie under the owner's own questions too
 restart true true
 behind "harm drawonly" --as Alpha --limit 60; held drawonly; sleep 1
-DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r'); go_; collect; sleep 2
+DRAWN=$(owner yellow | tr -d '\r'); ON=$(owner yellow vesper | tr -d '\r')
+# on the Mac the avatar lets through what lies behind it, more on some versions than on others: there the order of the windows tells
+[ "$(uname)" != Darwin ] || { ABOVE=$(owner above); [ "$ABOVE" = above ] && ON=0 || { echo "     $ABOVE"; ON=1000; }; }
+go_; collect; sleep 2
 echo "     yellow in thousandths: screen $DRAWN, Vesper's small windows $ON"
 case $ON in
   [0-9]*) check "the drawing does not cover the avatar and the pill with the name and Stop" '[ "${DRAWN:-0}" -gt 20 ] && [ "$ON" -lt 50 ]' ;;

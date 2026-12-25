@@ -1,4 +1,4 @@
-// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret> [file written when the field changes]|button <file>|menu|back|yellow [question|vesper]|prompts|refuse|menutime
+// The owner at the Mac for tests/agents.sh: owner question|allow|cancel|avatar|say <words>|type <words>|window <secret> [file written when the field changes]|button <file>|menu|back|yellow [question|vesper]|above|prompts|refuse|menutime
 // It takes over mouse and keyboard and answers Vesper's question, so only on GitHub's throwaway Macs.
 import Cocoa
 
@@ -92,6 +92,12 @@ case "yellow":
             .filter { $0.width < screen * 0.8 && $0.height >= 30 }
         print(own.count < 2 ? "windows found: \(own.count)" : "\(own.map { yellow($0.insetBy(dx: $0.width / 4, dy: $0.height / 4)) }.max()!)")
     } else if args.count == 1 { print(yellow(nil)) } else if let place = questionPlace() { print(yellow(place.insetBy(dx: 12, dy: 12))) } // at its edge and round corners what lies behind it shows else { print(1000) }
+case "above": // whether every small window of Vesper lies above its drawing, which is as large as the screen; the list goes from front to back
+    let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    let own = list.filter { $0[kCGWindowOwnerName as String] as? String == "Vesper" }
+        .compactMap { CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary) }.filter { $0.height >= 30 }
+    let large = own.map { $0.width >= NSScreen.screens[0].frame.width * 0.8 }
+    print(large.filter { !$0 }.count < 2 || !large.contains(true) ? "windows found: \(own)" : large.firstIndex(of: true)! > large.lastIndex(of: false)! ? "above" : "under it: \(own)")
 case "copyall": // select all, copy, and the selection let go
     key(0, "", .maskCommand); key(8, "", .maskCommand); key(124)
 case "menus": // windows at the level of an open menu
