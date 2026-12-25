@@ -4,6 +4,25 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.25**: your AI agents can use Vesper
+- AI agents and other programs on your computer can give Vesper a task or ask what is on the screen: `vesper do`, `vesper screen`, `vesper status`, `vesper stop`, or over MCP with `vesper mcp`.
+- It is off until you switch it on. Only your own user can reach it.
+- Vesper asks you about more of an agent's steps than of your own, also with "Never ask before risky steps" on. Nothing is typed into a password field.
+- Stop or a click on the avatar ends the agent's task.
+- It does not protect against everything: read [what it cannot do](https://github.com/abdelrahmanwesamgad/vesper#let-your-ai-agents-use-vesper) first.
+
+**Fixed on Windows**: with the Start menu open, Vesper's text field could close right after it opened, and the rest of what you typed went to the window behind it.
+
+**Fixed on Linux**: on some desktops, with only one window open, Vesper could say that an app was open before its window was there.
+
+**Switch it on**: right-click the avatar (on a Mac: then **Settings…**) and turn on **Let other programs control Vesper**. Setup for your agent is in the [README](https://github.com/abdelrahmanwesamgad/vesper#let-your-ai-agents-use-vesper).
+
+**Already have Vesper on Windows?** Run [Vesper-Setup.exe](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/Vesper-Setup.exe) once more to get the `vesper` command, then open a new terminal. The update inside Vesper replaces only the program.
+
+**On Linux**: works with Wayland in GNOME (tested on Ubuntu 24.04 and 26.04) and in KDE Plasma (26.04). Other desktops with Wayland were not tested, so take an Xorg session if yours has one; do that on Ubuntu 22.04 and Debian 12 too. With Xorg it is tested in GNOME, KDE Plasma, Cinnamon, MATE and Xfce.
+
+Vesper is free and its code is public; nobody may sell it ([license](https://github.com/abdelrahmanwesamgad/vesper/blob/main/LICENSE)).
+
 **New in 0.4.24**
 - Linux with Wayland, the usual session of Ubuntu and Fedora: Vesper now also knows there when VS Code, Slack or another such app was already open and hides its window, and says what to do.
 
