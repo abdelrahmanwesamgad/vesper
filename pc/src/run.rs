@@ -886,9 +886,10 @@ struct Job<'a> {
     menu: Option<u8>,
     /// it is there by then, and only after that nobody saw one means that there is none
     settles: Option<Instant>,
-    /// where no menu was open: the windows that came with the task, and the apps for which the owner said yes to typing
+    /// where no menu was open: the windows that came with the task
     quiet: Vec<u64>,
-    typing: Vec<(String, String)>,
+    /// the owner said yes to typing: into which window, and when the last step there was
+    typing: Option<(u64, Instant)>,
     /// the windows and tabs that an agent's task opened
     opened: Vec<u64>,
     tabs: Vec<os::Tab>,
@@ -896,6 +897,11 @@ struct Job<'a> {
     answered: bool,
     /// the browser for the address that is opened next
     browser: Option<String>,
+}
+
+/// A yes to typing ends when another window comes to the front, when nothing tells which one is there, and after five minutes without a step.
+fn still_yes(yes: Option<(u64, Instant)>, front: u64, now: Instant) -> Option<(u64, Instant)> {
+    yes.filter(|(window, last)| front != 0 && front == *window && now.duration_since(*last) < Duration::from_secs(300)).map(|(window, _)| (window, now))
 }
 
 /// What was there before a command for a new document or tab.
@@ -1246,6 +1252,7 @@ impl Job<'_> {
             }
         }
         let now = os::front();
+        self.typing = still_yes(self.typing, now.id, Instant::now());
         if agent && a.kind == "open_app" && done.is_ok() {
             // the yes was for this app, whose program the system names only now
             if let Some((_, program)) = self.allowed.iter_mut().find(|p| p.0 == now.app && p.1.is_empty()) {
@@ -1331,6 +1338,7 @@ impl Job<'_> {
         let browser = guard::browses(&front.app, &front.program);
         let target = look(a, element, spot, browser, &focus);
         let mut m = Meets { target, other, front, focus, own_copy: self.copied.is_some() && self.copied == os::copies(), ..Default::default() };
+        self.typing = still_yes(self.typing, m.front.id, Instant::now());
         let new = self.before_new.take().filter(|new| self.took_in(new, &m.front));
         m.english = a.kind == "menu" && os::ENGLISH_BAR.load(Ordering::SeqCst); // it was looked up a moment ago
         m.opened = guard::closes(a) && self.has_opened(a, &m.front);
@@ -1358,7 +1366,7 @@ impl Job<'_> {
             if !self.confirmed(&format!("use {} for this task", first(&crate::agents::in_sight(&app.0), 60)), m.front.id) {
                 return Err(None);
             }
-            self.typing.push(app.clone());
+            self.typing = Some((m.front.id, Instant::now()));
             self.allowed.push(app);
             bound.map_or(Ok(()), |b| b.holds(spot))?;
             self.before_new = new;
@@ -1385,7 +1393,7 @@ impl Job<'_> {
                 return Err(None);
             }
             self.sites.push(hosts);
-            self.typing.push(app);
+            self.typing = Some((m.front.id, Instant::now()));
             bound.map_or(Ok(()), |b| b.holds(spot))?;
             if !page_stays(&m.target.part, &target_of(place_of(a, element, spot)).part) {
                 return Err(Some("another page came to the front".into()));
@@ -1394,14 +1402,15 @@ impl Job<'_> {
             return self.agent_risk(a, step, os::front_page(), os::focus(), elements, spot, bound);
         }
         let mut asks = asks;
-        if asks.is_none() && self.untold && !m.menu && ["type", "key"].contains(&a.kind.as_str()) && !self.quiet.contains(&m.front.id) && !self.typing.contains(&app) {
+        if asks.is_none() && self.untold && !m.menu && ["type", "key"].contains(&a.kind.as_str()) && !self.quiet.contains(&m.front.id) && self.typing.is_none() {
             m.menu = true; // the owner may have one open
             asks = guard::asks(a, step, &m);
-            if asks.is_some() && !(a.kind == "key" && matches!(crate::risk::parse_key(&a.text), Some(("return" | "space", _)))) {
-                if !self.confirmed(&format!("type in {} for this task\n\n{step}", first(&crate::agents::in_sight(&app.0), 60)), m.front.id) {
+            // a yes for a window needs one to hold on to: without it every step asks for itself
+            if m.front.id != 0 && asks.is_some() && !(a.kind == "key" && matches!(crate::risk::parse_key(&a.text), Some(("return" | "space", _)))) {
+                if !self.confirmed(&format!("type in {} until another window comes to the front\n\n{step}", first(&crate::agents::in_sight(&app.0), 60)), m.front.id) {
                     return Err(None);
                 }
-                self.typing.push(app);
+                self.typing = Some((m.front.id, Instant::now()));
                 bound.map_or(Ok(()), |b| b.holds(spot))?;
                 self.before_new = new;
                 return self.agent_risk(a, step, os::front_page(), os::focus(), elements, spot, bound);
@@ -1419,7 +1428,7 @@ impl Job<'_> {
     fn none_in_front(&mut self) {
         if self.menu.take().is_some() {
             self.quiet.clear();
-            self.typing.clear();
+            self.typing = None;
         }
     }
     /// What this step says about a menu where nothing else tells. `there`: the field before something was typed.
@@ -1750,7 +1759,7 @@ impl Job<'_> {
 type Planners<'a> = &'a dyn Fn(&[String]) -> Option<Arc<dyn Planner>>;
 
 fn run_with(command: &str, cancel: &Cancel, gate: Option<&Gate>, stage: &dyn Stage, planners: Planners) -> Result<String, String> {
-    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+    let mut job = Job { cancel, gate, stage, released: gate.is_none(), history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: None, tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
     let say = |reply: String| crate::instant::in_language(command, &reply);
     job.run(command, planners).map(say).map_err(say)
 }
@@ -2889,7 +2898,7 @@ mod tests {
 
         // 12: no answer is no answer for good
         let (stage, cancel) = (Test { agent: true, ..Default::default() }, Cancel::default());
-        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: vec![], tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
+        let mut job = Job { cancel: &cancel, gate: None, stage: &stage, released: true, history: vec![], read: vec![], reads: 0, allowed: vec![], copied: None, sites: vec![], hosts: Default::default(), wrote: vec![], just_typed: String::new(), selecting: false, untold: false, settles: None, menu: None, quiet: vec![], typing: None, tabs: vec![], answered: false, before_new: None, opened: vec![], browser: None };
         assert!(!job.out("https://silent.org/") && job.hosts.is_empty());
         assert!(job.out("https://a.org/") && !job.out("https://private.org/") && job.hosts.len() == 2);
     }
@@ -2947,7 +2956,7 @@ mod tests {
             asked
         };
         let note = || window(1, "Notepad");
-        let first = "type in Notepad for this task";
+        let first = "type in Notepad until another window comes to the front";
 
         // the owner may have a menu open: one question for the task
         let asked = story(note(), vec![(t("one"), same), (t(" two"), same), (key("ctrl+a"), same), (key("left"), same), (t("three"), same)]);
@@ -2994,6 +3003,22 @@ mod tests {
             assert_eq!(asked.iter().filter(|q| q.starts_with(first)).count(), 2, "{step:?}: {asked:?}");
             *lock(&os::OPENS) = 0;
         }
+        // the yes is for one window: another one of the same app, and the first one again, are asked for; also when nothing tells which it is
+        let (second, none): (Change, Change) = (|| lock(&SHOWS).as_mut().unwrap().0.id = 2, || lock(&SHOWS).as_mut().unwrap().0.id = 0);
+        let back: Change = || lock(&SHOWS).as_mut().unwrap().0.id = 1;
+        for (change, questions) in [(second, 3), (none, 2)] {
+            let asked = story(note(), vec![(t("one"), same), (t(" two"), same), (t(" three"), change), (t(" four"), back)]);
+            assert_eq!((asked.len(), asked.iter().filter(|q| q.starts_with(first)).count()), (3, questions), "{asked:?}");
+        }
+        // what asks for itself still does after that yes
+        let asked = story(note(), vec![(t("one"), same), (key("ctrl+s"), same), (key("alt+f4"), same)]);
+        assert!(asked.len() == 3 && asked[1..].iter().all(|q| q.starts_with("press ")), "{asked:?}");
+        let (start, minutes) = (Instant::now(), |n: u64| Duration::from_secs(60 * n));
+        assert_eq!(still_yes(Some((1, start)), 1, start + minutes(4)), Some((1, start + minutes(4))));
+        for (front, later) in [(1, 5), (2, 0), (0, 0)] {
+            assert_eq!(still_yes(Some((1, start)), front, start + minutes(later)), None, "{front} {later}");
+        }
+        assert_eq!(still_yes(Some((0, start)), 0, start), None);
         // a click into a plain text field opens none, one into a field with a list may
         assert_eq!(story(note(), vec![(t("one"), same), (click(1), same), (t(" two"), same)]).len(), 1);
         role.set("ComboBox");
@@ -3008,7 +3033,7 @@ mod tests {
         // a search in a browser that was open: the address bar, words, Return
         let bar = || lock(&SHOWS).as_mut().unwrap().2 = field("Address and search bar", "TextField");
         let asked = story(titled("Google Chrome", "A page"), vec![(key("ctrl+l"), bar), (t("weather in Jeddah"), bar), (key("return"), bar)]);
-        assert!(asked.len() == 1 && asked[0].starts_with("type in Google Chrome for this task"), "{asked:?}");
+        assert!(asked.len() == 1 && asked[0].starts_with("type in Google Chrome until another window comes to the front"), "{asked:?}");
     }
 
     #[test]
