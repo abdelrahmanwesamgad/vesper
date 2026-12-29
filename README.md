@@ -195,3 +195,7 @@ The Mac version is the Swift files here and `./build.sh`. The Windows and Linux 
 Vesper is source-available: you may use, change and share it for free, but not sell it. The exact terms are the MIT License plus the Commons Clause, in [LICENSE](LICENSE). The first published versions, up to commit a7156f5, were under the plain MIT License and stay that way.
 
 Vesper is an independent project, not affiliated with or endorsed by OpenAI, Anthropic or Google.
+
+## Author
+
+Abdelrahman Wesam Gad, [abdelrahmangad.com](https://abdelrahmangad.com). AI agents, mainly Claude Code, write most of the code.
