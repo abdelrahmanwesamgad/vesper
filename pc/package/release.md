@@ -4,6 +4,9 @@
 | Ubuntu, Debian, Mint | [vesper_amd64.deb](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper_amd64.deb) |
 | Other Linux | [vesper-linux-x64.tar.gz](https://github.com/abdelrahmanwesamgad/vesper/releases/latest/download/vesper-linux-x64.tar.gz), unpack it and run `./install.sh` |
 
+**New in 0.4.27**
+- The files carry a signed record of where they were built. Check one with `gh attestation verify Vesper-Setup.exe -R abdelrahmanwesamgad/vesper`. The program itself is the same as 0.4.26.
+
 **New in 0.4.26**
 - Windows and Linux: Vesper says that an app is open only when its window is still in front a moment later. Before, a window that closed again at once could count as open.
 

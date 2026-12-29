@@ -14,7 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: tests/build-args.sh
       - run: ./build.sh --trial # for ask-first.sh
       - run: ./build.sh # compiles, runs the self-check, installs
@@ -34,7 +34,7 @@ jobs:
       - name: What was on the screen
         if: failure()
         run: screencapture -x screen.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: screen-${{ matrix.os }}
@@ -53,7 +53,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: ./build.sh
       - name: The groups, one after the other # each runs, also after one that failed; the job fails if any did
         run: |
@@ -68,7 +68,7 @@ jobs:
             rm -f ~/Library/Logs/agents.log ~/Library/Logs/Vesper.log
           done
           exit $failed
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: agents-${{ matrix.os }}-${{ matrix.groups }}

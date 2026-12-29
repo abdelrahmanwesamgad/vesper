@@ -24,8 +24,8 @@ jobs:
     env:
       VESPER_TRIAL: ${{ github.workspace }}/trial/vesper.exe
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache/restore@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: cache
         with:
           path: |
@@ -37,12 +37,12 @@ jobs:
       # first the build for the tests, with `do` and `step` past the running app; the one after it is what gets packaged
       - run: cargo build --release --locked --features trial && mkdir -p ../trial && cp target/release/vesper.exe ../trial/
       - run: cargo build --release --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: trial-windows
           path: trial
       - run: set -o pipefail; cargo test --release --locked --no-run 2>&1 | tee ../built.txt
-      - uses: actions/cache/save@v4 # also when a test fails later
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0, also when a test fails later
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: |
@@ -50,7 +50,7 @@ jobs:
             pc/target
           key: pc-windows-${{ hashFiles('pc/Cargo.lock') }}
       - run: mkdir ../parts && cp "$(sed -n 's/.*Executable.*(\(.*\))/\1/p' ../built.txt | tr '\\' / | tail -1)" ../parts/parts.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: parts
           path: parts
@@ -67,12 +67,12 @@ jobs:
       - name: What people download
         if: success() || failure()
         run: bash package/make.sh ../packages && bash package/test.sh ../packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success() || failure()
         with:
           name: packages-windows
           path: packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: windows
@@ -89,16 +89,16 @@ jobs:
     env:
       VESPER_TRIAL: ${{ github.workspace }}/trial/vesper.exe
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: trial-windows
           path: trial
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: packages-windows
           path: packages
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: parts
           path: parts
@@ -123,7 +123,7 @@ jobs:
       - name: What people download
         if: success() || failure()
         run: bash package/test.sh ../packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: ${{ matrix.os }}
@@ -139,8 +139,8 @@ jobs:
     env:
       VESPER_TRIAL: ${{ github.workspace }}/trial/vesper
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache/restore@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: cache
         with:
           path: |
@@ -153,13 +153,13 @@ jobs:
       # first the build for the tests, with `do` and `step` past the running app; the one after it is what gets packaged
       - run: cargo build --release --locked --features trial && mkdir -p ../trial && cp target/release/vesper ../trial/
       - run: cargo build --release --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.os == 'ubuntu-22.04'
         with:
           name: trial-linux
           path: trial
       - run: cargo test --release --locked --no-run
-      - uses: actions/cache/save@v4 # also when a test fails later
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0, also when a test fails later
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: |
@@ -189,12 +189,12 @@ jobs:
       - name: What people download
         if: success() || failure()
         run: bash package/make.sh ../packages && bash package/test.sh ../packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: (success() || failure()) && matrix.os == 'ubuntu-22.04'
         with:
           name: packages-linux
           path: packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: ${{ matrix.os }}
@@ -215,13 +215,13 @@ jobs:
     env:
       VESPER_TRIAL: ${{ github.workspace }}/trial/vesper
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: trial-linux
           path: trial
       - run: chmod +x ../trial/vesper
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: packages-linux
           path: packages
@@ -230,7 +230,7 @@ jobs:
         run: |
           echo "${{ matrix.os == 'ubuntu-24.04' && 'SIZE=2560x1600 SCALE=2' || 'SIZE=1920x1200 SCALE=1.5' }}" | tr ' ' '\n' >> "$GITHUB_ENV"
       - run: bash tests/portal.sh /usr/bin/vesper "$VESPER_PICTURES"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: wayland-${{ matrix.os }}-${{ matrix.screen }}
@@ -260,19 +260,19 @@ jobs:
       VESPER_LANGUAGE: ${{ matrix.language }}
       VESPER_CANCELLED: ${{ matrix.cancelled }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: trial-linux
           path: trial
       - run: chmod +x ../trial/vesper
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: packages-linux
           path: packages
       - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb ${{ matrix.get }} mousepad gnome-calculator at-spi2-core dbus dbus-x11 x11-utils imagemagick fonts-noto-core fonts-noto-color-emoji libglib2.0-bin xdotool
       - run: mkdir -p "$VESPER_PICTURES" && WM_LOG="$VESPER_PICTURES/wm.txt" bash tests/desktop.sh bash tests/whole.sh /usr/bin/vesper "$VESPER_PICTURES"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: xorg-${{ matrix.wm }}-${{ matrix.os }}
@@ -289,20 +289,20 @@ jobs:
     env:
       VESPER_TRIAL: ${{ github.workspace }}/trial/vesper
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: trial-linux
           path: trial
       - run: chmod +x ../trial/vesper
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: packages-linux
           path: packages
       - run: bash tests/install.sh ../packages/vesper_amd64.deb kwin-wayland plasma-workspace plasma-desktop xdg-desktop-portal-kde xdg-desktop-portal konsole kwrite kcalc pipewire wireplumber at-spi2-core dbus dbus-x11 libglib2.0-bin python3-gi python3-pil gir1.2-atspi-2.0 xwayland wl-clipboard fonts-noto-core fonts-noto-color-emoji file x11-utils libkscreen-bin
       - run: sudo modprobe vgem && sudo udevadm settle && sudo chmod 666 /dev/dri/* # KWin shares no screen without a graphics card
       - run: bash tests/kde.sh /usr/bin/vesper "$VESPER_PICTURES" ${{ matrix.monitors }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: kde-${{ matrix.monitors }}
@@ -317,14 +317,14 @@ jobs:
       matrix:
         group: [core, harm, web, pages, text] # the cases in parts, so that no job takes long
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: packages-linux
           path: packages
       - run: bash tests/install.sh ../packages/vesper_amd64.deb xvfb xfwm4 mousepad l3afpad xbindkeys lxterminal gnome-control-center at-spi2-core dbus dbus-x11 x11-utils xdotool xclip libglib2.0-bin python3-gi gir1.2-gtk-3.0 fonts-noto-core
       - run: bash tests/desktop.sh bash tests/agents.sh /usr/bin/vesper "$VESPER_PICTURES" ${{ matrix.group }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: agents-linux-${{ matrix.group }}
@@ -339,14 +339,14 @@ jobs:
       matrix:
         group: [core, harm, web, pages, text] # the cases in parts, so that no job takes long
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: packages-windows
           path: packages
       - run: MSYS2_ARG_CONV_EXCL='*' ../packages/Vesper-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
       - run: bash tests/agents.sh "$LOCALAPPDATA/Programs/Vesper/Vesper.exe" "$VESPER_PICTURES" ${{ matrix.group }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: agents-windows-${{ matrix.group }}
@@ -358,13 +358,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # signs where the files were built
+      attestations: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           pattern: packages-*
           merge-multiple: true
           path: packages
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: packages/*
       - run: gh release create "$GITHUB_REF_NAME" ../packages/* --title "Vesper ${GITHUB_REF_NAME#v} for Windows and Linux" --notes-file package/release.md
         env:
           GH_TOKEN: ${{ github.token }}
